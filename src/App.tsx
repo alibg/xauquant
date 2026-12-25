@@ -20,12 +20,14 @@ import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { TRANSLATIONS } from './i18n/translations';
 import { runAnalysisAndBacktest } from './quant/engine';
 import { formatPrice, getDefaultSettings, playSniperTone } from './quant/format';
+import { annotateSnapshotWithIfca } from './quant/ifcaEngine';
 import { buildMTFContext, getHigherTimeframes, summarizeHigherTimeframe } from './quant/mtf';
 import { runInSampleOptimizer } from './quant/optimizer';
 import type {
   ActiveTab,
   BacktestResult,
   Candle,
+  EngineMode,
   EngineSettings,
   JournalEntry,
   Language,
@@ -43,6 +45,7 @@ const LS_REPORTS = 'agq_reports_v1';
 const LS_SETTINGS = 'agq_settings_v2';
 const LS_LANG = 'agq_lang_v1';
 const LS_THEME = 'agq_theme_v1';
+const LS_ENGINE_MODE = 'agq_engine_mode_v1';
 
 const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 const RADAR_PAIRS: Array<{ symbol: MarketSymbol; interval: Timeframe }> = [
@@ -81,6 +84,10 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = readJsonStorage<'light' | 'dark'>(LS_THEME, 'light');
     return saved === 'dark' ? 'dark' : 'light';
+  });
+  const [engineMode, setEngineMode] = useState<EngineMode>(() => {
+    const saved = readJsonStorage<EngineMode>(LS_ENGINE_MODE, 'IFCA');
+    return saved === 'BASELINE' ? 'BASELINE' : 'IFCA';
   });
   const [tab, setTab] = useState<ActiveTab>('terminal');
   const [symbol, setSymbol] = useState<MarketSymbol>('XAUUSD');
@@ -196,6 +203,14 @@ export default function App() {
       // ignore
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LS_ENGINE_MODE, JSON.stringify(engineMode));
+    } catch {
+      // ignore
+    }
+  }, [engineMode]);
 
   useEffect(() => {
     try {
@@ -435,21 +450,50 @@ export default function App() {
     return runAnalysisAndBacktest(symbol, interval, dataset.candles, currentSettings, mtfContext, htfCandles);
   }, [dataset, symbol, interval, currentSettings, mtfContext, htfCandles]);
 
-  const snapshot = computed?.snapshot ?? null;
+  const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
 
+  const ifcaEvaluated = useMemo(() => {
+    if (!rawSnapshot) return null;
+    return annotateSnapshotWithIfca(rawSnapshot, backtest);
+  }, [rawSnapshot, backtest]);
+
+  const snapshot = ifcaEvaluated?.snapshot ?? rawSnapshot;
+
+  const displaySnapshot = useMemo(() => {
+    if (!snapshot) return null;
+    if (engineMode === 'BASELINE') return snapshot;
+    return {
+      ...snapshot,
+      signals: snapshot.signals.filter((s) => (s.ifca?.sizeMultiplier ?? 0) > 0),
+    };
+  }, [snapshot, engineMode]);
+
+  const ifcaCounts = useMemo(
+    () =>
+      ifcaEvaluated
+        ? { approved: ifcaEvaluated.approvedCount, total: ifcaEvaluated.totalCount }
+        : null,
+    [ifcaEvaluated],
+  );
+
   const selectedSignal = useMemo<QuantSignal | null>(() => {
-    if (!snapshot || snapshot.signals.length === 0) return null;
+    const activeSnap = displaySnapshot;
+    if (!activeSnap || activeSnap.signals.length === 0) return null;
     if (selectedSignalId) {
-      const found = snapshot.signals.find((s) => s.id === selectedSignalId);
+      const found = activeSnap.signals.find((s) => s.id === selectedSignalId);
       if (found) return found;
     }
-    return snapshot.signals[snapshot.signals.length - 1];
-  }, [snapshot, selectedSignalId]);
+    return activeSnap.signals[activeSnap.signals.length - 1];
+  }, [displaySnapshot, selectedSignalId]);
 
   const handleSelectSignal = useCallback((sig: QuantSignal) => {
     setSelectedSignalId(sig.id);
     setFocusSignalTime(sig.time);
+  }, []);
+
+  const handleToggleEngineMode = useCallback(() => {
+    setEngineMode((prev) => (prev === 'IFCA' ? 'BASELINE' : 'IFCA'));
   }, []);
 
   const runRadarScan = useCallback(async () => {
@@ -461,10 +505,15 @@ export default function App() {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = (await res.json()) as MarketDataset;
           const s = settingsBySymbol[sym];
-          const { snapshot: snap } = runAnalysisAndBacktest(sym, iv, data.candles, s);
+          const { snapshot: rawSnap, backtest: bt } = runAnalysisAndBacktest(sym, iv, data.candles, s);
+          const { snapshot: snap } = annotateSnapshotWithIfca(rawSnap, bt);
           const lastBar = snap.candles[snap.candles.length - 1];
           const lastAtr = snap.atr[snap.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
-          const latestSig = snap.signals[snap.signals.length - 1];
+          const ifcaApproved = snap.signals.filter((sg) => (sg.ifca?.sizeMultiplier ?? 0) > 0);
+          const latestSig =
+            engineMode === 'IFCA' && ifcaApproved.length > 0
+              ? ifcaApproved[ifcaApproved.length - 1]
+              : snap.signals[snap.signals.length - 1];
           if (!latestSig || !lastBar) return null;
 
           const barsAgo = snap.candles.length - 1 - latestSig.barIndex;
@@ -496,6 +545,9 @@ export default function App() {
             regime: snap.markov.currentRegime,
             source: data.source,
             isLive: data.isLive,
+            ifcaVerdict: latestSig.ifca?.verdict,
+            ifcaMargin: latestSig.ifca?.margin,
+            ifcaSizeMultiplier: latestSig.ifca?.sizeMultiplier,
           };
           return opp;
         }),
@@ -520,7 +572,7 @@ export default function App() {
     } finally {
       setRadarScanning(false);
     }
-  }, [settingsBySymbol, soundAlerts]);
+  }, [settingsBySymbol, soundAlerts, engineMode]);
 
   const handleRunOptimizer = useCallback(() => {
     if (!dataset || dataset.candles.length < 120) return;
@@ -603,7 +655,7 @@ export default function App() {
       onClose={() => setDeskOpen(false)}
       symbol={symbol}
       livePrice={livePrice}
-      snapshot={snapshot}
+      snapshot={displaySnapshot}
       backtest={backtest}
       signal={selectedSignal}
       onSelectSignal={handleSelectSignal}
@@ -620,6 +672,9 @@ export default function App() {
       onNavigateTab={setTab}
       onSaveToJournal={handleSaveSignalToJournal}
       onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+      engineMode={engineMode}
+      onToggleEngineMode={handleToggleEngineMode}
+      ifcaCounts={ifcaCounts}
       isOverlayMode={isOverlayMode}
       t={t}
       lang={lang}
@@ -888,7 +943,7 @@ export default function App() {
                   </div>
                 ) : (
                   <TradingChart
-                    snapshot={snapshot}
+                    snapshot={displaySnapshot}
                     liveTick={liveTick}
                     selectedSignal={selectedSignal}
                     onSelectSignal={handleSelectSignal}
@@ -899,6 +954,9 @@ export default function App() {
                     autoFitKey={autoFitKey}
                     jumpLatestKey={jumpLatestKey}
                     riskUsd={currentSettings.accountBalance * (currentSettings.riskPerTradePct / 100)}
+                    engineMode={engineMode}
+                    onToggleEngineMode={handleToggleEngineMode}
+                    ifcaCounts={ifcaCounts}
                   />
                 )}
                 {chartFullscreen && (
@@ -962,6 +1020,7 @@ export default function App() {
             onChangeInterval={setInterval}
             settings={currentSettings}
             onUpdateSettings={updateSettings}
+            snapshot={snapshot}
             result={backtest}
             savedReports={savedReports}
             optimizerResults={optimizerResults}

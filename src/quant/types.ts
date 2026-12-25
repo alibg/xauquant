@@ -183,6 +183,34 @@ export interface BayesianModelState {
 }
 
 export type SignalDirection = 'TOP_SHORT' | 'BOTTOM_LONG';
+export type EngineMode = 'IFCA' | 'BASELINE';
+
+export type IfcaVerdict =
+  | 'COLLAPSE_CONVICTION'
+  | 'CONDITIONAL_STRIKE'
+  | 'DEFENDER_SURVIVES'
+  | 'SCAR_VETO';
+
+export interface SignalIfcaAssessment {
+  verdict: IfcaVerdict;
+  prosecutorScore: number;
+  defenderScore: number;
+  margin: number;
+  obligationNet: number;
+  tensionUnit: number;
+  tensionCompression: number;
+  effortEfficiency: number;
+  stageEpoch: number;
+  scarSimilarity: number;
+  victorySimilarity: number;
+  sizeMultiplier: number;
+  briefAr: string;
+  briefEn: string;
+  leadingProofAr: string;
+  leadingProofEn: string;
+  leadingDefenseAr: string;
+  leadingDefenseEn: string;
+}
 
 export interface QuantSignal {
   id: string;
@@ -223,6 +251,7 @@ export interface QuantSignal {
   atrAtSignal: number;
   summaryAr: string;
   summaryEn: string;
+  ifca?: SignalIfcaAssessment;
 }
 
 export interface EngineSettings {
@@ -365,6 +394,9 @@ export interface RadarOpportunity {
   regime: MarketRegime;
   source: string;
   isLive: boolean;
+  ifcaVerdict?: IfcaVerdict;
+  ifcaMargin?: number;
+  ifcaSizeMultiplier?: number;
 }
 
 export interface JournalEntry {

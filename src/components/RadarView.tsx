@@ -172,6 +172,7 @@ export function RadarView({
                     <th className="px-3 py-3 text-start">{t.colPattern}</th>
                     <th className="px-3 py-3 text-end">{t.colEntry}</th>
                     <th className="px-3 py-3 text-end">{t.distanceAtr}</th>
+                    <th className="px-3 py-3 text-center">IFCA</th>
                     <th className="px-3 py-3 text-end">{t.colPosterior}</th>
                     <th className="px-4 py-3 text-end" />
                   </tr>
@@ -179,6 +180,27 @@ export function RadarView({
                 <tbody>
                   {opportunities.map((opp) => {
                     const isLong = opp.direction === 'BOTTOM_LONG';
+                    const ifcaBadge = opp.ifcaVerdict
+                      ? opp.ifcaVerdict === 'COLLAPSE_CONVICTION'
+                        ? {
+                            label: `${(opp.ifcaSizeMultiplier ?? 1.05).toFixed(2)}×`,
+                            cls: 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]',
+                          }
+                        : opp.ifcaVerdict === 'CONDITIONAL_STRIKE'
+                          ? {
+                              label: `${(opp.ifcaSizeMultiplier ?? 0.78).toFixed(2)}×`,
+                              cls: 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]',
+                            }
+                          : opp.ifcaVerdict === 'SCAR_VETO'
+                            ? {
+                                label: lang === 'ar' ? 'ندبة' : 'Scar',
+                                cls: 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]',
+                              }
+                            : {
+                                label: lang === 'ar' ? 'صمت' : 'Hold',
+                                cls: 'bg-[var(--agq-surface)] text-[var(--agq-muted)]',
+                              }
+                      : null;
                     return (
                       <tr
                         key={opp.id}
@@ -206,6 +228,15 @@ export function RadarView({
                         </td>
                         <td className="px-3 py-3 text-end font-mono tabular-nums text-[var(--agq-muted)]">
                           {opp.distanceAtr.toFixed(2)}×
+                        </td>
+                        <td className="px-3 py-3 text-center font-mono whitespace-nowrap">
+                          {ifcaBadge ? (
+                            <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${ifcaBadge.cls}`}>
+                              {ifcaBadge.label}
+                            </span>
+                          ) : (
+                            <span className="text-[var(--agq-subtle)]">—</span>
+                          )}
                         </td>
                         <td className="px-3 py-3 text-end font-mono font-semibold tabular-nums text-[var(--agq-ink)]">
                           {opp.posterior.toFixed(1)}%

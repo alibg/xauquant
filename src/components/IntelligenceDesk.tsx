@@ -11,6 +11,7 @@ import {
   Layers,
   Maximize2,
   RefreshCw,
+  Scale,
   SkipForward,
   Sparkles,
   TrendingUp,
@@ -23,6 +24,7 @@ import type {
   ActiveTab,
   AnalysisSnapshot,
   BacktestResult,
+  EngineMode,
   EngineSettings,
   Language,
   MarketRegime,
@@ -56,6 +58,9 @@ interface IntelligenceDeskProps {
   onNavigateTab: (tab: ActiveTab) => void;
   onSaveToJournal: (sig: QuantSignal, positionUnits: number, riskUsd: number) => void;
   onToggleLang: () => void;
+  engineMode?: EngineMode;
+  onToggleEngineMode?: () => void;
+  ifcaCounts?: { approved: number; total: number } | null;
   isOverlayMode?: boolean;
   t: Translations;
   lang: Language;
@@ -155,6 +160,9 @@ export function IntelligenceDesk({
   onNavigateTab,
   onSaveToJournal,
   onToggleLang,
+  engineMode = 'IFCA',
+  onToggleEngineMode,
+  ifcaCounts = null,
   isOverlayMode = false,
   t,
   lang,
@@ -166,7 +174,11 @@ export function IntelligenceDesk({
 
   if (!open) return null;
 
-  const riskUsd = settings.accountBalance * (settings.riskPerTradePct / 100);
+  const ifcaMult =
+    engineMode === 'IFCA' && signal?.ifca && signal.ifca.sizeMultiplier > 0
+      ? signal.ifca.sizeMultiplier
+      : 1;
+  const riskUsd = settings.accountBalance * (settings.riskPerTradePct / 100) * ifcaMult;
   const stopDist = signal ? signal.riskAmount : 0;
   const units = stopDist > 0 ? riskUsd / stopDist : 0;
   const goldLots = symbol === 'XAUUSD' && stopDist > 0 ? units / 100 : 0;
@@ -255,6 +267,26 @@ export function IntelligenceDesk({
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {onToggleEngineMode && (
+              <button
+                type="button"
+                onClick={onToggleEngineMode}
+                className={`flex h-7.5 items-center gap-1 rounded-lg border px-2 text-[10px] font-bold transition-colors cursor-pointer ${
+                  engineMode === 'IFCA'
+                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                }`}
+                title={lang === 'ar' ? 'تبديل محرك الشارت (IFCA / الأساسي)' : 'Switch Chart Engine (IFCA / Baseline)'}
+              >
+                <Scale className="h-3 w-3" />
+                <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
+                {ifcaCounts && (
+                  <span className="font-mono opacity-80">
+                    {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleLang}
@@ -586,6 +618,82 @@ export function IntelligenceDesk({
                   </div>
                 </div>
 
+                {/* IFCA Causal Court Assessment */}
+                {signal.ifca && (
+                  <div className="rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)]/55 p-3 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-[var(--agq-ink)]">
+                        <Scale className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+                        {lang === 'ar' ? 'حكم محكمة IFCA' : 'IFCA Court'}
+                      </span>
+                      <span
+                        className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                          signal.ifca.verdict === 'COLLAPSE_CONVICTION'
+                            ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                            : signal.ifca.verdict === 'CONDITIONAL_STRIKE'
+                              ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                              : signal.ifca.verdict === 'SCAR_VETO'
+                                ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                                : 'bg-[var(--agq-surface)] text-[var(--agq-muted)]'
+                        }`}
+                      >
+                        {signal.ifca.verdict === 'COLLAPSE_CONVICTION'
+                          ? (lang === 'ar' ? `حسم ${signal.ifca.sizeMultiplier.toFixed(2)}×` : `Conviction ${signal.ifca.sizeMultiplier.toFixed(2)}×`)
+                          : signal.ifca.verdict === 'CONDITIONAL_STRIKE'
+                            ? (lang === 'ar' ? `مشروط ${signal.ifca.sizeMultiplier.toFixed(2)}×` : `Conditional ${signal.ifca.sizeMultiplier.toFixed(2)}×`)
+                            : signal.ifca.verdict === 'SCAR_VETO'
+                              ? (lang === 'ar' ? 'إسقاط بندبة' : 'Scar Veto')
+                              : (lang === 'ar' ? 'صمد المدافع' : 'Hold')}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 flex items-center gap-2 font-mono text-[10px] tabular-nums">
+                      <span className="text-[var(--agq-bull)] font-semibold">
+                        {lang === 'ar' ? 'المدّعي' : 'Pros'} {signal.ifca.prosecutorScore.toFixed(0)}
+                      </span>
+                      <div className="flex h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--agq-border)]">
+                        <div
+                          className="h-full bg-[var(--agq-bull)]"
+                          style={{
+                            width: `${Math.round((signal.ifca.prosecutorScore / Math.max(1, signal.ifca.prosecutorScore + signal.ifca.defenderScore)) * 100)}%`,
+                          }}
+                        />
+                        <div
+                          className="h-full bg-[var(--agq-bear)]/80"
+                          style={{
+                            width: `${Math.round((signal.ifca.defenderScore / Math.max(1, signal.ifca.prosecutorScore + signal.ifca.defenderScore)) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="text-[var(--agq-bear)] font-semibold">
+                        {lang === 'ar' ? 'المدافع' : 'Def'} {signal.ifca.defenderScore.toFixed(0)}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-3 gap-1.5 text-center font-mono text-[10px] tabular-nums text-[var(--agq-muted)]">
+                      <div className="rounded bg-[var(--agq-card)]/80 py-1">
+                        <span>{lang === 'ar' ? 'الإلزام' : 'Oblig'} </span>
+                        <strong className={signal.ifca.obligationNet >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}>
+                          {signal.ifca.obligationNet >= 0 ? '+' : ''}{signal.ifca.obligationNet.toFixed(2)}
+                        </strong>
+                      </div>
+                      <div className="rounded bg-[var(--agq-card)]/80 py-1">
+                        <span>{lang === 'ar' ? 'الهامش' : 'Margin'} </span>
+                        <strong className="text-[var(--agq-gold)]">
+                          {signal.ifca.margin >= 0 ? '+' : ''}{signal.ifca.margin.toFixed(0)}
+                        </strong>
+                      </div>
+                      <div className="rounded bg-[var(--agq-card)]/80 py-1">
+                        <span>T{signal.ifca.tensionUnit} · E{signal.ifca.stageEpoch}</span>
+                      </div>
+                    </div>
+
+                    <p className="mt-2 text-[11px] leading-snug text-[var(--agq-ink)]">
+                      {lang === 'ar' ? signal.ifca.briefAr : signal.ifca.briefEn}
+                    </p>
+                  </div>
+                )}
+
                 {/* Bayesian Factor Breakdown */}
                 <div className="flex flex-col gap-1.5">
                   <div className="font-semibold text-[var(--agq-ink)]">{t.factorBreakdown}</div>
@@ -682,6 +790,25 @@ export function IntelligenceDesk({
                       <span className="truncate text-[var(--agq-muted)]">
                         {formatTimestamp(sg.time, sg.interval, lang)}
                       </span>
+                      {sg.ifca && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
+                            sg.ifca.verdict === 'COLLAPSE_CONVICTION'
+                              ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                              : sg.ifca.verdict === 'CONDITIONAL_STRIKE'
+                                ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                                : sg.ifca.verdict === 'SCAR_VETO'
+                                  ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                                  : 'bg-[var(--agq-surface)] text-[var(--agq-muted)]'
+                          }`}
+                        >
+                          {sg.ifca.sizeMultiplier > 0
+                            ? `${sg.ifca.sizeMultiplier.toFixed(1)}×`
+                            : sg.ifca.verdict === 'SCAR_VETO'
+                              ? '✕'
+                              : '—'}
+                        </span>
+                      )}
                       <span className="font-mono font-bold tabular-nums text-[var(--agq-ink)]">
                         {sg.posterior.toFixed(0)}%
                       </span>

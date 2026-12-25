@@ -15,7 +15,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { formatPrice, formatTimestamp } from '../quant/format';
-import type { AnalysisSnapshot, Candle, Language, QuantSignal } from '../quant/types';
+import type { AnalysisSnapshot, Candle, EngineMode, Language, QuantSignal } from '../quant/types';
 
 export interface ChartOverlays {
   zones: boolean;
@@ -40,6 +40,9 @@ interface TradingChartProps {
   autoFitKey: number;
   jumpLatestKey: number;
   riskUsd?: number;
+  engineMode?: EngineMode;
+  onToggleEngineMode?: () => void;
+  ifcaCounts?: { approved: number; total: number } | null;
   onChartReadyToggle?: () => void;
 }
 
@@ -122,6 +125,9 @@ export function TradingChart({
   autoFitKey,
   jumpLatestKey,
   riskUsd = 100,
+  engineMode = 'IFCA',
+  onToggleEngineMode,
+  ifcaCounts = null,
 }: TradingChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -141,6 +147,7 @@ export function TradingChart({
   const langRef = useRef<Language>(lang);
   const themeRef = useRef<'light' | 'dark'>(theme);
   const riskUsdRef = useRef<number>(riskUsd);
+  const engineModeRef = useRef<EngineMode>(engineMode);
   const lastSymbolIntervalRef = useRef<string>('');
 
   snapshotRef.current = snapshot;
@@ -149,6 +156,7 @@ export function TradingChart({
   langRef.current = lang;
   themeRef.current = theme;
   riskUsdRef.current = riskUsd;
+  engineModeRef.current = engineMode;
 
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -577,7 +585,11 @@ export function TradingChart({
       const isShort = activeSig.direction === 'TOP_SHORT';
       const startXRaw = timeScale.timeToCoordinate(activeSig.time as UTCTimestamp);
       const startX = startXRaw !== null ? Math.max(0, Math.min(plotRight - 40, startXRaw)) : plotRight * 0.45;
-      const actualRiskUsd = Math.max(1, riskUsdRef.current);
+      const ifcaMult =
+        engineModeRef.current === 'IFCA' && activeSig.ifca && activeSig.ifca.sizeMultiplier > 0
+          ? activeSig.ifca.sizeMultiplier
+          : 1;
+      const actualRiskUsd = Math.max(1, riskUsdRef.current * ifcaMult);
       const levels = [
         {
           price: activeSig.tp2,
@@ -611,7 +623,7 @@ export function TradingChart({
           color: '#FFFFFF',
           bg: isShort ? bearColor : bullColor,
           border: isShort ? bearColor : bullColor,
-          label: `${isShort ? '▼ S1' : '▲ B1'} · ${formatPrice(activeSig.entry, snap.symbol)}`,
+          label: `${isShort ? '▼ S1' : '▲ B1'}${ifcaMult !== 1 ? ` ${ifcaMult.toFixed(2)}×` : ''} · ${formatPrice(activeSig.entry, snap.symbol)}`,
           dash: [] as number[],
           isEntry: true,
         },
@@ -684,9 +696,16 @@ export function TradingChart({
         if (isActive) {
           const hasDiv = sig.factors.some((f) => f.key === 'rsiDivergence' && f.active);
           const hasCvd = sig.factors.some((f) => f.key === 'cvdDivergence' && f.active);
-          const subTag = hasDiv ? (isShort ? 'DIV−' : 'DIV+') : hasCvd ? 'ABS' : 'SWP';
+          const baseTag = hasDiv ? (isShort ? 'DIV−' : 'DIV+') : hasCvd ? 'ABS' : 'SWP';
+          const subTag = sig.ifca
+            ? sig.ifca.verdict === 'SCAR_VETO'
+              ? `${baseTag} · SCAR✕`
+              : sig.ifca.verdict === 'DEFENDER_SURVIVES'
+                ? `${baseTag} · HOLD`
+                : `${baseTag} · IFCA ${sig.ifca.margin >= 0 ? '+' : ''}${Math.round(sig.ifca.margin)}`
+            : baseTag;
           ctx.font = '600 8px "IBM Plex Mono", monospace';
-          const sw = ctx.measureText(subTag).width + 12;
+          const sw = ctx.measureText(`◆ ${subTag}`).width + 10;
           const subRect = grid.tryPlace(
             { x: x - sw / 2, y: isShort ? placed.y - 16 : placed.y + h + 3, w: sw, h: 13 },
             3,
@@ -700,7 +719,7 @@ export function TradingChart({
             ctx.fill();
             ctx.stroke();
             ctx.fillStyle = goldColor;
-            ctx.fillText(`◆ ${subTag}`, subRect.x + 4, subRect.y + 9.5);
+            ctx.fillText(`◆ ${subTag}`, subRect.x + 5, subRect.y + 9.5);
           }
         }
       }
@@ -977,7 +996,7 @@ export function TradingChart({
     }
 
     scheduleOverlayDraw();
-  }, [snapshot, overlays, selectedSignal, lang, theme, riskUsd]);
+  }, [snapshot, overlays, selectedSignal, lang, theme, riskUsd, engineMode]);
 
   // Auto-fit & Jump-to-Latest imperative actions from Intelligence Desk
   useEffect(() => {
@@ -1096,6 +1115,29 @@ export function TradingChart({
               {barPct >= 0 ? '+' : ''}
               {barPct.toFixed(2)}%
             </span>
+            {onToggleEngineMode && (
+              <button
+                type="button"
+                onClick={onToggleEngineMode}
+                title={
+                  lang === 'ar'
+                    ? 'تبديل العرض على الشارت بين صفقات IFCA المفلترة والمحرك الأساسي'
+                    : 'Toggle chart signals between IFCA Court filter and Baseline engine'
+                }
+                className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                  engineMode === 'IFCA'
+                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)]/90 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                }`}
+              >
+                <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
+                {ifcaCounts && (
+                  <span className="opacity-80">
+                    {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -1,8 +1,11 @@
-import { Download, Play, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { BrainCircuit, Clock3, Download, Flame, Play, Save, Scale, ShieldAlert, SlidersHorizontal, Trash2, Vault } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { exportTradesCsv, formatPrice, formatTimestamp, formatUsd } from '../quant/format';
+import { runIfcaComparison, type IfcaComparisonResult } from '../quant/ifcaEngine';
+import { runSrpcComparison, type SrpcComparisonResult } from '../quant/srpcEngine';
 import type {
+  AnalysisSnapshot,
   BacktestResult,
   EngineSettings,
   Language,
@@ -20,6 +23,7 @@ interface BacktestViewProps {
   onChangeInterval: (iv: Timeframe) => void;
   settings: EngineSettings;
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  snapshot?: AnalysisSnapshot | null;
   result: BacktestResult | null;
   savedReports: BacktestResult[];
   optimizerResults: OptimizerCandidate[];
@@ -200,6 +204,784 @@ function EquityChart({
   );
 }
 
+function SrpcComparisonChart({
+  baselineCurve,
+  srpcCurve,
+  startBalance,
+}: {
+  baselineCurve: number[];
+  srpcCurve: number[];
+  startBalance: number;
+}) {
+  if (baselineCurve.length < 2 || srpcCurve.length < 2) {
+    return <div className="flex h-44 items-center justify-center text-xs text-[var(--agq-subtle)]">—</div>;
+  }
+
+  const width = 920;
+  const height = 200;
+  const padL = 64;
+  const padR = 16;
+  const padT = 16;
+  const padB = 22;
+
+  const allVals = [...baselineCurve, ...srpcCurve, startBalance];
+  const minVal = Math.min(...allVals) * 0.992;
+  const maxVal = Math.max(...allVals) * 1.008;
+  const span = Math.max(1, maxVal - minVal);
+  const steps = Math.max(1, baselineCurve.length - 1);
+
+  const xOf = (i: number) => padL + (i / steps) * (width - padL - padR);
+  const yOf = (v: number) => padT + ((maxVal - v) / span) * (height - padT - padB);
+  const toPath = (arr: number[]) =>
+    arr.map((v, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`).join(' ');
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-48 w-full" preserveAspectRatio="none">
+      {[minVal, startBalance, maxVal].map((tv, i) => (
+        <g key={i}>
+          <line
+            x1={padL}
+            y1={yOf(tv)}
+            x2={width - padR}
+            y2={yOf(tv)}
+            stroke={i === 1 ? 'var(--agq-gold-border)' : 'rgba(148,163,184,0.14)'}
+            strokeDasharray={i === 1 ? '4 4' : '2 3'}
+          />
+          <text
+            x={padL - 8}
+            y={yOf(tv) + 3.5}
+            textAnchor="end"
+            fill="var(--agq-muted)"
+            fontSize="10"
+            fontFamily="IBM Plex Mono"
+          >
+            ${Math.round(tv).toLocaleString('en-US')}
+          </text>
+        </g>
+      ))}
+      <path
+        d={toPath(baselineCurve)}
+        fill="none"
+        stroke="var(--agq-muted)"
+        strokeOpacity="0.65"
+        strokeWidth="1.6"
+        strokeDasharray="5 4"
+      />
+      <path
+        d={toPath(srpcCurve)}
+        fill="none"
+        stroke="var(--agq-gold)"
+        strokeWidth="2.4"
+      />
+    </svg>
+  );
+}
+
+function SrpcBenchmarkSection({ cmp, startBalance, lang }: { cmp: SrpcComparisonResult; startBalance: number; lang: Language }) {
+  const verdictMeta =
+    cmp.verdict === 'SRPC_BETTER'
+      ? {
+          label: lang === 'ar' ? 'SR-PC متفوّق على العينة الحالية' : 'SR-PC Outperformed',
+          cls: 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]',
+        }
+      : cmp.verdict === 'BASELINE_BETTER'
+        ? {
+            label: lang === 'ar' ? 'المحرك الحالي أفضل هنا' : 'Baseline Stronger Here',
+            cls: 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]',
+          }
+        : {
+            label: lang === 'ar' ? 'أداء متقارب (حماية تراجع)' : 'Mixed / Risk-Shifted',
+            cls: 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]',
+          };
+
+  const rows: Array<{
+    label: string;
+    base: string;
+    srpc: string;
+    delta: string;
+    good: boolean | null;
+  }> = [
+    {
+      label: lang === 'ar' ? 'العائد الصافي' : 'Net Return',
+      base: `${cmp.baseline.totalReturnPct >= 0 ? '+' : ''}${cmp.baseline.totalReturnPct.toFixed(2)}%`,
+      srpc: `${cmp.srpc.totalReturnPct >= 0 ? '+' : ''}${cmp.srpc.totalReturnPct.toFixed(2)}%`,
+      delta: `${cmp.returnDeltaPct >= 0 ? '+' : ''}${cmp.returnDeltaPct.toFixed(2)}%`,
+      good: cmp.returnDeltaPct > 0.05 ? true : cmp.returnDeltaPct < -0.05 ? false : null,
+    },
+    {
+      label: lang === 'ar' ? 'أقصى تراجع (DD)' : 'Max Drawdown',
+      base: `-${cmp.baseline.maxDrawdownPct.toFixed(2)}%`,
+      srpc: `-${cmp.srpc.maxDrawdownPct.toFixed(2)}%`,
+      delta: `${cmp.drawdownDeltaPct >= 0 ? '+' : ''}${cmp.drawdownDeltaPct.toFixed(2)}%`,
+      good: cmp.drawdownDeltaPct < -0.05 ? true : cmp.drawdownDeltaPct > 0.05 ? false : null,
+    },
+    {
+      label: lang === 'ar' ? 'التوقع (Expectancy)' : 'Expectancy (R)',
+      base: `${cmp.baseline.expectancyR >= 0 ? '+' : ''}${cmp.baseline.expectancyR.toFixed(2)}R`,
+      srpc: `${cmp.srpc.expectancyR >= 0 ? '+' : ''}${cmp.srpc.expectancyR.toFixed(2)}R`,
+      delta: `${cmp.expectancyDeltaR >= 0 ? '+' : ''}${cmp.expectancyDeltaR.toFixed(2)}R`,
+      good: cmp.expectancyDeltaR > 0.01 ? true : cmp.expectancyDeltaR < -0.01 ? false : null,
+    },
+    {
+      label: lang === 'ar' ? 'نسبة الفوز' : 'Win Rate',
+      base: `${cmp.baseline.winRatePct.toFixed(1)}%`,
+      srpc: `${cmp.srpc.winRatePct.toFixed(1)}%`,
+      delta: `${(cmp.srpc.winRatePct - cmp.baseline.winRatePct) >= 0 ? '+' : ''}${(cmp.srpc.winRatePct - cmp.baseline.winRatePct).toFixed(1)}%`,
+      good: cmp.srpc.winRatePct > cmp.baseline.winRatePct + 0.5 ? true : cmp.srpc.winRatePct < cmp.baseline.winRatePct - 0.5 ? false : null,
+    },
+    {
+      label: lang === 'ar' ? 'معايرة Brier (الأقل أفضل)' : 'Brier Score (lower=better)',
+      base: cmp.baseline.brierScore.toFixed(4),
+      srpc: cmp.srpc.brierScore.toFixed(4),
+      delta: `${cmp.brierDelta >= 0 ? '+' : ''}${cmp.brierDelta.toFixed(4)}`,
+      good: cmp.brierDelta < -0.002 ? true : cmp.brierDelta > 0.002 ? false : null,
+    },
+    {
+      label: lang === 'ar' ? 'الصفقات المنفذة' : 'Trades Taken',
+      base: `${cmp.baseline.tradesTaken}`,
+      srpc: `${cmp.srpc.tradesTaken}`,
+      delta: lang === 'ar' ? `امتنع ${cmp.abstainedCount} · خفّض ${cmp.reducedCount}` : `Skip ${cmp.abstainedCount} · Cut ${cmp.reducedCount}`,
+      good: null,
+    },
+  ];
+
+  return (
+    <div className="flex flex-col gap-4 border border-[var(--agq-gold-border)] bg-[var(--agq-card)] p-4">
+      <div className="flex flex-col gap-2 border-b border-[var(--agq-border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-2.5">
+          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]">
+            <BrainCircuit className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--agq-ink)]">
+              {lang === 'ar' ? 'مقارنة SR-PC بالتعلّم السريع مقابل المحرك الحالي' : 'SR-PC Fast-Learning vs Baseline Benchmark'}
+            </h2>
+            <p className="mt-0.5 text-[11px] text-[var(--agq-muted)]">
+              {lang === 'ar'
+                ? 'اختبار سببي صارم (دون نظرة مستقبلية) على نفس الصفقات والتكاليف: فلتر مفاجأة Kalman + نسيان تكيّفي λ + منع التكرار + ذاكرة k-NN + معايرة Brier + حجم CVaR + تعلّم بالظل.'
+                : 'Strictly causal head-to-head test on the exact same trades: Kalman surprise gate, adaptive forgetting λ, anti-double-counting, episodic k-NN, Brier calibration, CVaR sizing & shadow learning.'}
+            </p>
+          </div>
+        </div>
+        <span className={`shrink-0 self-start rounded-full border px-3 py-1 text-[11px] font-bold whitespace-nowrap ${verdictMeta.cls}`}>
+          {verdictMeta.label}
+        </span>
+      </div>
+
+      {/* Learning Telemetry Strip */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-[11px] font-mono tabular-nums">
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-3 py-2">
+          <div className="text-[var(--agq-muted)] font-sans">{lang === 'ar' ? 'معدل النسيان λ' : 'Forgetting λ'}</div>
+          <div className="mt-0.5 text-sm font-bold text-[var(--agq-gold)]">{cmp.lastLambda.toFixed(3)}</div>
+        </div>
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-3 py-2">
+          <div className="text-[var(--agq-muted)] font-sans">{lang === 'ar' ? 'متوسط المفاجأة Z' : 'Avg Surprise Z'}</div>
+          <div className="mt-0.5 text-sm font-bold text-[var(--agq-ink)]">{cmp.avgSurpriseZ.toFixed(2)}</div>
+        </div>
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-3 py-2">
+          <div className="text-[var(--agq-muted)] font-sans">{lang === 'ar' ? 'ذاكرة الحالات' : 'Episodic Memory'}</div>
+          <div className="mt-0.5 text-sm font-bold text-[var(--agq-ink)]">{cmp.memoryCount}</div>
+        </div>
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-3 py-2">
+          <div className="text-[var(--agq-muted)] font-sans">{lang === 'ar' ? 'صفقات تعلّم ظلّي' : 'Shadow Learned'}</div>
+          <div className="mt-0.5 text-sm font-bold text-[var(--agq-info)]">{cmp.shadowLearnedCount}</div>
+        </div>
+      </div>
+
+      {/* Dual Curve + Comparison Table */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.2fr_1fr]">
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/60 p-3">
+          <div className="mb-2 flex items-center gap-4 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--agq-gold)]">
+              <span className="h-0.5 w-4 rounded bg-[var(--agq-gold)]" />
+              SR-PC
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[var(--agq-muted)]">
+              <span className="h-0.5 w-4 border-t border-dashed border-[var(--agq-muted)]" />
+              {lang === 'ar' ? 'المحرك الحالي' : 'Baseline'}
+            </span>
+          </div>
+          <SrpcComparisonChart baselineCurve={cmp.baselineCurve} srpcCurve={cmp.srpcCurve} startBalance={startBalance} />
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-[var(--agq-border)]">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[11px] text-[var(--agq-subtle)]">
+                <th className="px-3 py-2 text-start font-medium">{lang === 'ar' ? 'المقياس' : 'Metric'}</th>
+                <th className="px-2.5 py-2 text-end font-medium">{lang === 'ar' ? 'الحالي' : 'Base'}</th>
+                <th className="px-2.5 py-2 text-end font-medium text-[var(--agq-gold)]">SR-PC</th>
+                <th className="px-3 py-2 text-end font-medium">{lang === 'ar' ? 'الفرق' : 'Delta'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.label} className="border-b border-[var(--agq-border)] last:border-b-0">
+                  <td className="px-3 py-2 text-[var(--agq-ink)]">{r.label}</td>
+                  <td className="px-2.5 py-2 text-end font-mono tabular-nums text-[var(--agq-muted)]">{r.base}</td>
+                  <td className="px-2.5 py-2 text-end font-mono font-semibold tabular-nums text-[var(--agq-ink)]">{r.srpc}</td>
+                  <td
+                    className={`px-3 py-2 text-end font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                      r.good === true
+                        ? 'text-[var(--agq-bull)]'
+                        : r.good === false
+                          ? 'text-[var(--agq-bear)]'
+                          : 'text-[var(--agq-muted)]'
+                    }`}
+                  >
+                    {r.delta}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Recent SR-PC Decisions */}
+      {cmp.recentDecisions.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-[var(--agq-border)]">
+          <table className="w-full min-w-[680px] border-collapse text-[11px]">
+            <thead>
+              <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-subtle)]">
+                <th className="px-3 py-2 text-start font-medium">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
+                <th className="px-2 py-2 text-end font-medium">Z-Surp</th>
+                <th className="px-2 py-2 text-end font-medium">λ</th>
+                <th className="px-2 py-2 text-end font-medium">{lang === 'ar' ? 'الحالي ← SR-PC' : 'Base → SR-PC'}</th>
+                <th className="px-2 py-2 text-end font-medium">Brier</th>
+                <th className="px-2 py-2 text-center font-medium">{lang === 'ar' ? 'القرار' : 'Action'}</th>
+                <th className="px-3 py-2 text-end font-medium">{lang === 'ar' ? 'النتيجة' : 'R'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cmp.recentDecisions.slice(0, 10).map((d) => (
+                <tr key={d.signalId} className="border-b border-[var(--agq-border)] last:border-b-0 font-mono tabular-nums">
+                  <td className="px-3 py-1.5 text-[var(--agq-muted)] whitespace-nowrap">
+                    {formatTimestamp(d.time, cmp.interval, lang)}
+                  </td>
+                  <td className="px-2 py-1.5 text-end text-[var(--agq-ink)]">{d.surpriseZ.toFixed(2)}</td>
+                  <td className="px-2 py-1.5 text-end text-[var(--agq-muted)]">{d.forgettingLambda.toFixed(3)}</td>
+                  <td className="px-2 py-1.5 text-end text-[var(--agq-ink)]">
+                    {d.baselinePosterior.toFixed(0)}% → <strong className="text-[var(--agq-gold)]">{d.srpcPosterior.toFixed(0)}%</strong>
+                  </td>
+                  <td className="px-2 py-1.5 text-end text-[var(--agq-muted)]">{d.brierRolling.toFixed(3)}</td>
+                  <td className="px-2 py-1.5 text-center font-sans whitespace-nowrap">
+                    <span
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                        d.action === 'ABSTAIN'
+                          ? 'bg-[var(--agq-surface)] text-[var(--agq-muted)]'
+                          : d.action === 'REDUCE'
+                            ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                            : 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                      }`}
+                    >
+                      {d.action === 'ABSTAIN'
+                        ? (lang === 'ar' ? 'امتناع (ظل)' : 'Shadow Skip')
+                        : d.action === 'REDUCE'
+                          ? `${d.sizeMultiplier.toFixed(2)}×`
+                          : `${d.sizeMultiplier.toFixed(2)}×`}
+                    </span>
+                  </td>
+                  <td
+                    className={`px-3 py-1.5 text-end font-semibold ${
+                      d.isShadow
+                        ? 'text-[var(--agq-subtle)]'
+                        : d.weightedNetR >= 0
+                          ? 'text-[var(--agq-bull)]'
+                          : 'text-[var(--agq-bear)]'
+                    }`}
+                  >
+                    {d.isShadow ? `(${d.actualNetR >= 0 ? '+' : ''}${d.actualNetR.toFixed(2)}R)` : `${d.weightedNetR >= 0 ? '+' : ''}${d.weightedNetR.toFixed(2)}R`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function IfcaThreeWayChart({
+  baselineCurve,
+  srpcCurve,
+  ifcaCurve,
+  startBalance,
+}: {
+  baselineCurve: number[];
+  srpcCurve: number[] | null;
+  ifcaCurve: number[];
+  startBalance: number;
+}) {
+  if (baselineCurve.length < 2 || ifcaCurve.length < 2) {
+    return <div className="flex h-48 items-center justify-center text-xs text-[var(--agq-subtle)]">—</div>;
+  }
+
+  const width = 920;
+  const height = 210;
+  const padL = 64;
+  const padR = 16;
+  const padT = 16;
+  const padB = 22;
+
+  const allVals = [...baselineCurve, ...ifcaCurve, ...(srpcCurve ?? []), startBalance];
+  const minVal = Math.min(...allVals) * 0.992;
+  const maxVal = Math.max(...allVals) * 1.008;
+  const span = Math.max(1, maxVal - minVal);
+  const steps = Math.max(1, baselineCurve.length - 1);
+
+  const xOf = (i: number) => padL + (i / steps) * (width - padL - padR);
+  const yOf = (v: number) => padT + ((maxVal - v) / span) * (height - padT - padB);
+  const toPath = (arr: number[]) =>
+    arr.map((v, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i).toFixed(1)} ${yOf(v).toFixed(1)}`).join(' ');
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="h-52 w-full" preserveAspectRatio="none">
+      {[minVal, startBalance, maxVal].map((tv, i) => (
+        <g key={i}>
+          <line
+            x1={padL}
+            y1={yOf(tv)}
+            x2={width - padR}
+            y2={yOf(tv)}
+            stroke={i === 1 ? 'var(--agq-gold-border)' : 'rgba(148,163,184,0.14)'}
+            strokeDasharray={i === 1 ? '4 4' : '2 3'}
+          />
+          <text
+            x={padL - 8}
+            y={yOf(tv) + 3.5}
+            textAnchor="end"
+            fill="var(--agq-muted)"
+            fontSize="10"
+            fontFamily="IBM Plex Mono"
+          >
+            ${Math.round(tv).toLocaleString('en-US')}
+          </text>
+        </g>
+      ))}
+      <path
+        d={toPath(baselineCurve)}
+        fill="none"
+        stroke="var(--agq-muted)"
+        strokeOpacity="0.6"
+        strokeWidth="1.5"
+        strokeDasharray="5 4"
+      />
+      {srpcCurve && srpcCurve.length === baselineCurve.length && (
+        <path
+          d={toPath(srpcCurve)}
+          fill="none"
+          stroke="var(--agq-info)"
+          strokeOpacity="0.8"
+          strokeWidth="1.7"
+          strokeDasharray="3 2"
+        />
+      )}
+      <path
+        d={toPath(ifcaCurve)}
+        fill="none"
+        stroke="var(--agq-gold)"
+        strokeWidth="2.6"
+      />
+    </svg>
+  );
+}
+
+function IfcaArchitectureSection({
+  ifca,
+  srpc,
+  startBalance,
+  lang,
+}: {
+  ifca: IfcaComparisonResult;
+  srpc: SrpcComparisonResult | null;
+  startBalance: number;
+  lang: Language;
+}) {
+  const verdictMeta =
+    ifca.overallVerdict === 'IFCA_BETTER'
+      ? {
+          label: lang === 'ar' ? 'IFCA متفوّق على العينة الحالية' : 'IFCA Outperformed',
+          cls: 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]',
+        }
+      : ifca.overallVerdict === 'BASELINE_BETTER'
+        ? {
+            label: lang === 'ar' ? 'المحرك الحالي أفضل هنا' : 'Baseline Stronger Here',
+            cls: 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]',
+          }
+        : {
+            label: lang === 'ar' ? 'تحوّل مخاطرة متوازن' : 'Balanced / Risk-Shifted',
+            cls: 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]',
+          };
+
+  const phaseText =
+    ifca.clock.phaseLabel === 'ABSORPTION'
+      ? lang === 'ar' ? 'امتصاص صامت' : 'Absorption'
+      : ifca.clock.phaseLabel === 'EXPANSION'
+        ? lang === 'ar' ? 'تمدّد حاد' : 'Expansion'
+        : ifca.clock.phaseLabel === 'DEAD_CHOP'
+          ? lang === 'ar' ? 'ركود مضغوط' : 'Dead Chop'
+          : lang === 'ar' ? 'استيقاظ سيولة' : 'Awakening';
+
+  const lawLabels: Array<{ key: keyof IfcaComparisonResult['vaults']['mechanicsStrength']; label: string }> = [
+    { key: 'obligationEdge', label: lang === 'ar' ? 'الإلزام' : 'Obligation' },
+    { key: 'sweepRupture', label: lang === 'ar' ? 'الكسر' : 'Sweep' },
+    { key: 'absorption', label: lang === 'ar' ? 'الامتصاص' : 'Absorption' },
+    { key: 'exhaustion', label: lang === 'ar' ? 'التشبع' : 'Exhaustion' },
+  ];
+
+  const oblPct = Math.round(((ifca.latestObligation.netBalance + 1) / 2) * 100);
+
+  return (
+    <div className="flex flex-col gap-4 border border-[var(--agq-gold-border)] bg-[var(--agq-card)] p-4">
+      {/* Header */}
+      <div className="flex flex-col gap-2 border-b border-[var(--agq-border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-2.5">
+          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]">
+            <Scale className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--agq-ink)]">
+              {lang === 'ar'
+                ? 'هندسة IFCA — حقول الإلزام ومحكمة التوأم المتضاد'
+                : 'IFCA — Intent-Field Contradiction Architecture'}
+            </h2>
+            <p className="mt-0.5 text-[11px] text-[var(--agq-muted)]">
+              {lang === 'ar'
+                ? 'مقارنة سببية ثلاثية صارمة (بدون نظرة مستقبلية): ساعة التوتر الحدثي + حقل المتداولين المحاصرين + محكمة المدّعي والمدافع + خزائن الذاكرة الطبقية وهدم الفرضيات.'
+                : 'Strictly causal 3-way engine lab: Event-Tension Clock, Trapped-Mind Obligation Field, Adversarial Proof Court (Prosecutor vs Defender), and Stratified Causal Vaults.'}
+            </p>
+          </div>
+        </div>
+        <span className={`shrink-0 self-start rounded-full border px-3 py-1 text-[11px] font-bold whitespace-nowrap ${verdictMeta.cls}`}>
+          {verdictMeta.label}
+        </span>
+      </div>
+
+      {/* 4-Pillar Live Telemetry */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        {/* Pillar 1: Event-Tension Clock */}
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3">
+          <div className="flex items-center justify-between text-[11px] text-[var(--agq-muted)]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--agq-ink)]">
+              <Clock3 className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+              {lang === 'ar' ? 'ساعة التوتر' : 'Tension Clock'}
+            </span>
+            <span className="rounded bg-[var(--agq-gold-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--agq-gold)]">
+              {phaseText}
+            </span>
+          </div>
+          <div className="mt-2 flex items-baseline justify-between font-mono tabular-nums">
+            <span className="text-base font-bold text-[var(--agq-ink)]">{ifca.clock.totalTensionUnits}u</span>
+            <span className="text-[10px] text-[var(--agq-muted)]">
+              {lang === 'ar' ? 'ضغط' : 'Comp'} {ifca.clock.latestCompression.toFixed(2)}× · {lang === 'ar' ? 'كفاءة' : 'Eff'} {ifca.clock.latestEfficiency.toFixed(2)}
+            </span>
+          </div>
+        </div>
+
+        {/* Pillar 2: Trapped-Mind Obligation Field */}
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3">
+          <div className="flex items-center justify-between text-[11px] text-[var(--agq-muted)]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--agq-ink)]">
+              <Flame className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+              {lang === 'ar' ? 'حقل الإلزام' : 'Obligation Field'}
+            </span>
+            <span className="font-mono text-[10px] tabular-nums text-[var(--agq-ink)]">
+              {ifca.latestObligation.netBalance >= 0 ? '+' : ''}{ifca.latestObligation.netBalance.toFixed(2)}
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-border)]">
+            <div
+              className={`h-full transition-all ${ifca.latestObligation.netBalance >= 0 ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'}`}
+              style={{ width: `${oblPct}%` }}
+            />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] tabular-nums text-[var(--agq-muted)]">
+            <span>{lang === 'ar' ? 'وقود لصالحنا' : 'Allied'} {ifca.latestObligation.alliedFuel.toFixed(1)}</span>
+            <span>{lang === 'ar' ? 'خصم مضاد' : 'Enemy'} {ifca.latestObligation.enemyFuel.toFixed(1)}</span>
+          </div>
+        </div>
+
+        {/* Pillar 3: Adversarial Court Tally */}
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--agq-ink)]">
+              <Scale className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+              {lang === 'ar' ? 'أحكام المحكمة' : 'Court Verdicts'}
+            </span>
+            <span className="font-mono text-[10px] tabular-nums text-[var(--agq-gold)]">
+              Δ {ifca.avgMargin >= 0 ? '+' : ''}{ifca.avgMargin.toFixed(1)}
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-4 gap-1 text-center font-mono text-[10px] tabular-nums">
+            <div className="rounded bg-[var(--agq-bull-soft)] py-1 text-[var(--agq-bull)]">
+              <div className="font-bold">{ifca.convictionCount}</div>
+              <div className="font-sans text-[9px]">{lang === 'ar' ? 'حسم' : 'Conv'}</div>
+            </div>
+            <div className="rounded bg-[var(--agq-gold-soft)] py-1 text-[var(--agq-gold)]">
+              <div className="font-bold">{ifca.conditionalCount}</div>
+              <div className="font-sans text-[9px]">{lang === 'ar' ? 'مشروط' : 'Cond'}</div>
+            </div>
+            <div className="rounded bg-[var(--agq-surface)] py-1 text-[var(--agq-muted)]">
+              <div className="font-bold">{Math.max(0, ifca.abstainedCount - ifca.scarVetoCount)}</div>
+              <div className="font-sans text-[9px]">{lang === 'ar' ? 'صمت' : 'Hold'}</div>
+            </div>
+            <div className="rounded bg-[var(--agq-bear-soft)] py-1 text-[var(--agq-bear)]">
+              <div className="font-bold">{ifca.scarVetoCount}</div>
+              <div className="font-sans text-[9px]">{lang === 'ar' ? 'ندبة' : 'Veto'}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Pillar 4: Stratified Causal Vaults */}
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--agq-ink)]">
+              <Vault className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+              {lang === 'ar' ? 'الخزائن الطبقية' : 'Causal Vaults'}
+            </span>
+            <span className="font-mono text-[10px] tabular-nums text-[var(--agq-muted)]">
+              E{ifca.vaults.stageEpoch} · {lang === 'ar' ? 'هدم' : 'Reset'} {ifca.vaults.stageDemolitions}
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1">
+            {lawLabels.map((lw) => {
+              const val = ifca.vaults.mechanicsStrength[lw.key];
+              const pct = Math.max(15, Math.min(100, ((val - 0.65) / 0.75) * 100));
+              return (
+                <div key={lw.key} className="flex flex-col gap-0.5 text-[9px]">
+                  <div className="flex justify-between text-[var(--agq-muted)]">
+                    <span>{lw.label}</span>
+                    <span className="font-mono tabular-nums">{val.toFixed(2)}</span>
+                  </div>
+                  <div className="h-1 w-full rounded bg-[var(--agq-border)]">
+                    <div className="h-full rounded bg-[var(--agq-gold)]" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* 3-Way Equity Curve + Side-by-Side Table */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.2fr_1fr]">
+        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/60 p-3">
+          <div className="mb-2 flex flex-wrap items-center gap-4 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--agq-gold)]">
+              <span className="h-0.5 w-4 rounded bg-[var(--agq-gold)]" />
+              IFCA
+            </span>
+            {srpc && (
+              <span className="inline-flex items-center gap-1.5 text-[var(--agq-info)]">
+                <span className="h-0.5 w-4 border-t border-dashed border-[var(--agq-info)]" />
+                SR-PC
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5 text-[var(--agq-muted)]">
+              <span className="h-0.5 w-4 border-t border-dashed border-[var(--agq-muted)]" />
+              {lang === 'ar' ? 'المحرك الحالي' : 'Baseline'}
+            </span>
+          </div>
+          <IfcaThreeWayChart
+            baselineCurve={ifca.baselineCurve}
+            srpcCurve={srpc?.srpcCurve ?? null}
+            ifcaCurve={ifca.ifcaCurve}
+            startBalance={startBalance}
+          />
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-[var(--agq-border)]">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[11px] text-[var(--agq-subtle)]">
+                <th className="px-3 py-2 text-start font-medium">{lang === 'ar' ? 'المقياس' : 'Metric'}</th>
+                <th className="px-2 py-2 text-end font-medium">{lang === 'ar' ? 'الحالي' : 'Base'}</th>
+                {srpc && <th className="px-2 py-2 text-end font-medium text-[var(--agq-info)]">SR-PC</th>}
+                <th className="px-2.5 py-2 text-end font-medium text-[var(--agq-gold)]">IFCA</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                {
+                  label: lang === 'ar' ? 'العائد الصافي' : 'Net Return',
+                  base: `${ifca.baseline.totalReturnPct >= 0 ? '+' : ''}${ifca.baseline.totalReturnPct.toFixed(2)}%`,
+                  srpc: srpc ? `${srpc.srpc.totalReturnPct >= 0 ? '+' : ''}${srpc.srpc.totalReturnPct.toFixed(2)}%` : '',
+                  val: `${ifca.ifca.totalReturnPct >= 0 ? '+' : ''}${ifca.ifca.totalReturnPct.toFixed(2)}%`,
+                  good: ifca.returnDeltaPct > 0.05 ? true : ifca.returnDeltaPct < -0.05 ? false : null,
+                },
+                {
+                  label: lang === 'ar' ? 'أقصى تراجع (DD)' : 'Max Drawdown',
+                  base: `-${ifca.baseline.maxDrawdownPct.toFixed(2)}%`,
+                  srpc: srpc ? `-${srpc.srpc.maxDrawdownPct.toFixed(2)}%` : '',
+                  val: `-${ifca.ifca.maxDrawdownPct.toFixed(2)}%`,
+                  good: ifca.drawdownDeltaPct < -0.05 ? true : ifca.drawdownDeltaPct > 0.05 ? false : null,
+                },
+                {
+                  label: lang === 'ar' ? 'التوقع (Expectancy)' : 'Expectancy',
+                  base: `${ifca.baseline.expectancyR >= 0 ? '+' : ''}${ifca.baseline.expectancyR.toFixed(2)}R`,
+                  srpc: srpc ? `${srpc.srpc.expectancyR >= 0 ? '+' : ''}${srpc.srpc.expectancyR.toFixed(2)}R` : '',
+                  val: `${ifca.ifca.expectancyR >= 0 ? '+' : ''}${ifca.ifca.expectancyR.toFixed(2)}R`,
+                  good: ifca.expectancyDeltaR > 0.01 ? true : ifca.expectancyDeltaR < -0.01 ? false : null,
+                },
+                {
+                  label: lang === 'ar' ? 'نسبة الفوز' : 'Win Rate',
+                  base: `${ifca.baseline.winRatePct.toFixed(1)}%`,
+                  srpc: srpc ? `${srpc.srpc.winRatePct.toFixed(1)}%` : '',
+                  val: `${ifca.ifca.winRatePct.toFixed(1)}%`,
+                  good:
+                    ifca.ifca.winRatePct > ifca.baseline.winRatePct + 0.5
+                      ? true
+                      : ifca.ifca.winRatePct < ifca.baseline.winRatePct - 0.5
+                        ? false
+                        : null,
+                },
+                {
+                  label: lang === 'ar' ? 'معامل الربحية (PF)' : 'Profit Factor',
+                  base: ifca.baseline.profitFactor.toFixed(2),
+                  srpc: srpc ? srpc.srpc.profitFactor.toFixed(2) : '',
+                  val: ifca.ifca.profitFactor.toFixed(2),
+                  good:
+                    ifca.ifca.profitFactor > ifca.baseline.profitFactor + 0.05
+                      ? true
+                      : ifca.ifca.profitFactor < ifca.baseline.profitFactor - 0.05
+                        ? false
+                        : null,
+                },
+                {
+                  label: lang === 'ar' ? 'الصفقات / ندوب الفخ' : 'Trades / Scars',
+                  base: `${ifca.baseline.tradesTaken}`,
+                  srpc: srpc ? `${srpc.srpc.tradesTaken}` : '',
+                  val: `${ifca.ifca.tradesTaken} / ${ifca.vaults.scarCount}`,
+                  good: null,
+                },
+              ].map((r) => (
+                <tr key={r.label} className="border-b border-[var(--agq-border)] last:border-b-0">
+                  <td className="px-3 py-2 text-[var(--agq-ink)]">{r.label}</td>
+                  <td className="px-2 py-2 text-end font-mono tabular-nums text-[var(--agq-muted)]">{r.base}</td>
+                  {srpc && (
+                    <td className="px-2 py-2 text-end font-mono tabular-nums text-[var(--agq-info)]">{r.srpc}</td>
+                  )}
+                  <td
+                    className={`px-2.5 py-2 text-end font-mono font-semibold tabular-nums whitespace-nowrap ${
+                      r.good === true
+                        ? 'text-[var(--agq-bull)]'
+                        : r.good === false
+                          ? 'text-[var(--agq-bear)]'
+                          : 'text-[var(--agq-ink)]'
+                    }`}
+                  >
+                    {r.val}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Adversarial Court Session Ledger */}
+      {ifca.recentTrials.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-[var(--agq-border)]">
+          <table className="w-full min-w-[780px] border-collapse text-[11px]">
+            <thead>
+              <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-subtle)]">
+                <th className="px-3 py-2 text-start font-medium">{lang === 'ar' ? 'الوقت / الوحدة' : 'Time / Unit'}</th>
+                <th className="px-2 py-2 text-center font-medium">{lang === 'ar' ? 'المدّعي مقابل المدافع' : 'Prosecutor vs Defender'}</th>
+                <th className="px-2 py-2 text-end font-medium">{lang === 'ar' ? 'الإلزام' : 'Oblig.'}</th>
+                <th className="px-2 py-2 text-center font-medium">{lang === 'ar' ? 'حكم المحكمة' : 'Verdict'}</th>
+                <th className="px-2.5 py-2 text-start font-medium">{lang === 'ar' ? 'منطوق السببية' : 'Causal Brief'}</th>
+                <th className="px-3 py-2 text-end font-medium">{lang === 'ar' ? 'النتيجة' : 'R'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ifca.recentTrials.slice(0, 10).map((t) => {
+                const isExecuted = t.sizeMultiplier > 0;
+                const badgeCls =
+                  t.verdict === 'COLLAPSE_CONVICTION'
+                    ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                    : t.verdict === 'CONDITIONAL_STRIKE'
+                      ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                      : t.verdict === 'SCAR_VETO'
+                        ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                        : 'bg-[var(--agq-surface)] text-[var(--agq-muted)]';
+                const badgeLabel =
+                  t.verdict === 'COLLAPSE_CONVICTION'
+                    ? lang === 'ar' ? `حسم ${t.sizeMultiplier.toFixed(2)}×` : `Conv ${t.sizeMultiplier.toFixed(2)}×`
+                    : t.verdict === 'CONDITIONAL_STRIKE'
+                      ? lang === 'ar' ? `مشروط ${t.sizeMultiplier.toFixed(2)}×` : `Cond ${t.sizeMultiplier.toFixed(2)}×`
+                      : t.verdict === 'SCAR_VETO'
+                        ? lang === 'ar' ? 'إسقاط بندبة' : 'Scar Veto'
+                        : lang === 'ar' ? 'صمت' : 'Hold';
+
+                return (
+                  <tr key={t.signalId} className="border-b border-[var(--agq-border)] last:border-b-0">
+                    <td className="px-3 py-2 font-mono tabular-nums text-[var(--agq-muted)] whitespace-nowrap">
+                      <div>{formatTimestamp(t.time, ifca.interval, lang)}</div>
+                      <div className="text-[9px] text-[var(--agq-subtle)]">T{t.tensionUnit} · E{t.stageEpoch}</div>
+                    </td>
+                    <td className="px-2 py-2">
+                      <div className="flex items-center justify-center gap-1.5 font-mono text-[10px] tabular-nums">
+                        <span className="font-semibold text-[var(--agq-bull)]">{t.prosecutorScore.toFixed(0)}</span>
+                        <div className="flex h-1.5 w-20 overflow-hidden rounded-full bg-[var(--agq-border)]">
+                          <div
+                            className="h-full bg-[var(--agq-bull)]"
+                            style={{ width: `${Math.round((t.prosecutorScore / Math.max(1, t.prosecutorScore + t.defenderScore)) * 100)}%` }}
+                          />
+                          <div
+                            className="h-full bg-[var(--agq-bear)]/80"
+                            style={{ width: `${Math.round((t.defenderScore / Math.max(1, t.prosecutorScore + t.defenderScore)) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="font-semibold text-[var(--agq-bear)]">{t.defenderScore.toFixed(0)}</span>
+                      </div>
+                    </td>
+                    <td
+                      className={`px-2 py-2 text-end font-mono tabular-nums ${
+                        t.obligationNet >= 0.2 ? 'text-[var(--agq-bull)]' : t.obligationNet < 0 ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-muted)]'
+                      }`}
+                    >
+                      {t.obligationNet >= 0 ? '+' : ''}{t.obligationNet.toFixed(2)}
+                    </td>
+                    <td className="px-2 py-2 text-center whitespace-nowrap">
+                      <span className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold ${badgeCls}`}>
+                        {t.verdict === 'SCAR_VETO' && <ShieldAlert className="h-3 w-3" />}
+                        {badgeLabel}
+                      </span>
+                    </td>
+                    <td className="px-2.5 py-2 text-[var(--agq-ink)]">
+                      <span>{lang === 'ar' ? t.briefAr : t.briefEn}</span>
+                      {t.demolishedAfter && (
+                        <span className="ms-1.5 inline-flex items-center rounded bg-[var(--agq-bear-soft)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--agq-bear)] whitespace-nowrap">
+                          {lang === 'ar' ? 'هدم فرضية المرحلة' : 'Stage Reset'}
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-end font-mono font-semibold tabular-nums whitespace-nowrap ${
+                        !isExecuted
+                          ? 'text-[var(--agq-subtle)]'
+                          : t.weightedNetR >= 0
+                            ? 'text-[var(--agq-bull)]'
+                            : 'text-[var(--agq-bear)]'
+                      }`}
+                    >
+                      {!isExecuted
+                        ? `(${t.actualNetR >= 0 ? '+' : ''}${t.actualNetR.toFixed(2)}R)`
+                        : `${t.weightedNetR >= 0 ? '+' : ''}${t.weightedNetR.toFixed(2)}R`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function BacktestView({
   symbol,
   interval,
@@ -209,6 +991,7 @@ export function BacktestView({
   onChangeInterval,
   settings,
   onUpdateSettings,
+  snapshot = null,
   result,
   savedReports,
   optimizerResults,
@@ -232,6 +1015,14 @@ export function BacktestView({
   };
 
   const m = result?.metrics;
+  const srpcComparison = useMemo(
+    () => (snapshot && result && result.trades.length >= 3 ? runSrpcComparison(snapshot, result) : null),
+    [snapshot, result],
+  );
+  const ifcaComparison = useMemo(
+    () => (snapshot && result && result.trades.length >= 3 ? runIfcaComparison(snapshot, result) : null),
+    [snapshot, result],
+  );
   const overfitGap =
     result && result.inSample.totalTrades >= 3 && result.outOfSample.totalTrades >= 3
       ? result.inSample.winRatePct - result.outOfSample.winRatePct
@@ -481,6 +1272,21 @@ export function BacktestView({
             </p>
           </div>
         </div>
+      )}
+
+      {/* IFCA Intent-Field Contradiction Architecture (3-Way Lab) */}
+      {ifcaComparison && result && (
+        <IfcaArchitectureSection
+          ifca={ifcaComparison}
+          srpc={srpcComparison}
+          startBalance={result.settings.accountBalance}
+          lang={lang}
+        />
+      )}
+
+      {/* SR-PC Fast-Learning Architecture Head-to-Head Comparison */}
+      {srpcComparison && result && (
+        <SrpcBenchmarkSection cmp={srpcComparison} startBalance={result.settings.accountBalance} lang={lang} />
       )}
 
       {/* Monte Carlo Simulation Fan Chart */}
