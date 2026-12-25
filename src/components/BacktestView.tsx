@@ -8,6 +8,7 @@ import type {
   AnalysisSnapshot,
   BacktestResult,
   EngineSettings,
+  JournalEntry,
   Language,
   MarketSymbol,
   OptimizerCandidate,
@@ -33,13 +34,14 @@ interface BacktestViewProps {
   onSaveReport: (report: BacktestResult) => void;
   onDeleteReport: (id: string) => void;
   onRunRefresh: () => void;
+  journal?: JournalEntry[];
   loading: boolean;
   t: Translations;
   lang: Language;
 }
 
 const INTERVALS: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
-const LOOKBACK_OPTIONS = [420, 800, 1500, 2000];
+const LOOKBACK_OPTIONS = [420, 800, 1500, 3000, 4000];
 
 function MonteCarloChart({
   mc,
@@ -978,6 +980,60 @@ function IfcaArchitectureSection({
           </table>
         </div>
       )}
+
+      {/* Session Edge Matrix (Asia / London / New York / Off-Hours) */}
+      {ifca.sessionBreakdown.length > 0 && (
+        <div className="overflow-x-auto rounded-lg border border-[var(--agq-border)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-3 py-2">
+            <span className="text-xs font-semibold text-[var(--agq-ink)]">
+              {lang === 'ar' ? 'خريطة تفوّق الجلسات (Baseline مقابل IFCA)' : 'Session Edge Matrix (Baseline vs IFCA)'}
+            </span>
+            {(ifca.vaults.personalScarsUsed > 0 || ifca.vaults.personalVictoriesUsed > 0) && (
+              <span className="rounded border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--agq-gold)]">
+                {lang === 'ar'
+                  ? `ذاكرة دفترك: ${ifca.vaults.personalVictoriesUsed} فوز · ${ifca.vaults.personalScarsUsed} ندبة`
+                  : `Journal Memory: ${ifca.vaults.personalVictoriesUsed}W · ${ifca.vaults.personalScarsUsed}S`}
+              </span>
+            )}
+          </div>
+          <table className="w-full min-w-[660px] border-collapse text-[11px]">
+            <thead>
+              <tr className="border-b border-[var(--agq-border)] text-[var(--agq-subtle)]">
+                <th className="px-3 py-2 text-start font-medium">{lang === 'ar' ? 'الجلسة (UTC)' : 'Session (UTC)'}</th>
+                <th className="px-2 py-2 text-end font-medium">{lang === 'ar' ? 'صفقات Base' : 'Base N'}</th>
+                <th className="px-2 py-2 text-end font-medium">{lang === 'ar' ? 'فوز Base' : 'Base WR'}</th>
+                <th className="px-2 py-2 text-end font-medium">{lang === 'ar' ? 'صافي Base' : 'Base Net R'}</th>
+                <th className="px-2 py-2 text-end font-medium text-[var(--agq-gold)]">{lang === 'ar' ? 'صفقات IFCA' : 'IFCA N'}</th>
+                <th className="px-2 py-2 text-end font-medium text-[var(--agq-gold)]">{lang === 'ar' ? 'فوز IFCA' : 'IFCA WR'}</th>
+                <th className="px-2 py-2 text-end font-medium text-[var(--agq-gold)]">{lang === 'ar' ? 'توقّع IFCA' : 'IFCA Exp'}</th>
+                <th className="px-3 py-2 text-end font-medium text-[var(--agq-gold)]">{lang === 'ar' ? 'صافي IFCA' : 'IFCA Net R'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ifca.sessionBreakdown.map((row) => (
+                <tr key={row.session} className="border-b border-[var(--agq-border)] last:border-b-0 font-mono tabular-nums">
+                  <td className="px-3 py-2 font-sans font-medium text-[var(--agq-ink)]">
+                    {lang === 'ar' ? row.labelAr : row.labelEn}
+                  </td>
+                  <td className="px-2 py-2 text-end text-[var(--agq-muted)]">{row.baselineTrades}</td>
+                  <td className="px-2 py-2 text-end text-[var(--agq-muted)]">{row.baselineWinRatePct.toFixed(0)}%</td>
+                  <td className={`px-2 py-2 text-end ${row.baselineNetR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                    {row.baselineNetR >= 0 ? '+' : ''}{row.baselineNetR.toFixed(2)}R
+                  </td>
+                  <td className="px-2 py-2 text-end font-semibold text-[var(--agq-ink)]">{row.ifcaTrades}</td>
+                  <td className="px-2 py-2 text-end font-semibold text-[var(--agq-ink)]">{row.ifcaWinRatePct.toFixed(0)}%</td>
+                  <td className={`px-2 py-2 text-end font-semibold ${row.ifcaExpectancyR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                    {row.ifcaExpectancyR >= 0 ? '+' : ''}{row.ifcaExpectancyR.toFixed(2)}R
+                  </td>
+                  <td className={`px-3 py-2 text-end font-bold ${row.ifcaNetR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                    {row.ifcaNetR >= 0 ? '+' : ''}{row.ifcaNetR.toFixed(2)}R
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
@@ -1001,6 +1057,7 @@ export function BacktestView({
   onSaveReport,
   onDeleteReport,
   onRunRefresh,
+  journal = [],
   loading,
   t,
   lang,
@@ -1020,8 +1077,8 @@ export function BacktestView({
     [snapshot, result],
   );
   const ifcaComparison = useMemo(
-    () => (snapshot && result && result.trades.length >= 3 ? runIfcaComparison(snapshot, result) : null),
-    [snapshot, result],
+    () => (snapshot && result && result.trades.length >= 3 ? runIfcaComparison(snapshot, result, journal) : null),
+    [snapshot, result, journal],
   );
   const overfitGap =
     result && result.inSample.totalTrades >= 3 && result.outOfSample.totalTrades >= 3

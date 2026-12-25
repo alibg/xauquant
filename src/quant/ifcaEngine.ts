@@ -1,11 +1,15 @@
+import { computeKeyLevels } from './indicators';
 import type {
   AnalysisSnapshot,
   BacktestResult,
   BacktestTrade,
   IfcaVerdict,
+  JournalEntry,
   QuantSignal,
+  SessionEdgeRow,
   SignalDirection,
   SignalIfcaAssessment,
+  TradingSessionKey,
 } from './types';
 
 export type { IfcaVerdict };
@@ -56,6 +60,8 @@ export interface IfcaVaultState {
   scarCount: number;
   victoryArchetypeCount: number;
   scarVetoesCount: number;
+  personalScarsUsed: number;
+  personalVictoriesUsed: number;
 }
 
 export interface IfcaTrialRow {
@@ -112,6 +118,7 @@ export interface IfcaComparisonResult {
   vaults: IfcaVaultState;
   demolitionTimes: number[];
   recentTrials: IfcaTrialRow[];
+  sessionBreakdown: SessionEdgeRow[];
 }
 
 interface TensionBar {
@@ -408,6 +415,35 @@ function evaluateObligationField(
         }
       }
     }
+
+    // Causal sweep check against Prior Day / Prior Week institutional liquidity levels (PDH/PDL/PWH/PWL)
+    const kl = computeKeyLevels(candles, safeIdx);
+    const keyTargets =
+      direction === 'TOP_SHORT' ? [kl.pdh, kl.pwh] : [kl.pdl, kl.pwl];
+    for (const lvl of keyTargets) {
+      if (lvl === null || !Number.isFinite(lvl)) continue;
+      if (direction === 'TOP_SHORT') {
+        const pierced = curBar.high > lvl || prevBar.high > lvl;
+        const reclaimed = curBar.close < lvl;
+        if (pierced && reclaimed) {
+          sweepRupture = 1.0;
+          break;
+        }
+        if (Math.abs(curBar.high - lvl) <= 0.35 * localAtr && reclaimed) {
+          sweepRupture = Math.max(sweepRupture, 0.72);
+        }
+      } else {
+        const pierced = curBar.low < lvl || prevBar.low < lvl;
+        const reclaimed = curBar.close > lvl;
+        if (pierced && reclaimed) {
+          sweepRupture = 1.0;
+          break;
+        }
+        if (Math.abs(curBar.low - lvl) <= 0.35 * localAtr && reclaimed) {
+          sweepRupture = Math.max(sweepRupture, 0.72);
+        }
+      }
+    }
   }
 
   return {
@@ -596,8 +632,151 @@ function createIfcaVaultContext(): IfcaVaultContext {
     surpriseBrake: 0,
     scarVault: [],
     victoryVault: [],
-    demolitionTimes: [],
+  demolitionTimes: [],
   };
+}
+
+interface PersonalMemorySeed {
+  ts: number;
+  kind: 'SCAR' | 'VICTORY';
+  record: FingerprintRecord;
+}
+
+function buildPersonalMemorySeeds(
+  journalEntries: JournalEntry[] | undefined,
+  symbol: AnalysisSnapshot['symbol'],
+): PersonalMemorySeed[] {
+  if (!journalEntries || journalEntries.length === 0) return [];
+  const seeds: PersonalMemorySeed[] = [];
+
+  for (const j of journalEntries) {
+    if (j.symbol !== symbol) continue;
+    const isLoss = j.status === 'LOSS' || (typeof j.realizedR === 'number' && Number.isFinite(j.realizedR) && j.realizedR <= -0.45);
+    const isWin = j.status === 'WIN' || (typeof j.realizedR === 'number' && Number.isFinite(j.realizedR) && j.realizedR >= 0.75);
+    if (!isLoss && !isWin) continue;
+
+    const ms = Date.parse(j.createdAt);
+    if (!Number.isFinite(ms)) continue;
+    const ts = Math.floor(ms / 1000);
+
+    const netR =
+      typeof j.realizedR === 'number' && Number.isFinite(j.realizedR)
+        ? clamp(j.realizedR, -3, 6)
+        : isWin
+          ? 1.5
+          : -1.0;
+
+    const dirSign = j.direction === 'TOP_SHORT' ? -1 : 1;
+    const hasVec =
+      Array.isArray(j.ifcaFingerprint) &&
+      j.ifcaFingerprint.length === 6 &&
+      j.ifcaFingerprint.every((v) => typeof v === 'number' && Number.isFinite(v));
+
+    const vec: [number, number, number, number, number, number] = hasVec
+      ? ([...(j.ifcaFingerprint as [number, number, number, number, number, number])] as [
+          number,
+          number,
+          number,
+          number,
+          number,
+          number,
+        ])
+      : [dirSign, dirSign * -0.4, 0.1, 0, dirSign * 0.18, 0.25];
+
+    seeds.push({
+      ts,
+      kind: isLoss ? 'SCAR' : 'VICTORY',
+      record: { vec, netR, tensionUnit: 0 },
+    });
+  }
+
+  return seeds.sort((a, b) => a.ts - b.ts);
+}
+
+function injectCausalPersonalSeeds(
+  ctx: IfcaVaultContext,
+  seeds: PersonalMemorySeed[],
+  seedCursor: number,
+  upToTime: number,
+): { nextCursor: number; scarsAdded: number; victoriesAdded: number } {
+  let cursor = seedCursor;
+  let scarsAdded = 0;
+  let victoriesAdded = 0;
+
+  while (cursor < seeds.length && seeds[cursor].ts <= upToTime) {
+    const s = seeds[cursor];
+    if (s.kind === 'SCAR') {
+      ctx.scarVault.push(s.record);
+      if (ctx.scarVault.length > 40) ctx.scarVault.shift();
+      scarsAdded += 1;
+    } else {
+      ctx.victoryVault.push(s.record);
+      if (ctx.victoryVault.length > 40) ctx.victoryVault.shift();
+      victoriesAdded += 1;
+    }
+    cursor += 1;
+  }
+
+  return { nextCursor: cursor, scarsAdded, victoriesAdded };
+}
+
+function classifyTradingSession(unixSeconds: number): TradingSessionKey {
+  const d = new Date(unixSeconds * 1000);
+  const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if (mins >= 0 && mins < 7 * 60) return 'ASIA';
+  if (mins >= 7 * 60 && mins < 12 * 60 + 30) return 'LONDON';
+  if (mins >= 12 * 60 + 30 && mins < 20 * 60) return 'NEW_YORK';
+  return 'OFF_HOURS';
+}
+
+function buildSessionBreakdown(
+  rows: Array<{ time: number; baselineR: number; ifcaExecuted: boolean; ifcaWeightedR: number }>,
+): SessionEdgeRow[] {
+  const meta: Array<{ session: TradingSessionKey; labelAr: string; labelEn: string }> = [
+    { session: 'ASIA', labelAr: 'آسيا (00:00-07:00 UTC)', labelEn: 'Asia (00:00-07:00)' },
+    { session: 'LONDON', labelAr: 'لندن (07:00-12:30 UTC)', labelEn: 'London (07:00-12:30)' },
+    { session: 'NEW_YORK', labelAr: 'نيويورك (12:30-20:00 UTC)', labelEn: 'New York (12:30-20:00)' },
+    { session: 'OFF_HOURS', labelAr: 'خارج الذروة (20:00-24:00 UTC)', labelEn: 'Off-Hours (20:00-24:00)' },
+  ];
+
+  const accum = new Map<
+    TradingSessionKey,
+    { bN: number; bW: number; bSum: number; iN: number; iW: number; iSum: number }
+  >();
+  for (const m of meta) {
+    accum.set(m.session, { bN: 0, bW: 0, bSum: 0, iN: 0, iW: 0, iSum: 0 });
+  }
+
+  for (const r of rows) {
+    const bucket = accum.get(classifyTradingSession(r.time));
+    if (!bucket) continue;
+    bucket.bN += 1;
+    if (r.baselineR > 0) bucket.bW += 1;
+    bucket.bSum += r.baselineR;
+
+    if (r.ifcaExecuted) {
+      bucket.iN += 1;
+      if (r.ifcaWeightedR > 0) bucket.iW += 1;
+      bucket.iSum += r.ifcaWeightedR;
+    }
+  }
+
+  return meta.map((m) => {
+    const b = accum.get(m.session)!;
+    return {
+      session: m.session,
+      labelAr: m.labelAr,
+      labelEn: m.labelEn,
+      baselineTrades: b.bN,
+      baselineWinRatePct: b.bN > 0 ? Number(((b.bW / b.bN) * 100).toFixed(1)) : 0,
+      baselineExpectancyR: b.bN > 0 ? Number((b.bSum / b.bN).toFixed(2)) : 0,
+      baselineNetR: Number(b.bSum.toFixed(2)),
+      ifcaTrades: b.iN,
+      ifcaWinRatePct: b.iN > 0 ? Number(((b.iW / b.iN) * 100).toFixed(1)) : 0,
+      ifcaExpectancyR: b.iN > 0 ? Number((b.iSum / b.iN).toFixed(2)) : 0,
+      ifcaNetR: Number(b.iSum.toFixed(2)),
+    };
+  });
 }
 
 function resolveIfcaOutcome(ctx: IfcaVaultContext, entry: PendingTrial): boolean {
@@ -874,6 +1053,7 @@ function evaluateSignalInCourt(
 export function runIfcaComparison(
   snapshot: AnalysisSnapshot,
   backtest: BacktestResult,
+  journalEntries?: JournalEntry[],
 ): IfcaComparisonResult {
   const clock = buildEventTensionClock(snapshot);
   const lastIdx = Math.max(0, clock.length - 1);
@@ -911,9 +1091,14 @@ export function runIfcaComparison(
   const chronTrades: BacktestTrade[] = [...backtest.trades].sort((a, b) => a.entryTime - b.entryTime);
   const ctx = createIfcaVaultContext();
   const pending: PendingTrial[] = [];
+  const personalSeeds = buildPersonalMemorySeeds(journalEntries, snapshot.symbol);
+  let personalSeedCursor = 0;
+  let personalScarsUsed = 0;
+  let personalVictoriesUsed = 0;
 
   const baselineEval: Array<{ weightedR: number; segment: 'IN_SAMPLE' | 'OUT_OF_SAMPLE' }> = [];
   const ifcaEval: Array<{ weightedR: number; segment: 'IN_SAMPLE' | 'OUT_OF_SAMPLE' }> = [];
+  const sessionRows: Array<{ time: number; baselineR: number; ifcaExecuted: boolean; ifcaWeightedR: number }> = [];
   const trials: IfcaTrialRow[] = [];
 
   let convictionCount = 0;
@@ -930,6 +1115,10 @@ export function runIfcaComparison(
         resolveIfcaOutcome(ctx, done);
       }
     }
+    const seeded = injectCausalPersonalSeeds(ctx, personalSeeds, personalSeedCursor, tr.entryTime);
+    personalSeedCursor = seeded.nextCursor;
+    personalScarsUsed += seeded.scarsAdded;
+    personalVictoriesUsed += seeded.victoriesAdded;
 
     const sig = signalById.get(tr.signalId);
     const ev = evaluateSignalInCourt(snapshot, clock, latestBar, ctx, {
@@ -998,6 +1187,12 @@ export function runIfcaComparison(
 
     baselineEval.push({ weightedR: tr.netR, segment: tr.sampleSegment });
     ifcaEval.push({ weightedR: weightedNetR, segment: tr.sampleSegment });
+    sessionRows.push({
+      time: tr.entryTime,
+      baselineR: tr.netR,
+      ifcaExecuted: executed,
+      ifcaWeightedR: weightedNetR,
+    });
     trials.push(row);
 
     pending.push({
@@ -1080,9 +1275,12 @@ export function runIfcaComparison(
       scarCount: ctx.scarVault.length,
       victoryArchetypeCount: ctx.victoryVault.length,
       scarVetoesCount: scarVetoCount,
+      personalScarsUsed,
+      personalVictoriesUsed,
     },
     demolitionTimes: ctx.demolitionTimes,
     recentTrials: [...trials].reverse().slice(0, 14),
+    sessionBreakdown: buildSessionBreakdown(sessionRows),
   };
 }
 
@@ -1093,15 +1291,26 @@ export function runIfcaComparison(
 export function annotateSnapshotWithIfca(
   snapshot: AnalysisSnapshot,
   backtest: BacktestResult | null,
+  journalEntries?: JournalEntry[],
 ): {
   snapshot: AnalysisSnapshot;
   approvedCount: number;
   convictionCount: number;
   vetoedCount: number;
   totalCount: number;
+  personalScarsUsed: number;
+  personalVictoriesUsed: number;
 } {
   if (snapshot.signals.length === 0) {
-    return { snapshot, approvedCount: 0, convictionCount: 0, vetoedCount: 0, totalCount: 0 };
+    return {
+      snapshot,
+      approvedCount: 0,
+      convictionCount: 0,
+      vetoedCount: 0,
+      totalCount: 0,
+      personalScarsUsed: 0,
+      personalVictoriesUsed: 0,
+    };
   }
 
   const clock = buildEventTensionClock(snapshot);
@@ -1122,6 +1331,10 @@ export function annotateSnapshotWithIfca(
   const chronSignals = [...snapshot.signals].sort((a, b) => a.time - b.time);
   const ctx = createIfcaVaultContext();
   const pending: PendingTrial[] = [];
+  const personalSeeds = buildPersonalMemorySeeds(journalEntries, snapshot.symbol);
+  let personalSeedCursor = 0;
+  let personalScarsUsed = 0;
+  let personalVictoriesUsed = 0;
 
   const assessments = new Map<string, SignalIfcaAssessment>();
   let approvedCount = 0;
@@ -1135,6 +1348,10 @@ export function annotateSnapshotWithIfca(
         resolveIfcaOutcome(ctx, done);
       }
     }
+    const seeded = injectCausalPersonalSeeds(ctx, personalSeeds, personalSeedCursor, sig.time);
+    personalSeedCursor = seeded.nextCursor;
+    personalScarsUsed += seeded.scarsAdded;
+    personalVictoriesUsed += seeded.victoriesAdded;
 
     const ev = evaluateSignalInCourt(snapshot, clock, fallbackBar, ctx, {
       barIdx: sig.barIndex,
@@ -1213,5 +1430,7 @@ export function annotateSnapshotWithIfca(
     convictionCount,
     vetoedCount,
     totalCount: snapshot.signals.length,
+    personalScarsUsed,
+    personalVictoriesUsed,
   };
 }

@@ -11,6 +11,7 @@ import {
   computeAtrPercentile,
   computeDealingRange,
   computeEMA,
+  computeKeyLevels,
   computeRSI,
   computeVolumeRatio,
   computeZScore,
@@ -837,6 +838,7 @@ export function runAnalysisAndBacktest(
     barDelta,
     cvd,
     mtf: mtf ?? (mtfResolver.latest.timeframes.some((tf) => tf.available) ? mtfResolver.latest : null),
+    keyLevels: candles.length > 0 ? computeKeyLevels(candles, lastIdx) : { pdh: null, pdl: null, pwh: null, pwl: null },
   };
 
   const backtest: BacktestResult = {

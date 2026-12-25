@@ -292,6 +292,40 @@ export interface AnalysisSnapshot {
   barDelta: number[];
   cvd: number[];
   mtf: MTFContext | null;
+  keyLevels: KeyLevels;
+}
+
+export interface KeyLevels {
+  pdh: number | null;
+  pdl: number | null;
+  pwh: number | null;
+  pwl: number | null;
+}
+
+export interface BtcOrderflowLive {
+  bidAskImbalancePct: number;
+  topBidUsd: number;
+  topAskUsd: number;
+  liveBuyDeltaPct: number;
+  netDeltaUsd: number;
+  tradeCount: number;
+  updatedAt: number;
+}
+
+export type TradingSessionKey = 'ASIA' | 'LONDON' | 'NEW_YORK' | 'OFF_HOURS';
+
+export interface SessionEdgeRow {
+  session: TradingSessionKey;
+  labelAr: string;
+  labelEn: string;
+  baselineTrades: number;
+  baselineWinRatePct: number;
+  baselineExpectancyR: number;
+  baselineNetR: number;
+  ifcaTrades: number;
+  ifcaWinRatePct: number;
+  ifcaExpectancyR: number;
+  ifcaNetR: number;
 }
 
 export interface MonteCarloResult {
@@ -416,5 +450,6 @@ export interface JournalEntry {
   realizedR?: number;
   realizedPnl?: number;
   posterior?: number;
+  ifcaFingerprint?: [number, number, number, number, number, number];
   notes: string;
 }

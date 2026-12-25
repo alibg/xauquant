@@ -179,6 +179,12 @@ export function JournalView({
             posterior: obj.posterior !== undefined && Number.isFinite(Number(obj.posterior)) ? Number(obj.posterior) : undefined,
             realizedR: obj.realizedR !== undefined && Number.isFinite(Number(obj.realizedR)) ? Number(obj.realizedR) : undefined,
             realizedPnl: obj.realizedPnl !== undefined && Number.isFinite(Number(obj.realizedPnl)) ? Number(obj.realizedPnl) : undefined,
+            ifcaFingerprint:
+              Array.isArray(obj.ifcaFingerprint) &&
+              obj.ifcaFingerprint.length === 6 &&
+              obj.ifcaFingerprint.every((v) => typeof v === 'number' && Number.isFinite(v))
+                ? (obj.ifcaFingerprint.map(Number) as [number, number, number, number, number, number])
+                : undefined,
             notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 500) : '',
           });
         }

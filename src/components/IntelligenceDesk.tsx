@@ -24,6 +24,7 @@ import type {
   ActiveTab,
   AnalysisSnapshot,
   BacktestResult,
+  BtcOrderflowLive,
   EngineMode,
   EngineSettings,
   Language,
@@ -61,6 +62,8 @@ interface IntelligenceDeskProps {
   engineMode?: EngineMode;
   onToggleEngineMode?: () => void;
   ifcaCounts?: { approved: number; total: number } | null;
+  btcOrderflow?: BtcOrderflowLive | null;
+  ifcaPersonalStats?: { scars: number; wins: number } | null;
   isOverlayMode?: boolean;
   t: Translations;
   lang: Language;
@@ -163,6 +166,8 @@ export function IntelligenceDesk({
   engineMode = 'IFCA',
   onToggleEngineMode,
   ifcaCounts = null,
+  btcOrderflow = null,
+  ifcaPersonalStats = null,
   isOverlayMode = false,
   t,
   lang,
@@ -496,6 +501,68 @@ export function IntelligenceDesk({
                   {lang === 'ar' ? metrics.sessionAr : metrics.sessionEn}
                 </span>
               </div>
+
+              {symbol === 'BTCUSD' && btcOrderflow && (
+                <div className="mt-1 rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)]/45 p-2.5 text-[10.5px]">
+                  <div className="flex items-center justify-between font-semibold text-[var(--agq-ink)]">
+                    <span>{lang === 'ar' ? 'دفتر أوامر BTC وتدفق السوق الحي' : 'Live BTC Orderbook & Trade Delta'}</span>
+                    <span
+                      className={`font-mono font-bold tabular-nums ${
+                        btcOrderflow.bidAskImbalancePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                      }`}
+                    >
+                      {btcOrderflow.bidAskImbalancePct >= 0 ? '+' : ''}
+                      {btcOrderflow.bidAskImbalancePct.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-border)]">
+                    <div
+                      className="h-full bg-[var(--agq-bull)] transition-all"
+                      style={{ width: `${btcOrderflow.liveBuyDeltaPct}%` }}
+                    />
+                    <div
+                      className="h-full bg-[var(--agq-bear)] transition-all"
+                      style={{ width: `${100 - btcOrderflow.liveBuyDeltaPct}%` }}
+                    />
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1 text-center font-mono tabular-nums text-[var(--agq-muted)]">
+                    <div>
+                      <span className="block text-[9px]">{lang === 'ar' ? 'شراء فوري' : 'Mkt Buy'}</span>
+                      <strong className="text-[var(--agq-bull)]">{btcOrderflow.liveBuyDeltaPct}%</strong>
+                    </div>
+                    <div>
+                      <span className="block text-[9px]">{lang === 'ar' ? 'صافي 60ث' : 'Net 60s'}</span>
+                      <strong className={btcOrderflow.netDeltaUsd >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}>
+                        {btcOrderflow.netDeltaUsd >= 0 ? '+' : '-'}${Math.abs(Math.round(btcOrderflow.netDeltaUsd / 1000))}k
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="block text-[9px]">{lang === 'ar' ? 'عمق 20 مستوى' : 'Depth B/A'}</span>
+                      <strong className="text-[var(--agq-ink)]">
+                        ${Math.round(btcOrderflow.topBidUsd / 1000)}k/${Math.round(btcOrderflow.topAskUsd / 1000)}k
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {snapshot?.keyLevels && (snapshot.keyLevels.pdh || snapshot.keyLevels.pdl || snapshot.keyLevels.pwh || snapshot.keyLevels.pwl) && (
+                <div className="mt-1 grid grid-cols-4 gap-1.5 font-mono text-[10px] tabular-nums">
+                  {[
+                    { k: 'PDH', v: snapshot.keyLevels.pdh, cls: 'text-[var(--agq-bear)]' },
+                    { k: 'PDL', v: snapshot.keyLevels.pdl, cls: 'text-[var(--agq-bull)]' },
+                    { k: 'PWH', v: snapshot.keyLevels.pwh, cls: 'text-[var(--agq-gold)]' },
+                    { k: 'PWL', v: snapshot.keyLevels.pwl, cls: 'text-[var(--agq-gold)]' },
+                  ].map((lvl) => (
+                    <div key={lvl.k} className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-1.5 py-1 text-center">
+                      <div className="text-[9px] text-[var(--agq-subtle)]">{lvl.k}</div>
+                      <div className={`font-semibold ${lvl.cls}`}>
+                        {lvl.v !== null ? formatPrice(lvl.v, symbol) : '—'}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* 6-Stat Real Quant Metrics Grid (3×2) */}
@@ -691,6 +758,16 @@ export function IntelligenceDesk({
                     <p className="mt-2 text-[11px] leading-snug text-[var(--agq-ink)]">
                       {lang === 'ar' ? signal.ifca.briefAr : signal.ifca.briefEn}
                     </p>
+                    {ifcaPersonalStats && (ifcaPersonalStats.scars > 0 || ifcaPersonalStats.wins > 0) && (
+                      <div className="mt-2 flex items-center justify-between border-t border-[var(--agq-gold-border)]/50 pt-1.5 text-[10px] text-[var(--agq-muted)]">
+                        <span>{lang === 'ar' ? 'ذاكرة دفترك المحقونة في Vault C' : 'Personal Journal Seeds in Vault C'}</span>
+                        <span className="font-mono font-semibold text-[var(--agq-gold)] tabular-nums">
+                          {lang === 'ar'
+                            ? `${ifcaPersonalStats.wins} فوز · ${ifcaPersonalStats.scars} ندبة`
+                            : `${ifcaPersonalStats.wins}W · ${ifcaPersonalStats.scars}S`}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 

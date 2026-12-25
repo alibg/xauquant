@@ -578,6 +578,65 @@ export function TradingChart({
           : (isDark ? 'rgba(239, 68, 68, 0.85)' : 'rgba(201, 50, 50, 0.88)');
         ctx.fillText(lbl, placed.x + 4, placed.y + 9.5);
       }
+
+      // 4b. Institutional Reference Levels (PDH/PDL & PWH/PWL) — whisper-thin collision-checked lines
+      const kl = snap.keyLevels;
+      if (kl) {
+        const keyRows: Array<{ label: string; price: number | null; stroke: string; text: string; dash: number[] }> = [
+          {
+            label: 'PWH',
+            price: kl.pwh,
+            stroke: isDark ? 'rgba(212, 161, 62, 0.36)' : 'rgba(148, 112, 52, 0.34)',
+            text: isDark ? 'rgba(212, 161, 62, 0.85)' : 'rgba(148, 112, 52, 0.90)',
+            dash: [5, 4],
+          },
+          {
+            label: 'PWL',
+            price: kl.pwl,
+            stroke: isDark ? 'rgba(212, 161, 62, 0.36)' : 'rgba(148, 112, 52, 0.34)',
+            text: isDark ? 'rgba(212, 161, 62, 0.85)' : 'rgba(148, 112, 52, 0.90)',
+            dash: [5, 4],
+          },
+          {
+            label: 'PDH',
+            price: kl.pdh,
+            stroke: isDark ? 'rgba(239, 68, 68, 0.28)' : 'rgba(201, 50, 50, 0.26)',
+            text: isDark ? 'rgba(239, 68, 68, 0.82)' : 'rgba(201, 50, 50, 0.82)',
+            dash: [3, 4],
+          },
+          {
+            label: 'PDL',
+            price: kl.pdl,
+            stroke: isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(14, 143, 100, 0.26)',
+            text: isDark ? 'rgba(16, 185, 129, 0.82)' : 'rgba(14, 143, 100, 0.82)',
+            dash: [3, 4],
+          },
+        ];
+        const lineStart = Math.max(0, plotRight * 0.56);
+        ctx.font = '600 8.5px "IBM Plex Mono", monospace';
+        for (const row of keyRows) {
+          if (row.price === null || !Number.isFinite(row.price)) continue;
+          const y = series.priceToCoordinate(row.price);
+          if (y === null || y < plotTop + 8 || y > plotBottom - 8) continue;
+
+          ctx.strokeStyle = row.stroke;
+          ctx.setLineDash(row.dash);
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(lineStart, y);
+          ctx.lineTo(plotRight, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const lbl = `${row.label} ${formatPrice(row.price, snap.symbol)}`;
+          const tw = ctx.measureText(lbl).width + 6;
+          const placed = grid.tryPlaceExact({ x: lineStart + 6, y: y - 12, w: tw, h: 11 });
+          if (placed) {
+            ctx.fillStyle = row.text;
+            ctx.fillText(lbl, placed.x, placed.y + 8.5);
+          }
+        }
+      }
     }
 
     // 5. Selected Signal Execution Levels (crisp hairline dashed lines + right-edge pills)

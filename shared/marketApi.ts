@@ -116,7 +116,7 @@ async function fetchTwelveDataCandles(
 ): Promise<{ candles: RawCandle[]; source: string }> {
   const tdSymbol = symbol === 'XAUUSD' ? 'XAU/USD' : 'BTC/USD';
   const tdInterval = TWELVEDATA_INTERVAL[interval];
-  const outputSize = Math.min(2000, Math.max(120, limit));
+  const outputSize = Math.min(4000, Math.max(120, limit));
   const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(tdSymbol)}&interval=${encodeURIComponent(tdInterval)}&outputsize=${outputSize}&timezone=UTC`;
 
   const json = (await fetchJsonWithTimeout(url, 7000, {
@@ -286,7 +286,7 @@ async function fetchBinanceKlines(
     { base: 'https://api.binance.com/api/v3/klines', label: `Binance Spot (${pair})` },
   ];
 
-  const target = Math.min(2000, Math.max(120, limit));
+  const target = Math.min(4000, Math.max(120, limit));
   let lastErr: unknown = null;
 
   for (const host of hostBases) {
@@ -295,7 +295,7 @@ async function fetchBinanceKlines(
       let endTime: number | undefined;
       let pages = 0;
 
-      while (collected.length < target && pages < 3) {
+      while (collected.length < target && pages < 4) {
         const batchSize = Math.min(1000, target - collected.length);
         const endParam = endTime !== undefined ? `&endTime=${endTime}` : '';
         const url = `${host.base}?symbol=${pair}&interval=${interval}&limit=${batchSize}${endParam}`;
@@ -338,29 +338,43 @@ async function fetchCoinbaseBtcCandles(
   limit: number,
 ): Promise<{ candles: RawCandle[]; source: string }> {
   const gran = COINBASE_GRANULARITY[interval] ?? 3600;
-  const end = Math.floor(Date.now() / 1000);
-  const start = end - gran * Math.min(limit, 300);
-  const url = `https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=${gran}&start=${start}&end=${end}`;
-  const json = await fetchJsonWithTimeout(url, 6000);
-  if (!Array.isArray(json) || json.length < 20) {
+  const target = Math.min(4000, Math.max(120, limit));
+  const collected: RawCandle[] = [];
+  let end = Math.floor(Date.now() / 1000);
+  let pages = 0;
+
+  while (collected.length < target && pages < 4) {
+    const chunkBars = Math.min(300, target - collected.length);
+    const start = end - gran * chunkBars;
+    const url = `https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=${gran}&start=${start}&end=${end}`;
+    const json = await fetchJsonWithTimeout(url, 6000);
+    if (!Array.isArray(json) || json.length === 0) break;
+
+    const batch: RawCandle[] = json.map((row: unknown) => {
+      const arr = row as number[];
+      return {
+        time: Number(arr[0]),
+        low: Number(arr[1]),
+        high: Number(arr[2]),
+        open: Number(arr[3]),
+        close: Number(arr[4]),
+        volume: Number(arr[5]),
+      };
+    });
+    collected.push(...batch);
+    if (json.length < Math.min(chunkBars, 200)) break;
+    end = start;
+    pages += 1;
+  }
+
+  let clean = sanitizeCandles(collected);
+  if (clean.length < 20) {
     throw new Error('Coinbase candles unavailable');
   }
-  const parsed: RawCandle[] = json.map((row: unknown) => {
-    const arr = row as number[];
-    return {
-      time: Number(arr[0]),
-      low: Number(arr[1]),
-      high: Number(arr[2]),
-      open: Number(arr[3]),
-      close: Number(arr[4]),
-      volume: Number(arr[5]),
-    };
-  });
-  let clean = sanitizeCandles(parsed);
   if (interval === '4h') {
     clean = aggregateCandles(clean, 14400);
   }
-  return { candles: clean.slice(-limit), source: 'Coinbase Exchange (BTC-USD)' };
+  return { candles: clean.slice(-target), source: 'Coinbase Exchange (BTC-USD)' };
 }
 
 async function fetchGoldSpotPrice(): Promise<{ price: number; source: string } | null> {
@@ -492,7 +506,7 @@ function calibrateCandlesToSpot(
 function buildOfflineSnapshot(symbol: SymbolKey, interval: IntervalKey, limit: number): RawCandle[] {
   const step = INTERVAL_SECONDS[interval];
   const now = Math.floor(Date.now() / step) * step;
-  const count = Math.min(limit, 2000);
+  const count = Math.min(limit, 4000);
   const base = symbol === 'XAUUSD' ? 2920 : 94200;
   const volScale =
     symbol === 'XAUUSD'
@@ -582,13 +596,13 @@ export async function handleCandlesRequest(
   if (limitTrimmed !== '' && !/^\d{1,5}$/.test(limitTrimmed)) {
     return {
       status: 400,
-      body: { error: 'Invalid limit parameter. Use an integer between 120 and 2000.' },
+      body: { error: 'Invalid limit parameter. Use an integer between 120 and 4000.' },
       cacheSeconds: 0,
     };
   }
 
   const limitRaw = limitTrimmed === '' ? 420 : Number.parseInt(limitTrimmed, 10);
-  const limit = Math.min(Math.max(limitRaw, 120), 2000);
+  const limit = Math.min(Math.max(limitRaw, 120), 4000);
   const cacheKey = `${symbolRaw}:${intervalRaw}:${limit}`;
 
   const cached = candlesCache.get(cacheKey);

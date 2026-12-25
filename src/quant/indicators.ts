@@ -1,4 +1,4 @@
-import type { Candle, DealingRange, SwingPoint } from './types';
+import type { Candle, DealingRange, KeyLevels, SwingPoint } from './types';
 
 export function computeEMA(candles: Candle[], period: number): Array<number | null> {
   const out: Array<number | null> = new Array(candles.length).fill(null);
@@ -291,4 +291,59 @@ export function computeDealingRange(
     positionPct,
     zone,
   };
+}
+
+/**
+ * Strictly causal institutional reference liquidity levels (PDH/PDL & PWH/PWL)
+ * using only completed UTC days and Monday-aligned UTC weeks strictly prior to `atIndex`.
+ */
+export function computeKeyLevels(candles: Candle[], atIndex: number): KeyLevels {
+  if (candles.length === 0) {
+    return { pdh: null, pdl: null, pwh: null, pwl: null };
+  }
+  const safeIdx = Math.max(0, Math.min(atIndex, candles.length - 1));
+  const curTime = candles[safeIdx].time;
+  const curDay = Math.floor(curTime / 86400);
+  // 1970-01-01 was Thursday (+3 days aligns week boundaries cleanly to Monday 00:00 UTC)
+  const curWeek = Math.floor((curTime + 3 * 86400) / (7 * 86400));
+
+  let prevDayKey: number | null = null;
+  let pdh: number | null = null;
+  let pdl: number | null = null;
+
+  let prevWeekKey: number | null = null;
+  let pwh: number | null = null;
+  let pwl: number | null = null;
+
+  for (let i = safeIdx - 1; i >= 0; i--) {
+    const c = candles[i];
+    const dayKey = Math.floor(c.time / 86400);
+    const weekKey = Math.floor((c.time + 3 * 86400) / (7 * 86400));
+
+    if (dayKey < curDay) {
+      if (prevDayKey === null) {
+        prevDayKey = dayKey;
+        pdh = c.high;
+        pdl = c.low;
+      } else if (dayKey === prevDayKey) {
+        if (pdh === null || c.high > pdh) pdh = c.high;
+        if (pdl === null || c.low < pdl) pdl = c.low;
+      }
+    }
+
+    if (weekKey < curWeek) {
+      if (prevWeekKey === null) {
+        prevWeekKey = weekKey;
+        pwh = c.high;
+        pwl = c.low;
+      } else if (weekKey === prevWeekKey) {
+        if (pwh === null || c.high > pwh) pwh = c.high;
+        if (pwl === null || c.low < pwl) pwl = c.low;
+      } else if (prevDayKey !== null && dayKey < prevDayKey && weekKey < prevWeekKey) {
+        break;
+      }
+    }
+  }
+
+  return { pdh, pdl, pwh, pwl };
 }
