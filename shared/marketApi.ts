@@ -566,7 +566,7 @@ export async function handleCandlesRequest(
 ): Promise<{ status: number; body: CandlesPayload | { error: string }; cacheSeconds: number }> {
   const symbolRaw = String(symbolParam ?? 'XAUUSD').toUpperCase() as SymbolKey;
   const intervalRaw = String(intervalParam ?? '1h').toLowerCase() as IntervalKey;
-  const limitRaw = Number.parseInt(String(limitParam ?? '420'), 10);
+  const limitTrimmed = limitParam === null || limitParam === undefined ? '' : String(limitParam).trim();
   const tdKey = normalizeApiKey(apiKeys?.twelveDataApiKey);
 
   if (!VALID_SYMBOLS.has(symbolRaw)) {
@@ -579,8 +579,16 @@ export async function handleCandlesRequest(
       cacheSeconds: 0,
     };
   }
+  if (limitTrimmed !== '' && !/^\d{1,5}$/.test(limitTrimmed)) {
+    return {
+      status: 400,
+      body: { error: 'Invalid limit parameter. Use an integer between 120 and 2000.' },
+      cacheSeconds: 0,
+    };
+  }
 
-  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 120), 2000) : 420;
+  const limitRaw = limitTrimmed === '' ? 420 : Number.parseInt(limitTrimmed, 10);
+  const limit = Math.min(Math.max(limitRaw, 120), 2000);
   const cacheKey = `${symbolRaw}:${intervalRaw}:${limit}`;
 
   const cached = candlesCache.get(cacheKey);

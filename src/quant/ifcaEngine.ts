@@ -152,7 +152,7 @@ interface PendingTrial {
   };
   fingerprint: [number, number, number, number, number, number];
   tensionUnit: number;
-  trialRowRef: IfcaTrialRow;
+  trialRowRef?: IfcaTrialRow;
 }
 
 const TENSION_UNIT_SCALE = 2.25;
@@ -517,6 +517,315 @@ function computeSideMetrics(
   };
 }
 
+interface IfcaVaultContext {
+  mechanics: {
+    sweepRupture: number;
+    obligationEdge: number;
+    absorption: number;
+    exhaustion: number;
+  };
+  stageEpoch: number;
+  stageDemolitions: number;
+  stageTrades: number;
+  stageNetR: number;
+  stageRuptureEnergy: number;
+  stageConsecLoss: number;
+  postDemolitionCaution: number;
+  scarVault: FingerprintRecord[];
+  victoryVault: FingerprintRecord[];
+  demolitionTimes: number[];
+}
+
+interface CourtInput {
+  barIdx: number;
+  direction: SignalDirection;
+  refPrice: number;
+  rangePos: number;
+  closeStrength: number;
+  adx: number;
+  adxRollingOver: boolean;
+  mtfScore: number;
+  zScore: number;
+  hasLiquidityTrapFactor: boolean;
+  hasDivergenceFactor: boolean;
+  hasZoneFactor: boolean;
+}
+
+interface CourtEvaluation {
+  tb: TensionBar;
+  obl: IfcaObligationSnapshot;
+  prosecutorScore: number;
+  defenderScore: number;
+  margin: number;
+  scarSim: number;
+  victorySim: number;
+  verdict: IfcaVerdict;
+  sizeMultiplier: number;
+  stageEpochUsed: number;
+  briefAr: string;
+  briefEn: string;
+  leadingProofAr: string;
+  leadingProofEn: string;
+  leadingDefenseAr: string;
+  leadingDefenseEn: string;
+  laws: {
+    sweepRupture: number;
+    obligationEdge: number;
+    absorption: number;
+    exhaustion: number;
+  };
+  fingerprint: [number, number, number, number, number, number];
+}
+
+function createIfcaVaultContext(): IfcaVaultContext {
+  return {
+    mechanics: {
+      sweepRupture: 1.0,
+      obligationEdge: 1.0,
+      absorption: 1.0,
+      exhaustion: 1.0,
+    },
+    stageEpoch: 1,
+    stageDemolitions: 0,
+    stageTrades: 0,
+    stageNetR: 0,
+    stageRuptureEnergy: 0,
+    stageConsecLoss: 0,
+    postDemolitionCaution: 0,
+    scarVault: [],
+    victoryVault: [],
+    demolitionTimes: [],
+  };
+}
+
+function resolveIfcaOutcome(ctx: IfcaVaultContext, entry: PendingTrial): boolean {
+  const { netR, outcome, laws, fingerprint, tensionUnit } = entry;
+
+  // 1. Update Vault A (Mechanics) very slowly — timeless structural truth
+  const reward = clamp(netR, -1.5, 2.5);
+  const updateLaw = (cur: number, activeStrength: number) => {
+    if (activeStrength <= 0.2) return cur;
+    const nudged = cur * 0.992 + (1.0 + 0.14 * reward * activeStrength) * 0.008;
+    return clamp(nudged, 0.7, 1.38);
+  };
+  ctx.mechanics.sweepRupture = updateLaw(ctx.mechanics.sweepRupture, laws.sweepRupture);
+  ctx.mechanics.obligationEdge = updateLaw(ctx.mechanics.obligationEdge, laws.obligationEdge);
+  ctx.mechanics.absorption = updateLaw(ctx.mechanics.absorption, laws.absorption);
+  ctx.mechanics.exhaustion = updateLaw(ctx.mechanics.exhaustion, laws.exhaustion);
+
+  // 2. Update Vault C (Trap Scars & Victory Archetypes)
+  if (netR <= -0.6) {
+    ctx.scarVault.push({ vec: fingerprint, netR, tensionUnit });
+    if (ctx.scarVault.length > 40) ctx.scarVault.shift();
+  } else if (netR >= 0.75) {
+    ctx.victoryVault.push({ vec: fingerprint, netR, tensionUnit });
+    if (ctx.victoryVault.length > 40) ctx.victoryVault.shift();
+  }
+
+  // 3. Update Vault B (Disposable Stage Map) & test Identity Collapse
+  // Both executed and high-conviction shadow failures reveal structural reality
+  const countsForStage = entry.executed || entry.prosecutorScore >= 52;
+  if (!countsForStage) return false;
+
+  ctx.stageTrades += 1;
+  ctx.stageNetR += netR;
+  if (outcome === 0) {
+    ctx.stageConsecLoss += 1;
+    const surprisePenalty = entry.prosecutorScore >= 56 ? 1.15 : 0.72;
+    ctx.stageRuptureEnergy =
+      ctx.stageRuptureEnergy * 0.88 + surprisePenalty * Math.min(1.3, Math.abs(netR));
+  } else {
+    ctx.stageConsecLoss = 0;
+    ctx.stageRuptureEnergy = Math.max(0, ctx.stageRuptureEnergy * 0.65 - 0.35);
+  }
+
+  const identityCollapsed =
+    (ctx.stageTrades >= 2 && ctx.stageRuptureEnergy >= 2.05) ||
+    (ctx.stageConsecLoss >= 3 && ctx.stageNetR <= -2.1);
+
+  if (identityCollapsed) {
+    ctx.stageEpoch += 1;
+    ctx.stageDemolitions += 1;
+    ctx.stageTrades = 0;
+    ctx.stageNetR = 0;
+    ctx.stageRuptureEnergy = 0;
+    ctx.stageConsecLoss = 0;
+    ctx.postDemolitionCaution = 2; // Defender gets temporary rigor on next 2 trials
+    ctx.demolitionTimes.push(entry.exitTime);
+    if (entry.trialRowRef) {
+      entry.trialRowRef.demolishedAfter = true;
+    }
+    return true;
+  }
+
+  return false;
+}
+
+function evaluateSignalInCourt(
+  snapshot: AnalysisSnapshot,
+  clock: TensionBar[],
+  fallbackBar: TensionBar,
+  ctx: IfcaVaultContext,
+  input: CourtInput,
+): CourtEvaluation {
+  const tb = clock[input.barIdx] ?? fallbackBar;
+  const { snapshot: obl, sweepRupture } = evaluateObligationField(
+    snapshot,
+    clock,
+    input.barIdx,
+    input.direction,
+    input.refPrice,
+  );
+
+  const dirSign = input.direction === 'TOP_SHORT' ? -1 : 1;
+  const rangeAlignment =
+    input.direction === 'TOP_SHORT'
+      ? clamp((input.rangePos - 40) / 55, 0, 1)
+      : clamp((60 - input.rangePos) / 55, 0, 1);
+
+  // Compact 6D causal fingerprint for Vault C (Trap Scars vs Victory Archetypes)
+  const fingerprint: [number, number, number, number, number, number] = [
+    dirSign,
+    (input.rangePos - 50) / 50,
+    clamp((tb.compression - 1.0) / 1.0, -1.2, 1.5),
+    clamp((tb.efficiency - 0.5) / 0.5, -1.2, 1.5),
+    obl.netBalance,
+    clamp((input.closeStrength - 0.5) * 2, -1, 1),
+  ];
+
+  const scarSim = queryVaultSimilarity(ctx.scarVault, fingerprint);
+  const victorySim = queryVaultSimilarity(ctx.victoryVault, fingerprint);
+  const scarBlocked =
+    ctx.scarVault.length >= 3 &&
+    scarSim >= 0.82 &&
+    scarSim - victorySim >= 0.22;
+
+  const laws = {
+    sweepRupture: Math.max(sweepRupture, input.hasLiquidityTrapFactor ? 0.72 : 0),
+    obligationEdge: clamp((obl.netBalance + 0.15) / 0.95, 0, 1),
+    absorption: clamp(
+      (tb.efficiency < 0.48 ? 0.62 : 0.2) * (tb.compression >= 0.9 ? 1.0 : 0.65) +
+        (input.closeStrength >= 0.58 ? 0.35 : 0) +
+        (input.hasDivergenceFactor ? 0.25 : 0),
+      0,
+      1,
+    ),
+    exhaustion: clamp(
+      0.55 * rangeAlignment +
+        (Math.abs(input.zScore) >= 1.3 ? 0.25 : 0) +
+        (input.hasZoneFactor ? 0.25 : 0) +
+        (input.mtfScore > 15 ? 0.2 : 0),
+      0,
+      1,
+    ),
+  };
+
+  // --- Pillar 3: Adversarial Proof Court ---
+  const pSweep = 22 * laws.sweepRupture * ctx.mechanics.sweepRupture;
+  const pObligation = 32 * laws.obligationEdge * ctx.mechanics.obligationEdge;
+  const pAbsorption = 18 * laws.absorption * ctx.mechanics.absorption;
+  const pExhaustion = 16 * laws.exhaustion * ctx.mechanics.exhaustion;
+  const pVictoryEcho = ctx.victoryVault.length >= 2 && victorySim >= 0.68 ? 12 * victorySim : 0;
+  const prosecutorScore = clamp(pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho, 0, 100);
+
+  const proofItems = [
+    { score: pObligation, ar: 'انحياز إلزام المتداولين المحاصرين', en: 'Trapped-mind obligation edge' },
+    { score: pSweep, ar: 'كسر وإغلاق بعد سحب سيولة', en: 'Sweep rupture & reclaim' },
+    { score: pAbsorption, ar: 'امتصاص عالٍ مع ضعف كفاءة الإزاحة', en: 'High-tension absorption' },
+    { score: pExhaustion, ar: 'تشبع النطاق وتوافق الهيكل', en: 'Structural exhaustion & zone' },
+  ].sort((a, b) => b.score - a.score);
+
+  const dInertia = 20;
+  const dMomentum =
+    input.adx >= 24 && !input.adxRollingOver && input.closeStrength < 0.56
+      ? 18 + clamp((input.adx - 24) * 0.7, 0, 14)
+      : input.closeStrength < 0.42
+        ? 12
+        : 0;
+  const dCounterObl = obl.netBalance < 0.28 ? clamp((0.28 - obl.netBalance) * 34, 4, 34) : 0;
+  const dMidNoMansLand = input.rangePos > 34 && input.rangePos < 66 ? 16 : 0;
+  const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
+  const dScarAmmo = ctx.scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
+  const dStageCaution = ctx.postDemolitionCaution > 0 ? 12 : 0;
+  const dMtfFight = input.mtfScore < -15 ? 12 : 0;
+
+  const defenderScore = clamp(
+    dInertia + dMomentum + dCounterObl + dMidNoMansLand + dDeadAir + dScarAmmo + dStageCaution + dMtfFight,
+    0,
+    100,
+  );
+
+  const defenseItems = [
+    { score: dCounterObl, ar: 'غياب أو انعكاس ضغط المحاصرين', en: 'Weak/counter trapped obligation' },
+    { score: dScarAmmo, ar: 'تشابه مع ندبة فخ سابقة', en: 'Matches prior trap scar' },
+    { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },
+    { score: dMidNoMansLand, ar: 'السعر وسط النطاق بلا حافة', en: 'Mid-range ambiguity' },
+    { score: dDeadAir, ar: 'توتّر ضعيف وضجيج ركود', en: 'Low-tension chop noise' },
+    { score: dStageCaution, ar: 'حذر ما بعد هدم فرضية المرحلة', en: 'Post-collapse stage rigor' },
+    { score: dMtfFight, ar: 'مقاومة من الإطار الأعلى', en: 'Higher-timeframe conflict' },
+  ].sort((a, b) => b.score - a.score);
+
+  const margin = prosecutorScore - defenderScore;
+  let verdict: IfcaVerdict;
+  let sizeMultiplier = 0;
+
+  if (scarBlocked) {
+    verdict = 'SCAR_VETO';
+    sizeMultiplier = 0;
+  } else if (margin >= 24 && prosecutorScore >= 60 && obl.netBalance >= 0.22) {
+    verdict = 'COLLAPSE_CONVICTION';
+    sizeMultiplier = ctx.stageTrades >= 2 && ctx.stageNetR > 0.6 ? 1.18 : 1.05;
+  } else if (margin >= 6 && prosecutorScore >= 48) {
+    verdict = 'CONDITIONAL_STRIKE';
+    sizeMultiplier = ctx.postDemolitionCaution > 0 ? 0.55 : 0.78;
+  } else {
+    verdict = 'DEFENDER_SURVIVES';
+    sizeMultiplier = 0;
+  }
+
+  const stageEpochUsed = ctx.stageEpoch;
+  if (ctx.postDemolitionCaution > 0) ctx.postDemolitionCaution -= 1;
+
+  const briefAr =
+    verdict === 'SCAR_VETO'
+      ? `تم الإسقاط فوراً: البصمة تشبه ندبة فخ سابقة (${(scarSim * 100).toFixed(0)}%)`
+      : verdict === 'COLLAPSE_CONVICTION'
+        ? `انهارت حجة المدافع (+${margin.toFixed(0)}): ${proofItems[0].ar}`
+        : verdict === 'CONDITIONAL_STRIKE'
+          ? `رجحان مشروط (+${margin.toFixed(0)}): تنفيذ بحجم مخفّف مقابل ${defenseItems[0].ar}`
+          : `صمد المدافع (${margin.toFixed(0)}): صمت أمام ${defenseItems[0].ar}`;
+
+  const briefEn =
+    verdict === 'SCAR_VETO'
+      ? `Vetoed instantly: matches documented trap scar (${(scarSim * 100).toFixed(0)}%)`
+      : verdict === 'COLLAPSE_CONVICTION'
+        ? `Defense collapsed (+${margin.toFixed(0)}): ${proofItems[0].en}`
+        : verdict === 'CONDITIONAL_STRIKE'
+          ? `Conditional edge (+${margin.toFixed(0)}): scaled vs ${defenseItems[0].en}`
+          : `Defender held (${margin.toFixed(0)}): silent against ${defenseItems[0].en}`;
+
+  return {
+    tb,
+    obl,
+    prosecutorScore,
+    defenderScore,
+    margin,
+    scarSim,
+    victorySim,
+    verdict,
+    sizeMultiplier,
+    stageEpochUsed,
+    briefAr,
+    briefEn,
+    leadingProofAr: proofItems[0].ar,
+    leadingProofEn: proofItems[0].en,
+    leadingDefenseAr: defenseItems[0].score > 0 ? defenseItems[0].ar : 'لا يوجد مخرج بنيوي',
+    leadingDefenseEn: defenseItems[0].score > 0 ? defenseItems[0].en : 'No structural escape',
+    laws,
+    fingerprint,
+  };
+}
+
 /**
  * Runs the complete strictly causal IFCA (Intent-Field Contradiction Architecture):
  *  1) Event-Tension Clock (variable-density effort units)
@@ -562,89 +871,8 @@ export function runIfcaComparison(
   for (const s of snapshot.signals) signalById.set(s.id, s);
 
   const chronTrades: BacktestTrade[] = [...backtest.trades].sort((a, b) => a.entryTime - b.entryTime);
-
-  // Pillar 4: Three Strictly Isolated Causal Vaults
-  // Vault A: Slow Mechanics Laws (never wiped by one bad week)
-  const mechanics = {
-    sweepRupture: 1.0,
-    obligationEdge: 1.0,
-    absorption: 1.0,
-    exhaustion: 1.0,
-  };
-
-  // Vault B: Disposable Stage Map (demolished completely on Identity Collapse)
-  let stageEpoch = 1;
-  let stageDemolitions = 0;
-  let stageTrades = 0;
-  let stageNetR = 0;
-  let stageRuptureEnergy = 0;
-  let stageConsecLoss = 0;
-  let postDemolitionCaution = 0; // Brief defensive skepticism after tearing down an illusion
-
-  // Vault C: Trap Scar Vault & Victory Archetypes
-  const scarVault: FingerprintRecord[] = [];
-  const victoryVault: FingerprintRecord[] = [];
-  const demolitionTimes: number[] = [];
-
+  const ctx = createIfcaVaultContext();
   const pending: PendingTrial[] = [];
-
-  const resolvePending = (entry: PendingTrial) => {
-    const { netR, outcome, laws, fingerprint, tensionUnit } = entry;
-
-    // 1. Update Vault A (Mechanics) very slowly — timeless structural truth
-    const reward = clamp(netR, -1.5, 2.5);
-    const updateLaw = (cur: number, activeStrength: number) => {
-      if (activeStrength <= 0.2) return cur;
-      const nudged = cur * 0.992 + (1.0 + 0.14 * reward * activeStrength) * 0.008;
-      return clamp(nudged, 0.7, 1.38);
-    };
-    mechanics.sweepRupture = updateLaw(mechanics.sweepRupture, laws.sweepRupture);
-    mechanics.obligationEdge = updateLaw(mechanics.obligationEdge, laws.obligationEdge);
-    mechanics.absorption = updateLaw(mechanics.absorption, laws.absorption);
-    mechanics.exhaustion = updateLaw(mechanics.exhaustion, laws.exhaustion);
-
-    // 2. Update Vault C (Trap Scars & Victory Archetypes)
-    if (netR <= -0.6) {
-      scarVault.push({ vec: fingerprint, netR, tensionUnit });
-      if (scarVault.length > 40) scarVault.shift();
-    } else if (netR >= 0.75) {
-      victoryVault.push({ vec: fingerprint, netR, tensionUnit });
-      if (victoryVault.length > 40) victoryVault.shift();
-    }
-
-    // 3. Update Vault B (Disposable Stage Map) & test Identity Collapse
-    // Both executed and high-conviction shadow failures reveal structural reality
-    const countsForStage = entry.executed || entry.prosecutorScore >= 52;
-    if (!countsForStage) return;
-
-    stageTrades += 1;
-    stageNetR += netR;
-    if (outcome === 0) {
-      stageConsecLoss += 1;
-      const surprisePenalty = entry.prosecutorScore >= 56 ? 1.15 : 0.72;
-      stageRuptureEnergy = stageRuptureEnergy * 0.88 + surprisePenalty * Math.min(1.3, Math.abs(netR));
-    } else {
-      stageConsecLoss = 0;
-      stageRuptureEnergy = Math.max(0, stageRuptureEnergy * 0.65 - 0.35);
-    }
-
-    // Identity Collapse Rule: demolish the entire current stage map without touching Vault A or C
-    const identityCollapsed =
-      (stageTrades >= 2 && stageRuptureEnergy >= 2.05) ||
-      (stageConsecLoss >= 3 && stageNetR <= -2.1);
-
-    if (identityCollapsed) {
-      stageEpoch += 1;
-      stageDemolitions += 1;
-      stageTrades = 0;
-      stageNetR = 0;
-      stageRuptureEnergy = 0;
-      stageConsecLoss = 0;
-      postDemolitionCaution = 2; // Defender gets temporary rigor on next 2 trials
-      demolitionTimes.push(entry.exitTime);
-      entry.trialRowRef.demolishedAfter = true;
-    }
-  };
 
   const baselineEval: Array<{ weightedR: number; segment: 'IN_SAMPLE' | 'OUT_OF_SAMPLE' }> = [];
   const ifcaEval: Array<{ weightedR: number; segment: 'IN_SAMPLE' | 'OUT_OF_SAMPLE' }> = [];
@@ -658,215 +886,77 @@ export function runIfcaComparison(
   let obligationSum = 0;
 
   for (const tr of chronTrades) {
-    // Strictly causal resolution of completed prior trials
     for (let i = pending.length - 1; i >= 0; i--) {
       if (pending[i].exitTime <= tr.entryTime) {
         const done = pending.splice(i, 1)[0];
-        resolvePending(done);
+        resolveIfcaOutcome(ctx, done);
       }
     }
 
     const sig = signalById.get(tr.signalId);
-    const barIdx = sig?.barIndex ?? 0;
-    const tb = clock[barIdx] ?? latestBar;
-    const refPrice = sig?.entry ?? tr.entryPrice;
+    const ev = evaluateSignalInCourt(snapshot, clock, latestBar, ctx, {
+      barIdx: sig?.barIndex ?? 0,
+      direction: tr.direction,
+      refPrice: sig?.entry ?? tr.entryPrice,
+      rangePos: sig?.rangePositionPct ?? 50,
+      closeStrength: sig?.closeStrength ?? 0.5,
+      adx: sig?.adxAtSignal ?? 20,
+      adxRollingOver: sig?.adxRollingOver ?? false,
+      mtfScore: sig?.mtfScore ?? 0,
+      zScore: sig?.zScore ?? 0,
+      hasLiquidityTrapFactor: sig?.factors.some((f) => f.key === 'liquidityTrap' && f.active) ?? false,
+      hasDivergenceFactor:
+        sig?.factors.some((f) => (f.key === 'rsiDivergence' || f.key === 'cvdDivergence') && f.active) ?? false,
+      hasZoneFactor:
+        sig?.factors.some((f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active) ?? false,
+    });
 
-    const { snapshot: obl, sweepRupture } = evaluateObligationField(
-      snapshot,
-      clock,
-      barIdx,
-      tr.direction,
-      refPrice,
-    );
-
-    const rangePos = sig?.rangePositionPct ?? 50;
-    const closeStrength = sig?.closeStrength ?? 0.5;
-    const adx = sig?.adxAtSignal ?? 20;
-    const adxRollingOver = sig?.adxRollingOver ?? false;
-    const mtfScore = sig?.mtfScore ?? 0;
-    const zScore = sig?.zScore ?? 0;
-    const hasLiquidityTrapFactor =
-      sig?.factors.some((f) => f.key === 'liquidityTrap' && f.active) ?? false;
-    const hasDivergenceFactor =
-      sig?.factors.some((f) => (f.key === 'rsiDivergence' || f.key === 'cvdDivergence') && f.active) ?? false;
-    const hasZoneFactor =
-      sig?.factors.some((f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active) ?? false;
-
-    const dirSign = tr.direction === 'TOP_SHORT' ? -1 : 1;
-    const rangeAlignment =
-      tr.direction === 'TOP_SHORT'
-        ? clamp((rangePos - 40) / 55, 0, 1)
-        : clamp((60 - rangePos) / 55, 0, 1);
-
-    // Compact 6D causal fingerprint for Vault C (Trap Scars vs Victory Archetypes)
-    const fingerprint: [number, number, number, number, number, number] = [
-      dirSign,
-      (rangePos - 50) / 50,
-      clamp((tb.compression - 1.0) / 1.0, -1.2, 1.5),
-      clamp((tb.efficiency - 0.5) / 0.5, -1.2, 1.5),
-      obl.netBalance,
-      clamp((closeStrength - 0.5) * 2, -1, 1),
-    ];
-
-    const scarSim = queryVaultSimilarity(scarVault, fingerprint);
-    const victorySim = queryVaultSimilarity(victoryVault, fingerprint);
-    const scarBlocked =
-      scarVault.length >= 3 &&
-      scarSim >= 0.82 &&
-      scarSim - victorySim >= 0.22;
-
-    // Raw structural law activations (0..1)
-    const laws = {
-      sweepRupture: Math.max(sweepRupture, hasLiquidityTrapFactor ? 0.72 : 0),
-      obligationEdge: clamp((obl.netBalance + 0.15) / 0.95, 0, 1),
-      absorption: clamp(
-        (tb.efficiency < 0.48 ? 0.62 : 0.2) * (tb.compression >= 0.9 ? 1.0 : 0.65) +
-          (closeStrength >= 0.58 ? 0.35 : 0) +
-          (hasDivergenceFactor ? 0.25 : 0),
-        0,
-        1,
-      ),
-      exhaustion: clamp(
-        0.55 * rangeAlignment +
-          (Math.abs(zScore) >= 1.3 ? 0.25 : 0) +
-          (hasZoneFactor ? 0.25 : 0) +
-          (mtfScore > 15 ? 0.2 : 0),
-        0,
-        1,
-      ),
-    };
-
-    // --- Pillar 3: Adversarial Proof Court ---
-    // Agent A: REVERSAL PROSECUTOR (builds independent causal proofs scaled by Vault A)
-    const pSweep = 22 * laws.sweepRupture * mechanics.sweepRupture;
-    const pObligation = 32 * laws.obligationEdge * mechanics.obligationEdge;
-    const pAbsorption = 18 * laws.absorption * mechanics.absorption;
-    const pExhaustion = 16 * laws.exhaustion * mechanics.exhaustion;
-    const pVictoryEcho = victoryVault.length >= 2 && victorySim >= 0.68 ? 12 * victorySim : 0;
-
-    const prosecutorScore = clamp(pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho, 0, 100);
-
-    const proofItems = [
-      { score: pObligation, ar: 'انحياز إلزام المتداولين المحاصرين', en: 'Trapped-mind obligation edge' },
-      { score: pSweep, ar: 'كسر وإغلاق بعد سحب سيولة', en: 'Sweep rupture & reclaim' },
-      { score: pAbsorption, ar: 'امتصاص عالٍ مع ضعف كفاءة الإزاحة', en: 'High-tension absorption' },
-      { score: pExhaustion, ar: 'تشبع النطاق وتوافق الهيكل', en: 'Structural exhaustion & zone' },
-    ].sort((a, b) => b.score - a.score);
-
-    // Agent B: CONTINUATION DEFENDER
-    // Carries real null-hypothesis inertia: a reversal must *defeat* continuation, not merely exist.
-    const dInertia = 20;
-    const dMomentum =
-      adx >= 24 && !adxRollingOver && closeStrength < 0.56
-        ? 18 + clamp((adx - 24) * 0.7, 0, 14)
-        : closeStrength < 0.42
-          ? 12
-          : 0;
-    const dCounterObl =
-      obl.netBalance < 0.28
-        ? clamp((0.28 - obl.netBalance) * 34, 4, 34)
-        : 0;
-    const dMidNoMansLand = rangePos > 34 && rangePos < 66 ? 16 : 0;
-    const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
-    const dScarAmmo = scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
-    const dStageCaution = postDemolitionCaution > 0 ? 12 : 0;
-    const dMtfFight = mtfScore < -15 ? 12 : 0;
-
-    const defenderScore = clamp(
-      dInertia + dMomentum + dCounterObl + dMidNoMansLand + dDeadAir + dScarAmmo + dStageCaution + dMtfFight,
-      0,
-      100,
-    );
-
-    const defenseItems = [
-      { score: dCounterObl, ar: 'غياب أو انعكاس ضغط المحاصرين', en: 'Weak/counter trapped obligation' },
-      { score: dScarAmmo, ar: 'تشابه مع ندبة فخ سابقة', en: 'Matches prior trap scar' },
-      { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },
-      { score: dMidNoMansLand, ar: 'السعر وسط النطاق بلا حافة', en: 'Mid-range ambiguity' },
-      { score: dDeadAir, ar: 'توتّر ضعيف وضجيج ركود', en: 'Low-tension chop noise' },
-      { score: dStageCaution, ar: 'حذر ما بعد هدم فرضية المرحلة', en: 'Post-collapse stage rigor' },
-      { score: dMtfFight, ar: 'مقاومة من الإطار الأعلى', en: 'Higher-timeframe conflict' },
-    ].sort((a, b) => b.score - a.score);
-
-    const margin = prosecutorScore - defenderScore;
-
-    let verdict: IfcaVerdict;
-    let sizeMultiplier = 0;
-
-    if (scarBlocked) {
-      verdict = 'SCAR_VETO';
-      sizeMultiplier = 0;
+    if (ev.verdict === 'SCAR_VETO') {
       scarVetoCount += 1;
       abstainedCount += 1;
-    } else if (margin >= 24 && prosecutorScore >= 60 && obl.netBalance >= 0.22) {
-      verdict = 'COLLAPSE_CONVICTION';
-      sizeMultiplier = stageTrades >= 2 && stageNetR > 0.6 ? 1.18 : 1.05;
+    } else if (ev.verdict === 'COLLAPSE_CONVICTION') {
       convictionCount += 1;
-    } else if (margin >= 6 && prosecutorScore >= 48) {
-      verdict = 'CONDITIONAL_STRIKE';
-      sizeMultiplier = postDemolitionCaution > 0 ? 0.55 : 0.78;
+    } else if (ev.verdict === 'CONDITIONAL_STRIKE') {
       conditionalCount += 1;
     } else {
-      verdict = 'DEFENDER_SURVIVES';
-      sizeMultiplier = 0;
       abstainedCount += 1;
     }
 
-    if (postDemolitionCaution > 0) postDemolitionCaution -= 1;
-
-    const executed = sizeMultiplier > 0;
-    const weightedNetR = executed ? Number((tr.netR * sizeMultiplier).toFixed(3)) : 0;
-
-    const briefAr =
-      verdict === 'SCAR_VETO'
-        ? `تم الإسقاط فوراً: البصمة تشبه ندبة فخ سابقة (${(scarSim * 100).toFixed(0)}%)`
-        : verdict === 'COLLAPSE_CONVICTION'
-          ? `انهارت حجة المدافع (+${margin.toFixed(0)}): ${proofItems[0].ar}`
-          : verdict === 'CONDITIONAL_STRIKE'
-            ? `رجحان مشروط (+${margin.toFixed(0)}): تنفيذ بحجم مخفّف مقابل ${defenseItems[0].ar}`
-            : `صمد المدافع (${margin.toFixed(0)}): صمت أمام ${defenseItems[0].ar}`;
-
-    const briefEn =
-      verdict === 'SCAR_VETO'
-        ? `Vetoed instantly: matches documented trap scar (${(scarSim * 100).toFixed(0)}%)`
-        : verdict === 'COLLAPSE_CONVICTION'
-          ? `Defense collapsed (+${margin.toFixed(0)}): ${proofItems[0].en}`
-          : verdict === 'CONDITIONAL_STRIKE'
-            ? `Conditional edge (+${margin.toFixed(0)}): scaled vs ${defenseItems[0].en}`
-            : `Defender held (${margin.toFixed(0)}): silent against ${defenseItems[0].en}`;
+    const executed = ev.sizeMultiplier > 0;
+    const weightedNetR = executed ? Number((tr.netR * ev.sizeMultiplier).toFixed(3)) : 0;
 
     const row: IfcaTrialRow = {
       signalId: tr.signalId,
       time: tr.entryTime,
       direction: tr.direction,
       sampleSegment: tr.sampleSegment,
-      tensionUnit: tb.tensionUnit,
-      tensionCompression: Number(tb.compression.toFixed(2)),
-      effortEfficiency: Number(tb.efficiency.toFixed(2)),
-      alliedFuel: obl.alliedFuel,
-      enemyFuel: obl.enemyFuel,
-      obligationNet: obl.netBalance,
-      prosecutorScore: Number(prosecutorScore.toFixed(1)),
-      defenderScore: Number(defenderScore.toFixed(1)),
-      contradictionMargin: Number(margin.toFixed(1)),
-      scarSimilarity: Number((scarSim * 100).toFixed(0)),
-      victorySimilarity: Number((victorySim * 100).toFixed(0)),
-      verdict,
-      sizeMultiplier: Number(sizeMultiplier.toFixed(2)),
-      stageEpoch,
+      tensionUnit: ev.tb.tensionUnit,
+      tensionCompression: Number(ev.tb.compression.toFixed(2)),
+      effortEfficiency: Number(ev.tb.efficiency.toFixed(2)),
+      alliedFuel: ev.obl.alliedFuel,
+      enemyFuel: ev.obl.enemyFuel,
+      obligationNet: ev.obl.netBalance,
+      prosecutorScore: Number(ev.prosecutorScore.toFixed(1)),
+      defenderScore: Number(ev.defenderScore.toFixed(1)),
+      contradictionMargin: Number(ev.margin.toFixed(1)),
+      scarSimilarity: Number((ev.scarSim * 100).toFixed(0)),
+      victorySimilarity: Number((ev.victorySim * 100).toFixed(0)),
+      verdict: ev.verdict,
+      sizeMultiplier: Number(ev.sizeMultiplier.toFixed(2)),
+      stageEpoch: ev.stageEpochUsed,
       demolishedAfter: false,
       actualNetR: Number(tr.netR.toFixed(2)),
       weightedNetR: Number(weightedNetR.toFixed(2)),
-      briefAr,
-      briefEn,
-      leadingProofAr: proofItems[0].ar,
-      leadingProofEn: proofItems[0].en,
-      leadingDefenseAr: defenseItems[0].score > 0 ? defenseItems[0].ar : 'لا يوجد مخرج بنيوي',
-      leadingDefenseEn: defenseItems[0].score > 0 ? defenseItems[0].en : 'No structural escape',
+      briefAr: ev.briefAr,
+      briefEn: ev.briefEn,
+      leadingProofAr: ev.leadingProofAr,
+      leadingProofEn: ev.leadingProofEn,
+      leadingDefenseAr: ev.leadingDefenseAr,
+      leadingDefenseEn: ev.leadingDefenseEn,
     };
 
-    marginSum += margin;
-    obligationSum += obl.netBalance;
+    marginSum += ev.margin;
+    obligationSum += ev.obl.netBalance;
 
     baselineEval.push({ weightedR: tr.netR, segment: tr.sampleSegment });
     ifcaEval.push({ weightedR: weightedNetR, segment: tr.sampleSegment });
@@ -876,17 +966,17 @@ export function runIfcaComparison(
       exitTime: tr.exitTime,
       netR: tr.netR,
       outcome: tr.netR > 0 ? 1 : 0,
-      verdict,
+      verdict: ev.verdict,
       executed,
-      prosecutorScore,
-      laws,
-      fingerprint,
-      tensionUnit: tb.tensionUnit,
+      prosecutorScore: ev.prosecutorScore,
+      laws: ev.laws,
+      fingerprint: ev.fingerprint,
+      tensionUnit: ev.tb.tensionUnit,
       trialRowRef: row,
     });
   }
 
-  for (const done of pending) resolvePending(done);
+  for (const done of pending) resolveIfcaOutcome(ctx, done);
 
   const startBal = backtest.settings.accountBalance;
   const riskPct = backtest.settings.riskPerTradePct;
@@ -939,21 +1029,21 @@ export function runIfcaComparison(
     latestObligation,
     vaults: {
       mechanicsStrength: {
-        sweepRupture: Number(mechanics.sweepRupture.toFixed(2)),
-        obligationEdge: Number(mechanics.obligationEdge.toFixed(2)),
-        absorption: Number(mechanics.absorption.toFixed(2)),
-        exhaustion: Number(mechanics.exhaustion.toFixed(2)),
+        sweepRupture: Number(ctx.mechanics.sweepRupture.toFixed(2)),
+        obligationEdge: Number(ctx.mechanics.obligationEdge.toFixed(2)),
+        absorption: Number(ctx.mechanics.absorption.toFixed(2)),
+        exhaustion: Number(ctx.mechanics.exhaustion.toFixed(2)),
       },
-      stageEpoch,
-      stageDemolitions,
-      stageTrades,
-      stageNetR: Number(stageNetR.toFixed(2)),
-      stageRuptureEnergy: Number(stageRuptureEnergy.toFixed(2)),
-      scarCount: scarVault.length,
-      victoryArchetypeCount: victoryVault.length,
+      stageEpoch: ctx.stageEpoch,
+      stageDemolitions: ctx.stageDemolitions,
+      stageTrades: ctx.stageTrades,
+      stageNetR: Number(ctx.stageNetR.toFixed(2)),
+      stageRuptureEnergy: Number(ctx.stageRuptureEnergy.toFixed(2)),
+      scarCount: ctx.scarVault.length,
+      victoryArchetypeCount: ctx.victoryVault.length,
       scarVetoesCount: scarVetoCount,
     },
-    demolitionTimes,
+    demolitionTimes: ctx.demolitionTimes,
     recentTrials: [...trials].reverse().slice(0, 14),
   };
 }
@@ -992,82 +1082,8 @@ export function annotateSnapshotWithIfca(
   }
 
   const chronSignals = [...snapshot.signals].sort((a, b) => a.time - b.time);
-
-  const mechanics = {
-    sweepRupture: 1.0,
-    obligationEdge: 1.0,
-    absorption: 1.0,
-    exhaustion: 1.0,
-  };
-  let stageEpoch = 1;
-  let stageTrades = 0;
-  let stageNetR = 0;
-  let stageRuptureEnergy = 0;
-  let stageConsecLoss = 0;
-  let postDemolitionCaution = 0;
-  const scarVault: FingerprintRecord[] = [];
-  const victoryVault: FingerprintRecord[] = [];
-
-  interface PendingSigEval {
-    exitTime: number;
-    netR: number;
-    outcome: 0 | 1;
-    executed: boolean;
-    prosecutorScore: number;
-    laws: { sweepRupture: number; obligationEdge: number; absorption: number; exhaustion: number };
-    fingerprint: [number, number, number, number, number, number];
-    tensionUnit: number;
-  }
-  const pending: PendingSigEval[] = [];
-
-  const resolvePending = (entry: PendingSigEval) => {
-    const { netR, outcome, laws, fingerprint, tensionUnit } = entry;
-    const reward = clamp(netR, -1.5, 2.5);
-    const updateLaw = (cur: number, activeStrength: number) => {
-      if (activeStrength <= 0.2) return cur;
-      const nudged = cur * 0.992 + (1.0 + 0.14 * reward * activeStrength) * 0.008;
-      return clamp(nudged, 0.7, 1.38);
-    };
-    mechanics.sweepRupture = updateLaw(mechanics.sweepRupture, laws.sweepRupture);
-    mechanics.obligationEdge = updateLaw(mechanics.obligationEdge, laws.obligationEdge);
-    mechanics.absorption = updateLaw(mechanics.absorption, laws.absorption);
-    mechanics.exhaustion = updateLaw(mechanics.exhaustion, laws.exhaustion);
-
-    if (netR <= -0.6) {
-      scarVault.push({ vec: fingerprint, netR, tensionUnit });
-      if (scarVault.length > 40) scarVault.shift();
-    } else if (netR >= 0.75) {
-      victoryVault.push({ vec: fingerprint, netR, tensionUnit });
-      if (victoryVault.length > 40) victoryVault.shift();
-    }
-
-    const countsForStage = entry.executed || entry.prosecutorScore >= 52;
-    if (!countsForStage) return;
-
-    stageTrades += 1;
-    stageNetR += netR;
-    if (outcome === 0) {
-      stageConsecLoss += 1;
-      const surprisePenalty = entry.prosecutorScore >= 56 ? 1.15 : 0.72;
-      stageRuptureEnergy = stageRuptureEnergy * 0.88 + surprisePenalty * Math.min(1.3, Math.abs(netR));
-    } else {
-      stageConsecLoss = 0;
-      stageRuptureEnergy = Math.max(0, stageRuptureEnergy * 0.65 - 0.35);
-    }
-
-    const identityCollapsed =
-      (stageTrades >= 2 && stageRuptureEnergy >= 2.05) ||
-      (stageConsecLoss >= 3 && stageNetR <= -2.1);
-
-    if (identityCollapsed) {
-      stageEpoch += 1;
-      stageTrades = 0;
-      stageNetR = 0;
-      stageRuptureEnergy = 0;
-      stageConsecLoss = 0;
-      postDemolitionCaution = 2;
-    }
-  };
+  const ctx = createIfcaVaultContext();
+  const pending: PendingTrial[] = [];
 
   const assessments = new Map<string, SignalIfcaAssessment>();
   let approvedCount = 0;
@@ -1075,184 +1091,60 @@ export function annotateSnapshotWithIfca(
   let vetoedCount = 0;
 
   for (const sig of chronSignals) {
-    // Strictly causal resolution of completed backtest outcomes before evaluating `sig.time`
     for (let i = pending.length - 1; i >= 0; i--) {
       if (pending[i].exitTime <= sig.time) {
         const done = pending.splice(i, 1)[0];
-        resolvePending(done);
+        resolveIfcaOutcome(ctx, done);
       }
     }
 
-    const barIdx = sig.barIndex;
-    const tb = clock[barIdx] ?? fallbackBar;
-    const { snapshot: obl, sweepRupture } = evaluateObligationField(
-      snapshot,
-      clock,
-      barIdx,
-      sig.direction,
-      sig.entry,
-    );
-
-    const rangePos = sig.rangePositionPct;
-    const closeStrength = sig.closeStrength;
-    const adx = sig.adxAtSignal;
-    const adxRollingOver = sig.adxRollingOver;
-    const mtfScore = sig.mtfScore;
-    const zScore = sig.zScore;
-    const hasLiquidityTrapFactor = sig.factors.some((f) => f.key === 'liquidityTrap' && f.active);
-    const hasDivergenceFactor = sig.factors.some(
-      (f) => (f.key === 'rsiDivergence' || f.key === 'cvdDivergence') && f.active,
-    );
-    const hasZoneFactor = sig.factors.some(
-      (f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active,
-    );
-
-    const dirSign = sig.direction === 'TOP_SHORT' ? -1 : 1;
-    const rangeAlignment =
-      sig.direction === 'TOP_SHORT'
-        ? clamp((rangePos - 40) / 55, 0, 1)
-        : clamp((60 - rangePos) / 55, 0, 1);
-
-    const fingerprint: [number, number, number, number, number, number] = [
-      dirSign,
-      (rangePos - 50) / 50,
-      clamp((tb.compression - 1.0) / 1.0, -1.2, 1.5),
-      clamp((tb.efficiency - 0.5) / 0.5, -1.2, 1.5),
-      obl.netBalance,
-      clamp((closeStrength - 0.5) * 2, -1, 1),
-    ];
-
-    const scarSim = queryVaultSimilarity(scarVault, fingerprint);
-    const victorySim = queryVaultSimilarity(victoryVault, fingerprint);
-    const scarBlocked =
-      scarVault.length >= 3 &&
-      scarSim >= 0.82 &&
-      scarSim - victorySim >= 0.22;
-
-    const laws = {
-      sweepRupture: Math.max(sweepRupture, hasLiquidityTrapFactor ? 0.72 : 0),
-      obligationEdge: clamp((obl.netBalance + 0.15) / 0.95, 0, 1),
-      absorption: clamp(
-        (tb.efficiency < 0.48 ? 0.62 : 0.2) * (tb.compression >= 0.9 ? 1.0 : 0.65) +
-          (closeStrength >= 0.58 ? 0.35 : 0) +
-          (hasDivergenceFactor ? 0.25 : 0),
-        0,
-        1,
+    const ev = evaluateSignalInCourt(snapshot, clock, fallbackBar, ctx, {
+      barIdx: sig.barIndex,
+      direction: sig.direction,
+      refPrice: sig.entry,
+      rangePos: sig.rangePositionPct,
+      closeStrength: sig.closeStrength,
+      adx: sig.adxAtSignal,
+      adxRollingOver: sig.adxRollingOver,
+      mtfScore: sig.mtfScore,
+      zScore: sig.zScore,
+      hasLiquidityTrapFactor: sig.factors.some((f) => f.key === 'liquidityTrap' && f.active),
+      hasDivergenceFactor: sig.factors.some(
+        (f) => (f.key === 'rsiDivergence' || f.key === 'cvdDivergence') && f.active,
       ),
-      exhaustion: clamp(
-        0.55 * rangeAlignment +
-          (Math.abs(zScore) >= 1.3 ? 0.25 : 0) +
-          (hasZoneFactor ? 0.25 : 0) +
-          (mtfScore > 15 ? 0.2 : 0),
-        0,
-        1,
+      hasZoneFactor: sig.factors.some(
+        (f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active,
       ),
-    };
+    });
 
-    const pSweep = 22 * laws.sweepRupture * mechanics.sweepRupture;
-    const pObligation = 32 * laws.obligationEdge * mechanics.obligationEdge;
-    const pAbsorption = 18 * laws.absorption * mechanics.absorption;
-    const pExhaustion = 16 * laws.exhaustion * mechanics.exhaustion;
-    const pVictoryEcho = victoryVault.length >= 2 && victorySim >= 0.68 ? 12 * victorySim : 0;
-    const prosecutorScore = clamp(pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho, 0, 100);
-
-    const proofItems = [
-      { score: pObligation, ar: 'انحياز إلزام المتداولين المحاصرين', en: 'Trapped-mind obligation edge' },
-      { score: pSweep, ar: 'كسر وإغلاق بعد سحب سيولة', en: 'Sweep rupture & reclaim' },
-      { score: pAbsorption, ar: 'امتصاص عالٍ مع ضعف كفاءة الإزاحة', en: 'High-tension absorption' },
-      { score: pExhaustion, ar: 'تشبع النطاق وتوافق الهيكل', en: 'Structural exhaustion & zone' },
-    ].sort((a, b) => b.score - a.score);
-
-    const dInertia = 20;
-    const dMomentum =
-      adx >= 24 && !adxRollingOver && closeStrength < 0.56
-        ? 18 + clamp((adx - 24) * 0.7, 0, 14)
-        : closeStrength < 0.42
-          ? 12
-          : 0;
-    const dCounterObl = obl.netBalance < 0.28 ? clamp((0.28 - obl.netBalance) * 34, 4, 34) : 0;
-    const dMidNoMansLand = rangePos > 34 && rangePos < 66 ? 16 : 0;
-    const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
-    const dScarAmmo = scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
-    const dStageCaution = postDemolitionCaution > 0 ? 12 : 0;
-    const dMtfFight = mtfScore < -15 ? 12 : 0;
-    const defenderScore = clamp(
-      dInertia + dMomentum + dCounterObl + dMidNoMansLand + dDeadAir + dScarAmmo + dStageCaution + dMtfFight,
-      0,
-      100,
-    );
-
-    const defenseItems = [
-      { score: dCounterObl, ar: 'غياب أو انعكاس ضغط المحاصرين', en: 'Weak/counter trapped obligation' },
-      { score: dScarAmmo, ar: 'تشابه مع ندبة فخ سابقة', en: 'Matches prior trap scar' },
-      { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },
-      { score: dMidNoMansLand, ar: 'السعر وسط النطاق بلا حافة', en: 'Mid-range ambiguity' },
-      { score: dDeadAir, ar: 'توتّر ضعيف وضجيج ركود', en: 'Low-tension chop noise' },
-      { score: dStageCaution, ar: 'حذر ما بعد هدم فرضية المرحلة', en: 'Post-collapse stage rigor' },
-      { score: dMtfFight, ar: 'مقاومة من الإطار الأعلى', en: 'Higher-timeframe conflict' },
-    ].sort((a, b) => b.score - a.score);
-
-    const margin = prosecutorScore - defenderScore;
-    let verdict: IfcaVerdict;
-    let sizeMultiplier = 0;
-
-    if (scarBlocked) {
-      verdict = 'SCAR_VETO';
-      sizeMultiplier = 0;
+    if (ev.verdict === 'SCAR_VETO') {
       vetoedCount += 1;
-    } else if (margin >= 24 && prosecutorScore >= 60 && obl.netBalance >= 0.22) {
-      verdict = 'COLLAPSE_CONVICTION';
-      sizeMultiplier = stageTrades >= 2 && stageNetR > 0.6 ? 1.18 : 1.05;
+    } else if (ev.verdict === 'COLLAPSE_CONVICTION') {
       approvedCount += 1;
       convictionCount += 1;
-    } else if (margin >= 6 && prosecutorScore >= 48) {
-      verdict = 'CONDITIONAL_STRIKE';
-      sizeMultiplier = postDemolitionCaution > 0 ? 0.55 : 0.78;
+    } else if (ev.verdict === 'CONDITIONAL_STRIKE') {
       approvedCount += 1;
-    } else {
-      verdict = 'DEFENDER_SURVIVES';
-      sizeMultiplier = 0;
     }
 
-    if (postDemolitionCaution > 0) postDemolitionCaution -= 1;
-
-    const briefAr =
-      verdict === 'SCAR_VETO'
-        ? `تم الإسقاط فوراً: البصمة تشبه ندبة فخ سابقة (${(scarSim * 100).toFixed(0)}%)`
-        : verdict === 'COLLAPSE_CONVICTION'
-          ? `انهارت حجة المدافع (+${margin.toFixed(0)}): ${proofItems[0].ar}`
-          : verdict === 'CONDITIONAL_STRIKE'
-            ? `رجحان مشروط (+${margin.toFixed(0)}): تنفيذ مخفّف مقابل ${defenseItems[0].ar}`
-            : `صمد المدافع (${margin.toFixed(0)}): صمت أمام ${defenseItems[0].ar}`;
-
-    const briefEn =
-      verdict === 'SCAR_VETO'
-        ? `Vetoed instantly: matches documented trap scar (${(scarSim * 100).toFixed(0)}%)`
-        : verdict === 'COLLAPSE_CONVICTION'
-          ? `Defense collapsed (+${margin.toFixed(0)}): ${proofItems[0].en}`
-          : verdict === 'CONDITIONAL_STRIKE'
-            ? `Conditional edge (+${margin.toFixed(0)}): scaled vs ${defenseItems[0].en}`
-            : `Defender held (${margin.toFixed(0)}): silent against ${defenseItems[0].en}`;
-
     assessments.set(sig.id, {
-      verdict,
-      prosecutorScore: Number(prosecutorScore.toFixed(1)),
-      defenderScore: Number(defenderScore.toFixed(1)),
-      margin: Number(margin.toFixed(1)),
-      obligationNet: obl.netBalance,
-      tensionUnit: tb.tensionUnit,
-      tensionCompression: Number(tb.compression.toFixed(2)),
-      effortEfficiency: Number(tb.efficiency.toFixed(2)),
-      stageEpoch,
-      scarSimilarity: Number((scarSim * 100).toFixed(0)),
-      victorySimilarity: Number((victorySim * 100).toFixed(0)),
-      sizeMultiplier: Number(sizeMultiplier.toFixed(2)),
-      briefAr,
-      briefEn,
-      leadingProofAr: proofItems[0].ar,
-      leadingProofEn: proofItems[0].en,
-      leadingDefenseAr: defenseItems[0].score > 0 ? defenseItems[0].ar : 'لا يوجد مخرج بنيوي',
-      leadingDefenseEn: defenseItems[0].score > 0 ? defenseItems[0].en : 'No structural escape',
+      verdict: ev.verdict,
+      prosecutorScore: Number(ev.prosecutorScore.toFixed(1)),
+      defenderScore: Number(ev.defenderScore.toFixed(1)),
+      margin: Number(ev.margin.toFixed(1)),
+      obligationNet: ev.obl.netBalance,
+      tensionUnit: ev.tb.tensionUnit,
+      tensionCompression: Number(ev.tb.compression.toFixed(2)),
+      effortEfficiency: Number(ev.tb.efficiency.toFixed(2)),
+      stageEpoch: ev.stageEpochUsed,
+      scarSimilarity: Number((ev.scarSim * 100).toFixed(0)),
+      victorySimilarity: Number((ev.victorySim * 100).toFixed(0)),
+      sizeMultiplier: Number(ev.sizeMultiplier.toFixed(2)),
+      briefAr: ev.briefAr,
+      briefEn: ev.briefEn,
+      leadingProofAr: ev.leadingProofAr,
+      leadingProofEn: ev.leadingProofEn,
+      leadingDefenseAr: ev.leadingDefenseAr,
+      leadingDefenseEn: ev.leadingDefenseEn,
     });
 
     const resolvedTrade = tradeBySignalId.get(sig.id);
@@ -1261,11 +1153,12 @@ export function annotateSnapshotWithIfca(
         exitTime: resolvedTrade.exitTime,
         netR: resolvedTrade.netR,
         outcome: resolvedTrade.netR > 0 ? 1 : 0,
-        executed: sizeMultiplier > 0,
-        prosecutorScore,
-        laws,
-        fingerprint,
-        tensionUnit: tb.tensionUnit,
+        verdict: ev.verdict,
+        executed: ev.sizeMultiplier > 0,
+        prosecutorScore: ev.prosecutorScore,
+        laws: ev.laws,
+        fingerprint: ev.fingerprint,
+        tensionUnit: ev.tb.tensionUnit,
       });
     }
   }

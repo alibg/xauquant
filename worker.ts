@@ -15,7 +15,7 @@ export default {
       if (url.pathname === '/api/health') {
         return Response.json(
           { ok: true, time: new Date().toISOString() },
-          { headers: { 'Cache-Control': 'no-store' } },
+          { headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } },
         );
       }
 
@@ -30,6 +30,7 @@ export default {
           status: result.status,
           headers: {
             'Cache-Control': result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+            'X-Content-Type-Options': 'nosniff',
           },
         });
       }
@@ -42,6 +43,7 @@ export default {
           status: result.status,
           headers: {
             'Cache-Control': result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+            'X-Content-Type-Options': 'nosniff',
           },
         });
       }

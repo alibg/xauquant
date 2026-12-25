@@ -16,8 +16,13 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
+app.use((_req: Request, res: Response, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
 
 app.get('/api/health', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, time: new Date().toISOString() });
 });
 
@@ -28,6 +33,10 @@ app.get('/api/market/candles', async (req: Request, res: Response) => {
     typeof req.query.limit === 'string' ? req.query.limit : undefined,
     { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
   );
+  res.setHeader(
+    'Cache-Control',
+    result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+  );
   res.status(result.status).json(result.body);
 });
 
@@ -35,6 +44,10 @@ app.get('/api/market/quote', async (req: Request, res: Response) => {
   const result = await handleQuoteRequest(
     typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
     { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
+  );
+  res.setHeader(
+    'Cache-Control',
+    result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
   );
   res.status(result.status).json(result.body);
 });

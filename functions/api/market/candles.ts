@@ -19,6 +19,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     status: result.status,
     headers: {
       'Cache-Control': result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }

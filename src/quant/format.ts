@@ -87,7 +87,10 @@ export function exportTradesCsv(trades: BacktestTrade[], symbol: MarketSymbol, i
   ]);
 
   const escapeCsv = (val: string | number) => {
-    const s = String(val);
+    let s = String(val);
+    if (typeof val === 'string' && /^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
 

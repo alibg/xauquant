@@ -26,6 +26,7 @@ export function JournalView({
   const [filter, setFilter] = useState<FilterStatus>('ALL');
   const [query, setQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -71,21 +72,39 @@ export function JournalView({
   });
 
   const handleCreate = () => {
-    const dist = Math.max(0.01, Math.abs(form.entry - form.stopLoss));
+    if (
+      !Number.isFinite(form.entry) ||
+      !Number.isFinite(form.stopLoss) ||
+      !Number.isFinite(form.takeProfit) ||
+      !Number.isFinite(form.riskUsd) ||
+      form.entry <= 0 ||
+      form.stopLoss <= 0 ||
+      form.takeProfit <= 0 ||
+      form.riskUsd <= 0
+    ) {
+      setFormError('Invalid positive price or risk amount.');
+      return;
+    }
+    const dist = Math.abs(form.entry - form.stopLoss);
+    if (dist < 0.0001) {
+      setFormError('Entry and Stop Loss cannot be equal.');
+      return;
+    }
+    setFormError(null);
     const entry: JournalEntry = {
       id: `jrn-${Date.now()}`,
       createdAt: new Date().toISOString(),
       symbol: form.symbol,
       interval: form.interval,
       direction: form.direction,
-      patternLabel: form.patternLabel.trim() || 'Manual Reversal',
+      patternLabel: (form.patternLabel.trim() || 'Manual Reversal').slice(0, 80),
       status: 'PLANNED',
       entry: form.entry,
       stopLoss: form.stopLoss,
       takeProfit: form.takeProfit,
       positionSize: Number((form.riskUsd / dist).toFixed(4)),
       riskUsd: form.riskUsd,
-      notes: form.notes.trim(),
+      notes: form.notes.trim().slice(0, 500),
     };
     onAdd(entry);
     setShowAdd(false);
@@ -104,7 +123,10 @@ export function JournalView({
 
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || file.size > 2 * 1024 * 1024) {
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -115,21 +137,29 @@ export function JournalView({
         const validDirs = new Set(['TOP_SHORT', 'BOTTOM_LONG']);
         const validStatuses = new Set(['PLANNED', 'OPEN', 'WIN', 'LOSS', 'BREAKEVEN']);
         const cleaned: JournalEntry[] = [];
-        for (const item of parsed) {
+        for (const item of parsed.slice(0, 500)) {
           if (!item || typeof item !== 'object') continue;
           const obj = item as Record<string, unknown>;
+          const entryVal = Number(obj.entry);
+          const stopVal = Number(obj.stopLoss);
+          const tpVal = Number(obj.takeProfit);
+          const sizeVal = Number(obj.positionSize);
+          const riskVal = Number(obj.riskUsd);
           if (
             typeof obj.id !== 'string' ||
+            obj.id.length === 0 ||
+            obj.id.length > 80 ||
             typeof obj.createdAt !== 'string' ||
+            !Number.isFinite(Date.parse(obj.createdAt)) ||
             !validSymbols.has(String(obj.symbol)) ||
             !validIntervals.has(String(obj.interval)) ||
             !validDirs.has(String(obj.direction)) ||
             !validStatuses.has(String(obj.status)) ||
-            !Number.isFinite(Number(obj.entry)) ||
-            !Number.isFinite(Number(obj.stopLoss)) ||
-            !Number.isFinite(Number(obj.takeProfit)) ||
-            !Number.isFinite(Number(obj.positionSize)) ||
-            !Number.isFinite(Number(obj.riskUsd))
+            !Number.isFinite(entryVal) || entryVal <= 0 ||
+            !Number.isFinite(stopVal) || stopVal <= 0 ||
+            !Number.isFinite(tpVal) || tpVal <= 0 ||
+            !Number.isFinite(sizeVal) || sizeVal <= 0 ||
+            !Number.isFinite(riskVal) || riskVal <= 0
           ) {
             continue;
           }
@@ -139,17 +169,17 @@ export function JournalView({
             symbol: obj.symbol as MarketSymbol,
             interval: obj.interval as Timeframe,
             direction: obj.direction as SignalDirection,
-            patternLabel: typeof obj.patternLabel === 'string' ? obj.patternLabel : 'Imported',
+            patternLabel: (typeof obj.patternLabel === 'string' ? obj.patternLabel : 'Imported').slice(0, 80),
             status: obj.status as JournalEntry['status'],
-            entry: Number(obj.entry),
-            stopLoss: Number(obj.stopLoss),
-            takeProfit: Number(obj.takeProfit),
-            positionSize: Number(obj.positionSize),
-            riskUsd: Number(obj.riskUsd),
+            entry: entryVal,
+            stopLoss: stopVal,
+            takeProfit: tpVal,
+            positionSize: sizeVal,
+            riskUsd: riskVal,
             posterior: obj.posterior !== undefined && Number.isFinite(Number(obj.posterior)) ? Number(obj.posterior) : undefined,
             realizedR: obj.realizedR !== undefined && Number.isFinite(Number(obj.realizedR)) ? Number(obj.realizedR) : undefined,
             realizedPnl: obj.realizedPnl !== undefined && Number.isFinite(Number(obj.realizedPnl)) ? Number(obj.realizedPnl) : undefined,
-            notes: typeof obj.notes === 'string' ? obj.notes : '',
+            notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 500) : '',
           });
         }
         if (cleaned.length > 0) {
@@ -306,21 +336,27 @@ export function JournalView({
               className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 text-xs text-[var(--agq-ink)]"
             />
           </label>
-          <div className="col-span-full flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setShowAdd(false)}
-              className="rounded-md border border-[var(--agq-border-strong)] px-3 py-1.5 text-xs text-[var(--agq-muted)] cursor-pointer"
-            >
-              {t.cancel}
-            </button>
-            <button
-              type="button"
-              onClick={handleCreate}
-              className="rounded-md bg-[var(--agq-gold)] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
-            >
-              {t.saveEntry}
-            </button>
+          <div className="col-span-full flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] font-medium text-[var(--agq-bear)]">{formError ?? ''}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setFormError(null);
+                  setShowAdd(false);
+                }}
+                className="rounded-md border border-[var(--agq-border-strong)] px-3 py-1.5 text-xs text-[var(--agq-muted)] cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleCreate}
+                className="rounded-md bg-[var(--agq-gold)] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              >
+                {t.saveEntry}
+              </button>
+            </div>
           </div>
         </div>
       )}
