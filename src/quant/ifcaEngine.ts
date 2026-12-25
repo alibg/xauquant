@@ -531,6 +531,7 @@ interface IfcaVaultContext {
   stageRuptureEnergy: number;
   stageConsecLoss: number;
   postDemolitionCaution: number;
+  surpriseBrake: number; // Continuous 0..1 causal hostility brake (heals only on real wins)
   scarVault: FingerprintRecord[];
   victoryVault: FingerprintRecord[];
   demolitionTimes: number[];
@@ -592,6 +593,7 @@ function createIfcaVaultContext(): IfcaVaultContext {
     stageRuptureEnergy: 0,
     stageConsecLoss: 0,
     postDemolitionCaution: 0,
+    surpriseBrake: 0,
     scarVault: [],
     victoryVault: [],
     demolitionTimes: [],
@@ -614,12 +616,21 @@ function resolveIfcaOutcome(ctx: IfcaVaultContext, entry: PendingTrial): boolean
   ctx.mechanics.exhaustion = updateLaw(ctx.mechanics.exhaustion, laws.exhaustion);
 
   // 2. Update Vault C (Trap Scars & Victory Archetypes)
-  if (netR <= -0.6) {
+  if (netR <= -0.45) {
     ctx.scarVault.push({ vec: fingerprint, netR, tensionUnit });
     if (ctx.scarVault.length > 40) ctx.scarVault.shift();
   } else if (netR >= 0.75) {
     ctx.victoryVault.push({ vec: fingerprint, netR, tensionUnit });
     if (ctx.victoryVault.length > 40) ctx.victoryVault.shift();
+  }
+
+  // Update SR-PC Surprise Brake causally for every resolved setup
+  if (outcome === 0) {
+    const confidenceWeight = clamp(entry.prosecutorScore / 58, 0.7, 1.35);
+    const lossScale = clamp(Math.abs(netR), 0.35, 1.3);
+    ctx.surpriseBrake = clamp(ctx.surpriseBrake * 0.85 + 0.24 * confidenceWeight * lossScale, 0, 1);
+  } else {
+    ctx.surpriseBrake = Math.max(0, ctx.surpriseBrake * 0.56 - 0.14);
   }
 
   // 3. Update Vault B (Disposable Stage Map) & test Identity Collapse
@@ -650,7 +661,8 @@ function resolveIfcaOutcome(ctx: IfcaVaultContext, entry: PendingTrial): boolean
     ctx.stageNetR = 0;
     ctx.stageRuptureEnergy = 0;
     ctx.stageConsecLoss = 0;
-    ctx.postDemolitionCaution = 2; // Defender gets temporary rigor on next 2 trials
+    ctx.postDemolitionCaution = 3; // Defender stays vigilant across next 3 trials
+    ctx.surpriseBrake = Math.max(ctx.surpriseBrake, 0.45);
     ctx.demolitionTimes.push(entry.exitTime);
     if (entry.trialRowRef) {
       entry.trialRowRef.demolishedAfter = true;
@@ -696,9 +708,9 @@ function evaluateSignalInCourt(
   const scarSim = queryVaultSimilarity(ctx.scarVault, fingerprint);
   const victorySim = queryVaultSimilarity(ctx.victoryVault, fingerprint);
   const scarBlocked =
-    ctx.scarVault.length >= 3 &&
-    scarSim >= 0.82 &&
-    scarSim - victorySim >= 0.22;
+    ctx.scarVault.length >= 2 &&
+    scarSim >= 0.78 &&
+    scarSim - victorySim >= 0.18;
 
   const laws = {
     sweepRupture: Math.max(sweepRupture, input.hasLiquidityTrapFactor ? 0.72 : 0),
@@ -735,6 +747,9 @@ function evaluateSignalInCourt(
     { score: pExhaustion, ar: 'تشبع النطاق وتوافق الهيكل', en: 'Structural exhaustion & zone' },
   ].sort((a, b) => b.score - a.score);
 
+  const isFastTf =
+    snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m';
+
   const dInertia = 20;
   const dMomentum =
     input.adx >= 24 && !input.adxRollingOver && input.closeStrength < 0.56
@@ -747,10 +762,22 @@ function evaluateSignalInCourt(
   const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
   const dScarAmmo = ctx.scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
   const dStageCaution = ctx.postDemolitionCaution > 0 ? 12 : 0;
+  const dSurpriseBrake = ctx.surpriseBrake >= 0.2 ? ctx.surpriseBrake * 20 : 0;
+  const dFastChopPenalty =
+    isFastTf && (tb.compression < 1.02 || (input.adx >= 26 && !input.adxRollingOver)) ? 8 : 0;
   const dMtfFight = input.mtfScore < -15 ? 12 : 0;
 
   const defenderScore = clamp(
-    dInertia + dMomentum + dCounterObl + dMidNoMansLand + dDeadAir + dScarAmmo + dStageCaution + dMtfFight,
+    dInertia +
+      dMomentum +
+      dCounterObl +
+      dMidNoMansLand +
+      dDeadAir +
+      dScarAmmo +
+      dStageCaution +
+      dSurpriseBrake +
+      dFastChopPenalty +
+      dMtfFight,
     0,
     100,
   );
@@ -758,6 +785,7 @@ function evaluateSignalInCourt(
   const defenseItems = [
     { score: dCounterObl, ar: 'غياب أو انعكاس ضغط المحاصرين', en: 'Weak/counter trapped obligation' },
     { score: dScarAmmo, ar: 'تشابه مع ندبة فخ سابقة', en: 'Matches prior trap scar' },
+    { score: dSurpriseBrake, ar: 'تفعيل مكبح المفاجآت بعد خسائر متتالية', en: 'Surprise brake active after misses' },
     { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },
     { score: dMidNoMansLand, ar: 'السعر وسط النطاق بلا حافة', en: 'Mid-range ambiguity' },
     { score: dDeadAir, ar: 'توتّر ضعيف وضجيج ركود', en: 'Low-tension chop noise' },
@@ -766,6 +794,9 @@ function evaluateSignalInCourt(
   ].sort((a, b) => b.score - a.score);
 
   const margin = prosecutorScore - defenderScore;
+  const hostileGate = ctx.surpriseBrake >= 0.35 || isFastTf;
+  const conditionalMinMargin = hostileGate ? 10 : 6;
+  const conditionalMinObl = hostileGate ? 0.08 : -0.15;
   let verdict: IfcaVerdict;
   let sizeMultiplier = 0;
 
@@ -774,10 +805,15 @@ function evaluateSignalInCourt(
     sizeMultiplier = 0;
   } else if (margin >= 24 && prosecutorScore >= 60 && obl.netBalance >= 0.22) {
     verdict = 'COLLAPSE_CONVICTION';
-    sizeMultiplier = ctx.stageTrades >= 2 && ctx.stageNetR > 0.6 ? 1.18 : 1.05;
-  } else if (margin >= 6 && prosecutorScore >= 48) {
+    sizeMultiplier =
+      ctx.surpriseBrake >= 0.45
+        ? 0.85
+        : ctx.stageTrades >= 2 && ctx.stageNetR > 0.6
+          ? 1.18
+          : 1.05;
+  } else if (margin >= conditionalMinMargin && prosecutorScore >= 48 && obl.netBalance >= conditionalMinObl) {
     verdict = 'CONDITIONAL_STRIKE';
-    sizeMultiplier = ctx.postDemolitionCaution > 0 ? 0.55 : 0.78;
+    sizeMultiplier = ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45 ? 0.52 : 0.78;
   } else {
     verdict = 'DEFENDER_SURVIVES';
     sizeMultiplier = 0;
