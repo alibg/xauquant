@@ -1,0 +1,852 @@
+import {
+  Activity,
+  BarChart3,
+  BookmarkPlus,
+  BookOpen,
+  Calculator,
+  Check,
+  Crosshair,
+  EyeOff,
+  Globe,
+  Layers,
+  Maximize2,
+  RefreshCw,
+  SkipForward,
+  Sparkles,
+  TrendingUp,
+  X,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { Translations } from '../i18n/translations';
+import { formatPrice, formatTimestamp, formatUsd } from '../quant/format';
+import type {
+  ActiveTab,
+  AnalysisSnapshot,
+  BacktestResult,
+  EngineSettings,
+  Language,
+  MarketRegime,
+  MarketSymbol,
+  QuantSignal,
+} from '../quant/types';
+import { BrandMark } from './BrandMark';
+import type { ChartOverlays } from './TradingChart';
+
+export type DeskTab = 'radar' | 'intel' | 'perf' | 'layers' | 'risk';
+
+interface IntelligenceDeskProps {
+  open: boolean;
+  onClose: () => void;
+  symbol: MarketSymbol;
+  livePrice: number | null;
+  snapshot: AnalysisSnapshot | null;
+  backtest: BacktestResult | null;
+  signal: QuantSignal | null;
+  onSelectSignal: (sig: QuantSignal) => void;
+  settings: EngineSettings;
+  onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  overlays: ChartOverlays;
+  onToggleOverlay: (key: keyof ChartOverlays) => void;
+  onAutoFit: () => void;
+  onJumpLatest: () => void;
+  onRefresh: () => void;
+  onToggleFullscreen: () => void;
+  loading: boolean;
+  activeTab: ActiveTab;
+  onNavigateTab: (tab: ActiveTab) => void;
+  onSaveToJournal: (sig: QuantSignal, positionUnits: number, riskUsd: number) => void;
+  onToggleLang: () => void;
+  isOverlayMode?: boolean;
+  t: Translations;
+  lang: Language;
+}
+
+const REGIME_KEYS: MarketRegime[] = ['BULLISH', 'RANGING', 'BEARISH'];
+
+function computeRealSessionMetrics(snapshot: AnalysisSnapshot | null) {
+  if (!snapshot || snapshot.candles.length === 0) {
+    return { vwap: 0, poc: 0, buyPct: 50, sellPct: 50, recentDelta: 0, adx: 0, atr: 0, sessionAr: '—', sessionEn: '—' };
+  }
+  const bars = snapshot.candles;
+  const slice = bars.slice(-96);
+  let pv = 0;
+  let volSum = 0;
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const b of slice) {
+    const typ = (b.high + b.low + b.close) / 3;
+    pv += typ * b.volume;
+    volSum += b.volume;
+    if (b.low < minP) minP = b.low;
+    if (b.high > maxP) maxP = b.high;
+  }
+  const vwap = volSum > 0 ? pv / volSum : bars[bars.length - 1].close;
+
+  // Real POC from volume-by-price buckets
+  let poc = vwap;
+  if (Number.isFinite(minP) && Number.isFinite(maxP) && maxP > minP) {
+    const bins = 24;
+    const step = (maxP - minP) / bins;
+    const volBins = new Array<number>(bins).fill(0);
+    for (const b of slice) {
+      const typ = (b.high + b.low + b.close) / 3;
+      const idx = Math.min(bins - 1, Math.max(0, Math.floor((typ - minP) / step)));
+      volBins[idx] += b.volume;
+    }
+    let bestIdx = 0;
+    for (let k = 1; k < bins; k++) {
+      if (volBins[k] > volBins[bestIdx]) bestIdx = k;
+    }
+    poc = minP + (bestIdx + 0.5) * step;
+  }
+
+  // Real buy/sell flow ratio from last 20 CLV-weighted deltas
+  const lastDeltas = snapshot.barDelta.slice(-20);
+  let buyVol = 0;
+  let sellVol = 0;
+  let netDelta = 0;
+  for (const d of lastDeltas) {
+    if (d >= 0) buyVol += d;
+    else sellVol += Math.abs(d);
+    netDelta += d;
+  }
+  const totalFlow = buyVol + sellVol;
+  const buyPct = totalFlow > 0 ? Math.round((buyVol / totalFlow) * 100) : 50;
+  const sellPct = 100 - buyPct;
+
+  const lastIdx = bars.length - 1;
+  const adx = snapshot.adx[lastIdx] ?? 0;
+  const atr = snapshot.atr[lastIdx] ?? 0;
+
+  const dt = new Date(bars[lastIdx].time * 1000);
+  const mins = dt.getUTCHours() * 60 + dt.getUTCMinutes();
+  let sessionAr = 'جلسة آسيا · بناء النطاق';
+  let sessionEn = 'Asia Session · Range Build';
+  if (mins >= 7 * 60 && mins < 12 * 60 + 30) {
+    sessionAr = 'جلسة لندن · سيولة نشطة';
+    sessionEn = 'London Session · Active';
+  } else if (mins >= 12 * 60 + 30 && mins < 20 * 60) {
+    sessionAr = 'جلسة نيويورك · ذروة الزخم';
+    sessionEn = 'New York Session · Peak Flow';
+  }
+
+  return { vwap, poc, buyPct, sellPct, recentDelta: netDelta, adx, atr, sessionAr, sessionEn };
+}
+
+export function IntelligenceDesk({
+  open,
+  onClose,
+  symbol,
+  livePrice,
+  snapshot,
+  backtest,
+  signal,
+  onSelectSignal,
+  settings,
+  onUpdateSettings,
+  overlays,
+  onToggleOverlay,
+  onAutoFit,
+  onJumpLatest,
+  onRefresh,
+  onToggleFullscreen,
+  loading,
+  activeTab,
+  onNavigateTab,
+  onSaveToJournal,
+  onToggleLang,
+  isOverlayMode = false,
+  t,
+  lang,
+}: IntelligenceDeskProps) {
+  const [deskTab, setDeskTab] = useState<DeskTab>('radar');
+  const [savedId, setSavedId] = useState<string | null>(null);
+
+  const metrics = useMemo(() => computeRealSessionMetrics(snapshot), [snapshot]);
+
+  if (!open) return null;
+
+  const riskUsd = settings.accountBalance * (settings.riskPerTradePct / 100);
+  const stopDist = signal ? signal.riskAmount : 0;
+  const units = stopDist > 0 ? riskUsd / stopDist : 0;
+  const goldLots = symbol === 'XAUUSD' && stopDist > 0 ? units / 100 : 0;
+  const lotDisplay = symbol === 'XAUUSD' ? goldLots.toFixed(2) : units.toFixed(3);
+
+  const isLong = signal ? signal.direction === 'BOTTOM_LONG' : true;
+  const regime = snapshot?.markov.currentRegime ?? 'RANGING';
+  const regimeLabel = (r: MarketRegime) =>
+    r === 'BULLISH' ? t.regimeBullish : r === 'BEARISH' ? t.regimeBearish : t.regimeRanging;
+
+  const mtfList = snapshot?.mtf?.timeframes.filter((tf) => tf.available) ?? [];
+  const handleSave = () => {
+    if (!signal) return;
+    onSaveToJournal(signal, units, riskUsd);
+    setSavedId(signal.id);
+    window.setTimeout(() => setSavedId(null), 2000);
+  };
+
+  const tabItems: Array<{ key: DeskTab; label: string; icon: typeof Crosshair; dot?: boolean }> = [
+    { key: 'radar', label: lang === 'ar' ? 'الرادار' : 'Radar', icon: Crosshair },
+    { key: 'intel', label: lang === 'ar' ? 'الذكاء' : 'Intel', icon: Sparkles, dot: Boolean(signal) },
+    { key: 'perf', label: lang === 'ar' ? 'الأداء' : 'Perf', icon: BarChart3 },
+    { key: 'layers', label: lang === 'ar' ? 'الطبقات' : 'Layers', icon: Layers },
+    { key: 'risk', label: lang === 'ar' ? 'المخاطرة' : 'Risk', icon: Calculator },
+  ];
+
+  const overlayRows: Array<{ key: keyof ChartOverlays; ar: string; en: string }> = [
+    { key: 'zones', ar: 'مناطق OB و FVG وهيكل السوق', en: 'OB / FVG Zones & CHoCH/BOS' },
+    { key: 'ote', ar: 'نطاق التسعير و OTE', en: 'Dealing Range & OTE' },
+    { key: 'signals', ar: 'إشارات القمم والقيعان + الأهداف', en: 'Signals & Entry/SL/TP' },
+    { key: 'ema', ar: 'المتوسطات المتحركة (EMA)', en: 'Moving Averages (EMA)' },
+    { key: 'sessions', ar: 'جلسات التداول (آسيا/لندن/نيويورك)', en: 'Session Killzones' },
+    { key: 'cvd', ar: 'أعمدة الدلتا CVD', en: 'Delta Volume Histogram' },
+    { key: 'volumeProfile', ar: 'البروفايل الحجمي الجانبي', en: 'Horizontal Volume Profile' },
+    { key: 'radarArcs', ar: 'أقواس الرادار المرجعية', en: 'Concentric Radar Arcs' },
+  ];
+
+  const appNavItems: Array<{ key: ActiveTab; label: string; icon: typeof TrendingUp }> = [
+    { key: 'terminal', label: t.navTerminal, icon: TrendingUp },
+    { key: 'radar', label: t.navRadar, icon: Crosshair },
+    { key: 'backtest', label: t.navBacktest, icon: BarChart3 },
+    { key: 'journal', label: t.navJournal, icon: BookOpen },
+  ];
+
+  const handleNavClick = (target: ActiveTab) => {
+    onNavigateTab(target);
+    if (target !== 'terminal' || (typeof window !== 'undefined' && window.innerWidth < 1024)) {
+      onClose();
+    }
+  };
+
+  const asideLayoutClass = isOverlayMode
+    ? 'agq-shadow fixed inset-x-0 bottom-0 z-50 flex max-h-[76dvh] flex-col rounded-t-3xl border-t border-[var(--agq-border-strong)] bg-[var(--agq-card)] pb-[env(safe-area-inset-bottom)] lg:inset-x-auto lg:end-0 lg:top-0 lg:bottom-0 lg:h-full lg:max-h-none lg:w-[390px] lg:rounded-none lg:border-t-0 lg:border-s lg:pb-0'
+    : 'agq-shadow fixed inset-x-0 bottom-0 z-40 flex max-h-[74dvh] flex-col rounded-t-3xl border-t border-[var(--agq-border-strong)] bg-[var(--agq-card)] pb-[env(safe-area-inset-bottom)] lg:static lg:z-auto lg:h-full lg:max-h-none lg:w-[390px] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-s lg:border-[var(--agq-border)] lg:pb-0 lg:shadow-none';
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Close Intelligence Desk"
+        onClick={onClose}
+        className={`fixed inset-0 bg-black/30 backdrop-blur-[1px] cursor-pointer ${
+          isOverlayMode ? 'z-40' : 'z-30 lg:hidden'
+        }`}
+      />
+      <aside
+        className={asideLayoutClass}
+        aria-label={lang === 'ar' ? 'مكتب الذكاء' : 'Intelligence Desk'}
+      >
+        {/* Mobile drag handle */}
+        <div className="flex justify-center pt-2 lg:hidden">
+          <span className="h-1 w-10 rounded-full bg-[var(--agq-border-strong)]" />
+        </div>
+
+        {/* Desk Header with consolidated Theme / Language / Signal Visibility / Close controls */}
+        <div className="flex items-center justify-between gap-1.5 border-b border-[var(--agq-border)] px-3 py-2 sm:px-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <BrandMark size={26} framed={false} />
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <h2 className="text-xs sm:text-sm font-bold text-[var(--agq-ink)] whitespace-nowrap">
+                {lang === 'ar' ? 'مكتب الذكاء' : 'Intelligence Desk'}
+              </h2>
+              <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-[var(--agq-gold)] font-semibold">
+                • {formatPrice(livePrice, symbol)}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleLang}
+              className="flex h-7.5 items-center gap-1 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-1.5 text-[10px] font-bold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+              aria-label="Language"
+              title={lang === 'ar' ? 'تغيير اللغة' : 'Switch Language'}
+            >
+              <Globe className="h-3 w-3 text-[var(--agq-muted)]" />
+              <span>{t.langSwitch}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleOverlay('signals')}
+              className={`flex h-7.5 w-7.5 items-center justify-center rounded-lg border cursor-pointer ${
+                overlays.signals
+                  ? 'border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                  : 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+              }`}
+              title={t.signalsOverlay}
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-7.5 w-7.5 items-center justify-center rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)] cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Unified App Page Switcher Strip inside Intelligence Desk */}
+        <div className="grid grid-cols-4 gap-1 border-b border-[var(--agq-border)] bg-[var(--agq-surface)]/60 px-2.5 py-1.5">
+          {appNavItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleNavClick(item.key)}
+                className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-[var(--agq-gold)] text-white shadow-xs'
+                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-card)] hover:text-[var(--agq-ink)]'
+                }`}
+              >
+                <Icon className="h-3 w-3 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 5-Tab Segmented Icon Strip matching Screenshot 1 */}
+        <div className="grid grid-cols-5 border-b border-[var(--agq-border)] bg-[var(--agq-card)]">
+          {tabItems.map((item) => {
+          const Icon = item.icon;
+          const active = deskTab === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setDeskTab(item.key)}
+              className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[var(--agq-card-soft)] text-[var(--agq-gold)] font-semibold'
+                  : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+              }`}
+            >
+              <span className="relative">
+                <Icon className="h-4 w-4" />
+                {item.dot && (
+                  <span className="absolute -top-0.5 -end-1 h-2 w-2 rounded-full bg-[var(--agq-gold)]" />
+                )}
+              </span>
+              <span className="truncate">{item.label}</span>
+              {active && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--agq-gold)]" />}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto px-4 py-3.5">
+        {/* TAB 1: RADAR (Exact structure of Screenshot 1) */}
+        {deskTab === 'radar' && (
+          <div className="flex flex-col gap-3.5">
+            {/* 4 Rounded KPI Cards */}
+            <div className="grid grid-cols-4 gap-2">
+              <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-2 py-2.5 text-center">
+                <div className="text-[10px] text-[var(--agq-muted)]">{lang === 'ar' ? 'الإشارة' : 'Signal'}</div>
+                <div
+                  className={`mt-1 font-mono text-xs font-bold tabular-nums ${
+                    !signal ? 'text-[var(--agq-subtle)]' : isLong ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                  }`}
+                >
+                  {signal ? (isLong ? 'B1 BUY' : 'S1 SELL') : '—'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-2 py-2.5 text-center">
+                <div className="text-[10px] text-[var(--agq-muted)]">{lang === 'ar' ? 'الثقة' : 'Conf'}</div>
+                <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--agq-ink)]">
+                  {signal ? `${signal.posterior.toFixed(0)}%` : '—'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-2 py-2.5 text-center">
+                <div className="text-[10px] text-[var(--agq-muted)]">{lang === 'ar' ? 'التوافق' : 'Align'}</div>
+                <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--agq-gold)]">
+                  {signal ? `${signal.confluenceCount}/${signal.maxConfluences}` : '—'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-2 py-2.5 text-center">
+                <div className="text-[10px] text-[var(--agq-muted)]">{lang === 'ar' ? 'اللوت' : 'Size'}</div>
+                <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--agq-gold)]">
+                  {signal ? lotDisplay : '0.00'}
+                </div>
+              </div>
+            </div>
+
+            {/* 5-Button Quick Chart Actions Toolbar */}
+            <div className="grid grid-cols-5 gap-2">
+              <button
+                type="button"
+                onClick={onAutoFit}
+                className="flex h-9 items-center justify-center gap-1 rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[11px] font-bold text-[var(--agq-gold)] cursor-pointer"
+                title="Auto Fit"
+              >
+                <span>AUTO</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleOverlay('cvd')}
+                className={`flex h-9 items-center justify-center rounded-xl border cursor-pointer ${
+                  overlays.cvd
+                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                }`}
+                title="CVD Flow"
+              >
+                <Activity className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onRefresh}
+                className="flex h-9 items-center justify-center rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+                title={t.refresh}
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={onJumpLatest}
+                className="flex h-9 items-center justify-center rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+                title="Latest"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                className="flex h-9 items-center justify-center rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+                title="Fullscreen"
+              >
+                <Maximize2 className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Market State Headline + Buy/Sell Flow Split Bar */}
+            <div className="flex flex-col gap-2 border-t border-[var(--agq-border)] pt-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-[var(--agq-muted)]">{lang === 'ar' ? 'حالة السوق الآن' : 'Market State'}</span>
+                <span
+                  className={`font-bold ${
+                    regime === 'BULLISH'
+                      ? 'text-[var(--agq-bull)]'
+                      : regime === 'BEARISH'
+                        ? 'text-[var(--agq-bear)]'
+                        : 'text-[var(--agq-gold)]'
+                  }`}
+                >
+                  {regimeLabel(regime)} · {snapshot?.dealingRange.positionPct.toFixed(0) ?? 50}%
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                <span className="font-semibold text-[var(--agq-bull)]">
+                  {lang === 'ar' ? 'شراء' : 'Buy'} {metrics.buyPct}%
+                </span>
+                <span className="text-[var(--agq-subtle)] text-[10px]">
+                  {lang === 'ar' ? 'تدفق الدلتا CLV' : 'CLV Delta Flow'}
+                </span>
+                <span className="font-semibold text-[var(--agq-bear)]">
+                  {lang === 'ar' ? 'بيع' : 'Sell'} {metrics.sellPct}%
+                </span>
+              </div>
+              <div className="flex h-2 w-full overflow-hidden rounded-full bg-[var(--agq-surface)]">
+                <div className="h-full bg-[var(--agq-bull)] transition-all" style={{ width: `${metrics.buyPct}%` }} />
+                <div className="h-full bg-[var(--agq-bear)] transition-all" style={{ width: `${metrics.sellPct}%` }} />
+              </div>
+
+              <div className="flex items-center justify-between pt-1 text-[11px]">
+                <span className="text-[var(--agq-muted)]">{lang === 'ar' ? 'الجلسة النشطة' : 'Active Session'}</span>
+                <span className="font-semibold text-[var(--agq-gold)]">
+                  {lang === 'ar' ? metrics.sessionAr : metrics.sessionEn}
+                </span>
+              </div>
+            </div>
+
+            {/* 6-Stat Real Quant Metrics Grid (3×2) */}
+            <div className="grid grid-cols-3 gap-x-2 gap-y-3 border-t border-[var(--agq-border)] pt-3 text-center">
+              <div>
+                <div className="text-[10px] text-[var(--agq-muted)]">Buy Flow</div>
+                <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[var(--agq-bull)]">
+                  {metrics.buyPct}%
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[var(--agq-muted)]">Delta CVD</div>
+                <div
+                  className={`mt-0.5 font-mono text-xs font-bold tabular-nums ${
+                    metrics.recentDelta >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                  }`}
+                >
+                  {metrics.recentDelta >= 0 ? '+' : ''}
+                  {Math.round(metrics.recentDelta).toLocaleString('en-US')}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[var(--agq-muted)]">ADX (14)</div>
+                <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[var(--agq-ink)]">
+                  {metrics.adx.toFixed(1)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[var(--agq-muted)]">VWAP</div>
+                <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[var(--agq-ink)]">
+                  {formatPrice(metrics.vwap, symbol)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[var(--agq-muted)]">POC</div>
+                <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[var(--agq-gold)]">
+                  {formatPrice(metrics.poc, symbol)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-[var(--agq-muted)]">ATR (14)</div>
+                <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-[var(--agq-ink)]">
+                  {formatPrice(metrics.atr, symbol)}
+                </div>
+              </div>
+            </div>
+
+            {/* MTF Alignment Row */}
+            <div className="flex flex-col gap-2 border-t border-[var(--agq-border)] pt-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-[var(--agq-ink)]">{t.mtfTitle}</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('radar')}
+                  className="text-[11px] font-medium text-[var(--agq-info)] hover:underline cursor-pointer"
+                >
+                  {lang === 'ar' ? 'فتح الرادار الكامل' : 'Full Scanner'}
+                </button>
+              </div>
+              {mtfList.length > 0 ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {mtfList.map((tf) => (
+                    <div
+                      key={tf.interval}
+                      className="flex items-center justify-between rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-3 py-2 text-[11px]"
+                    >
+                      <span className="font-mono font-bold text-[var(--agq-ink)]">{tf.interval.toUpperCase()}</span>
+                      <span
+                        className={`font-semibold ${
+                          tf.bias === 'BULLISH'
+                            ? 'text-[var(--agq-bull)]'
+                            : tf.bias === 'BEARISH'
+                              ? 'text-[var(--agq-bear)]'
+                              : 'text-[var(--agq-muted)]'
+                        }`}
+                      >
+                        {regimeLabel(tf.bias)}
+                      </span>
+                      <span className="font-mono tabular-nums text-[var(--agq-muted)]">{tf.rangePositionPct.toFixed(0)}%</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--agq-muted)]">—</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: INTELLIGENCE (Selected Setup + Bayesian + k-NN + Markov + Recent Signals) */}
+        {deskTab === 'intel' && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            {!signal ? (
+              <p className="py-6 text-center text-[var(--agq-muted)]">{t.noSignalYet}</p>
+            ) : (
+              <>
+                <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className={`font-bold ${isLong ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                      {isLong ? t.bottomLong : t.topShort} · {signal.grade}
+                    </span>
+                    <span className="font-mono text-base font-bold tabular-nums text-[var(--agq-gold)]">
+                      {signal.posterior.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-[var(--agq-muted)]">
+                    <span>{lang === 'ar' ? signal.patternLabelAr : signal.patternLabelEn}</span>
+                    <span>·</span>
+                    <span className="font-mono">Z {signal.zScore >= 0 ? '+' : ''}{signal.zScore.toFixed(2)}</span>
+                    <span>·</span>
+                    <span className="font-mono">ADX {signal.adxAtSignal.toFixed(0)}</span>
+                    <span>·</span>
+                    <span className="font-mono">{t.closeStrengthLabel} {(signal.closeStrength * 100).toFixed(0)}%</span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-[11px] tabular-nums">
+                    <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.entry}</span><strong className="text-[var(--agq-gold)]">{formatPrice(signal.entry, symbol)}</strong></div>
+                    <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.stopLoss}</span><strong className="text-[var(--agq-bear)]">{formatPrice(signal.stopLoss, symbol)}</strong></div>
+                    <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.tp1} ({signal.rr1.toFixed(2)}R)</span><strong className="text-[var(--agq-bull)]">{formatPrice(signal.tp1, symbol)}</strong></div>
+                    <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.tp2} ({signal.rr2.toFixed(1)}R)</span><strong className="text-[var(--agq-bull)]">{formatPrice(signal.tp2, symbol)}</strong></div>
+                  </div>
+                </div>
+
+                {/* Bayesian Factor Breakdown */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="font-semibold text-[var(--agq-ink)]">{t.factorBreakdown}</div>
+                  {signal.factors.map((f) => {
+                    const pos = f.logOddsDelta >= 0;
+                    const pct = Math.min(100, Math.round((Math.abs(f.logOddsDelta) / 0.55) * 100));
+                    return (
+                      <div key={f.key} className="flex flex-col gap-0.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={f.active ? 'text-[var(--agq-ink)]' : 'text-[var(--agq-subtle)]'}>
+                            {lang === 'ar' ? f.detailAr : f.detailEn}
+                          </span>
+                          <span className={`font-mono tabular-nums ${pos ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                            {pos ? '+' : ''}{f.logOddsDelta.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="h-1 w-full rounded-full bg-[var(--agq-surface)]">
+                          <div
+                            className={`h-full rounded-full ${pos ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'}`}
+                            style={{ width: `${Math.max(5, pct)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Historical Analogs (k-NN) */}
+                {signal.analog && (
+                  <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3 text-[11px]">
+                    <div className="flex items-baseline justify-between">
+                      <span className="font-semibold text-[var(--agq-ink)]">{t.analogTitle}</span>
+                      <span className="font-mono text-[var(--agq-muted)]">n={signal.analog.count} · {signal.analog.avgSimilarityPct}%</span>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-3 gap-2 font-mono tabular-nums">
+                      <div><span className="text-[var(--agq-subtle)]">WR</span><div className="font-bold text-[var(--agq-ink)]">{signal.analog.winRatePct.toFixed(0)}%</div></div>
+                      <div><span className="text-[var(--agq-subtle)]">Avg R</span><div className={signal.analog.avgR >= 0 ? 'font-bold text-[var(--agq-bull)]' : 'font-bold text-[var(--agq-bear)]'}>{signal.analog.avgR >= 0 ? '+' : ''}{signal.analog.avgR.toFixed(2)}R</div></div>
+                      <div><span className="text-[var(--agq-subtle)]">Range</span><div className="text-[var(--agq-muted)]">{signal.analog.worstR.toFixed(1)}/+{signal.analog.bestR.toFixed(1)}</div></div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Markov Matrix */}
+                {snapshot?.markov && (
+                  <div className="border-t border-[var(--agq-border)] pt-3">
+                    <div className="flex items-baseline justify-between mb-1.5">
+                      <span className="font-semibold text-[var(--agq-ink)]">{t.markovTitle}</span>
+                      <span className="font-mono text-[11px] text-[var(--agq-gold)]">
+                        {(snapshot.markov.reversalProbability * 100).toFixed(0)}%
+                      </span>
+                    </div>
+                    <table className="w-full text-[11px] font-mono tabular-nums">
+                      <thead>
+                        <tr className="border-b border-[var(--agq-border)] text-[var(--agq-subtle)]">
+                          <th className="py-1 text-start font-medium">{t.fromTo}</th>
+                          {REGIME_KEYS.map((col) => <th key={col} className="py-1 text-end font-medium">{regimeLabel(col)}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {REGIME_KEYS.map((row) => (
+                          <tr key={row} className={snapshot.markov.currentRegime === row ? 'bg-[var(--agq-gold-soft)]' : ''}>
+                            <td className="py-1 font-sans text-[var(--agq-ink)]">{regimeLabel(row)}</td>
+                            {REGIME_KEYS.map((col) => (
+                              <td key={col} className="py-1 text-end text-[var(--agq-muted)]">
+                                {Math.round(snapshot.markov.matrix[row][col] * 100)}%
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Quick Recent Signals List */}
+            {snapshot && snapshot.signals.length > 0 && (
+              <div className="border-t border-[var(--agq-border)] pt-3">
+                <div className="mb-1.5 font-semibold text-[var(--agq-ink)]">{t.signalLogTitle}</div>
+                <div className="flex flex-col divide-y divide-[var(--agq-border)]">
+                  {[...snapshot.signals].reverse().slice(0, 20).map((sg) => (
+                    <button
+                      key={sg.id}
+                      type="button"
+                      onClick={() => onSelectSignal(sg)}
+                      className={`flex items-center justify-between gap-2 py-2 text-start text-[11px] cursor-pointer ${
+                        signal?.id === sg.id ? 'bg-[var(--agq-gold-soft)] px-2 rounded-lg' : ''
+                      }`}
+                    >
+                      <span className={`font-semibold ${sg.direction === 'BOTTOM_LONG' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                        {sg.direction === 'BOTTOM_LONG' ? '▲ B' : '▼ S'} · {sg.grade}
+                      </span>
+                      <span className="truncate text-[var(--agq-muted)]">
+                        {formatTimestamp(sg.time, sg.interval, lang)}
+                      </span>
+                      <span className="font-mono font-bold tabular-nums text-[var(--agq-ink)]">
+                        {sg.posterior.toFixed(0)}%
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: PERFORMANCE SUMMARY */}
+        {deskTab === 'perf' && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            {backtest ? (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { lbl: t.metricWinRate, val: `${backtest.metrics.winRatePct.toFixed(1)}%`, tone: 'text-[var(--agq-ink)]' },
+                    { lbl: t.metricProfitFactor, val: backtest.metrics.profitFactor.toFixed(2), tone: backtest.metrics.profitFactor >= 1 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]' },
+                    { lbl: t.metricExpectancy, val: `${backtest.metrics.expectancyR >= 0 ? '+' : ''}${backtest.metrics.expectancyR.toFixed(2)}R`, tone: backtest.metrics.expectancyR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]' },
+                    { lbl: t.metricMaxDd, val: `-${backtest.metrics.maxDrawdownPct.toFixed(1)}%`, tone: 'text-[var(--agq-bear)]' },
+                  ].map((k) => (
+                    <div key={k.lbl} className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3">
+                      <div className="text-[10px] text-[var(--agq-muted)]">{k.lbl}</div>
+                      <div className={`mt-1 font-mono text-base font-bold tabular-nums ${k.tone}`}>{k.val}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ highPrecisionOnly: !settings.highPrecisionOnly })}
+                    className={`rounded-xl border px-3 py-2 text-start text-[11px] font-semibold cursor-pointer ${
+                      settings.highPrecisionOnly
+                        ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                        : 'border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                    }`}
+                  >
+                    {t.precisionLabel}: {settings.highPrecisionOnly ? t.precisionOn : t.precisionOff}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ usePartialTp: !settings.usePartialTp })}
+                    className={`rounded-xl border px-3 py-2 text-start text-[11px] font-semibold cursor-pointer ${
+                      settings.usePartialTp
+                        ? 'border-[var(--agq-info)] bg-[var(--agq-info-soft)] text-[var(--agq-info)]'
+                        : 'border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                    }`}
+                  >
+                    {t.partialTpLabel}: {settings.usePartialTp ? t.partialTpOn : t.partialTpOff}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="py-6 text-center text-[var(--agq-muted)]">—</p>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('backtest')}
+              className="w-full rounded-xl bg-[var(--agq-gold)] px-4 py-2.5 text-xs font-bold text-white cursor-pointer hover:opacity-90"
+            >
+              {lang === 'ar' ? 'فتح مختبر الباكتيست الكامل' : 'Open Full Backtest Lab'}
+            </button>
+          </div>
+        )}
+
+        {/* TAB 4: CHART LAYERS */}
+        {deskTab === 'layers' && (
+          <div className="flex flex-col divide-y divide-[var(--agq-border)]">
+            {overlayRows.map((row) => {
+              const on = overlays[row.key];
+              return (
+                <button
+                  key={row.key}
+                  type="button"
+                  onClick={() => onToggleOverlay(row.key)}
+                  className="flex items-center justify-between gap-3 py-3 text-start cursor-pointer"
+                >
+                  <span className="text-xs font-medium text-[var(--agq-ink)]">
+                    {lang === 'ar' ? row.ar : row.en}
+                  </span>
+                  <span
+                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
+                      on ? 'bg-[var(--agq-gold)]' : 'bg-[var(--agq-border-strong)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform mt-0.5 ${
+                        on
+                          ? (lang === 'ar' ? '-translate-x-4.5' : 'translate-x-4.5')
+                          : (lang === 'ar' ? '-translate-x-0.5' : 'translate-x-0.5')
+                      }`}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* TAB 5: RISK & LOT CALCULATOR */}
+        {deskTab === 'risk' && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
+                <span>{t.accountBalance}</span>
+                <input
+                  type="number"
+                  min={100}
+                  step={100}
+                  value={settings.accountBalance}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0) onUpdateSettings({ accountBalance: v });
+                  }}
+                  className="rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-3 py-2 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
+                <span>{t.riskPct}</span>
+                <input
+                  type="number"
+                  min={0.1}
+                  max={10}
+                  step={0.25}
+                  value={settings.riskPerTradePct}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v >= 0.1 && v <= 20) onUpdateSettings({ riskPerTradePct: v });
+                  }}
+                  className="rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-3 py-2 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+                />
+              </label>
+            </div>
+            <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3 flex flex-col gap-2 text-[11px]">
+              <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.riskUsd}</span><strong className="font-mono text-[var(--agq-ink)]">{formatUsd(riskUsd)}</strong></div>
+              <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.stopDistance}</span><strong className="font-mono text-[var(--agq-ink)]">{stopDist > 0 ? formatPrice(stopDist, symbol) : '—'}</strong></div>
+              <div className="flex justify-between border-t border-[var(--agq-border)] pt-2">
+                <span className="text-[var(--agq-muted)]">{symbol === 'XAUUSD' ? t.goldLots : t.positionUnits}</span>
+                <strong className="font-mono text-sm text-[var(--agq-gold)]">
+                  {stopDist > 0 ? (symbol === 'XAUUSD' ? `${goldLots.toFixed(2)} lot (${units.toFixed(1)} oz)` : `${units.toFixed(4)} BTC`) : '—'}
+                </strong>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={!signal}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--agq-gold)] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+            >
+              {savedId === signal?.id ? <Check className="h-3.5 w-3.5" /> : <BookmarkPlus className="h-3.5 w-3.5" />}
+              <span>{savedId === signal?.id ? t.savedToast : t.saveToJournal}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('journal')}
+              className="w-full rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-4 py-2 text-xs font-semibold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+            >
+              {lang === 'ar' ? 'فتح سجل الصفقات' : 'Open Trade Journal'}
+            </button>
+          </div>
+        )}
+      </div>
+      </aside>
+    </>
+  );
+}

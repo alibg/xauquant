@@ -1,0 +1,6 @@
+{
+  "name": "ALI GOLD QUANT",
+  "description": "منصة تحليل كمي متقدمة للاستعمال الشخصي متخصصة في صفقات القمم والقيعان للذهب (XAUUSD) والبيتكوين (BTCUSD) مع شارت عالي الأداء، محرك بايز وماركوف، رادار فرص لحظي، وباكتيست بلا نظرة مسبقة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

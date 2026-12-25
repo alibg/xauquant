@@ -1,0 +1,101 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "IBM Plex Sans Arabic", "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-latin: "DM Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --agq-bg: #FAF8F4;
+  --agq-chart: #FDFCFA;
+  --agq-surface: #F2EFE7;
+  --agq-card: #FFFFFF;
+  --agq-card-soft: #F7F4ED;
+  --agq-border: #E4DED2;
+  --agq-border-strong: #D2C8B5;
+  --agq-ink: #1F1D19;
+  --agq-muted: #6C665A;
+  --agq-subtle: #9A9283;
+  --agq-gold: #947034;
+  --agq-gold-soft: #FBF3DF;
+  --agq-gold-border: #E5D2A2;
+  --agq-bull: #0E8F64;
+  --agq-bull-soft: #E8F6F0;
+  --agq-bull-border: #A7DEC9;
+  --agq-bear: #C93232;
+  --agq-bear-soft: #FDECEC;
+  --agq-bear-border: #F2B8B8;
+  --agq-info: #1E88B5;
+  --agq-info-soft: #EAF4FA;
+  --agq-shadow: 0 -8px 32px rgba(31, 29, 25, 0.08), 0 2px 12px rgba(31, 29, 25, 0.05);
+}
+
+.dark {
+  --agq-bg: #0B0F17;
+  --agq-chart: #0B0F17;
+  --agq-surface: #0E1420;
+  --agq-card: #111827;
+  --agq-card-soft: #161F30;
+  --agq-border: rgba(148, 163, 184, 0.16);
+  --agq-border-strong: rgba(148, 163, 184, 0.28);
+  --agq-ink: #E6EBF3;
+  --agq-muted: #8B9BB4;
+  --agq-subtle: #64748B;
+  --agq-gold: #D4A13E;
+  --agq-gold-soft: rgba(212, 161, 62, 0.14);
+  --agq-gold-border: rgba(212, 161, 62, 0.45);
+  --agq-bull: #10B981;
+  --agq-bull-soft: rgba(16, 185, 129, 0.14);
+  --agq-bull-border: rgba(16, 185, 129, 0.4);
+  --agq-bear: #EF4444;
+  --agq-bear-soft: rgba(239, 68, 68, 0.14);
+  --agq-bear-border: rgba(239, 68, 68, 0.4);
+  --agq-info: #38BDF8;
+  --agq-info-soft: rgba(56, 189, 248, 0.14);
+  --agq-shadow: 0 -8px 32px rgba(0, 0, 0, 0.45);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--agq-bg);
+    color: var(--agq-ink);
+    font-family: "IBM Plex Sans Arabic", "DM Sans", system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  html[dir="ltr"],
+  html[dir="ltr"] body {
+    font-family: "DM Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.agq-shadow {
+  box-shadow: var(--agq-shadow);
+}
+
+/* Subtle custom scrollbars for trading terminal panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--agq-border-strong);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--agq-subtle);
+}
