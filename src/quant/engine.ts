@@ -625,10 +625,18 @@ export function runAnalysisAndBacktest(
     const fightingMacro = (isShort && macroBull) || (!isShort && macroBear);
 
     // Require minimum Bayesian posterior AND quality gates
-    if (scored.posterior < settings.minPosterior || confluenceCount < 3 || localAtrPct < 10) continue;
+    if (scored.posterior < settings.minPosterior || confluenceCount < 3 || localAtrPct < 12) continue;
     if (settings.highPrecisionOnly) {
-      // Veto weak rejection closes (doji/indecision)
-      if (closeStrength < 0.45) continue;
+      // Veto weak rejection closes (doji/indecision) and require sharper rejection in muted volatility
+      if (closeStrength < 0.48) continue;
+      if (localAtrPct < 22 && closeStrength < 0.55) continue;
+      // Avoid triggering reversals dead-center in equilibrium chop without clear structural shift + divergence
+      const inDeadEquilibrium = dealingRange.positionPct > 46 && dealingRange.positionPct < 54;
+      if (inDeadEquilibrium && !(recentChoch && (hasCvdDiv || trap.hasDivergence))) continue;
+      // Respect strong closed higher-timeframe headwinds unless structural CHoCH or divergence + stretch confirms
+      if (activeMtf && mtfScore <= -30 && !(recentChoch || (hasCvdDiv && hasZExhaustion)) && closeStrength < 0.58) {
+        continue;
+      }
       // Veto catching a runaway accelerating trend unless confirmed by CHoCH or CVD/RSI divergence
       if (opposingTrendStrong && !recentChoch && !hasCvdDiv && !trap.hasDivergence) continue;
       // Symmetric macro counter-trend exhaustion gate (still allows deep extreme + HTF aligned or 5+ confluence reversals)
@@ -640,7 +648,7 @@ export function runAnalysisAndBacktest(
           (hasCvdDiv && hasZExhaustion) ||
           (trap.hasDivergence && hasZExhaustion) ||
           mtfExtremeProof ||
-          (confluenceCount >= 5 && closeStrength >= 0.5);
+          (confluenceCount >= 5 && closeStrength >= 0.54 && inOptimalZone);
         if (!strongProof) continue;
         if (!hasCvdDiv && !trap.hasDivergence && !recentChoch && !adxRollingOver && !mtfExtremeProof) continue;
       }

@@ -764,8 +764,10 @@ function evaluateSignalInCourt(
   const dStageCaution = ctx.postDemolitionCaution > 0 ? 12 : 0;
   const dSurpriseBrake = ctx.surpriseBrake >= 0.2 ? ctx.surpriseBrake * 20 : 0;
   const dFastChopPenalty =
-    isFastTf && (tb.compression < 1.02 || (input.adx >= 26 && !input.adxRollingOver)) ? 8 : 0;
-  const dMtfFight = input.mtfScore < -15 ? 12 : 0;
+    isFastTf && ctx.surpriseBrake >= 0.25 && (tb.compression < 1.02 || (input.adx >= 26 && !input.adxRollingOver))
+      ? 8
+      : 0;
+  const dMtfFight = input.mtfScore < -18 ? 10 : 0;
 
   const defenderScore = clamp(
     dInertia +
@@ -794,7 +796,7 @@ function evaluateSignalInCourt(
   ].sort((a, b) => b.score - a.score);
 
   const margin = prosecutorScore - defenderScore;
-  const hostileGate = ctx.surpriseBrake >= 0.35 || isFastTf;
+  const hostileGate = ctx.surpriseBrake >= 0.3;
   const conditionalMinMargin = hostileGate ? 10 : 6;
   const conditionalMinObl = hostileGate ? 0.08 : -0.15;
   let verdict: IfcaVerdict;
