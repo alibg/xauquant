@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   CandlestickSeries,
   ColorType,
@@ -15,7 +15,16 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { formatPrice, formatTimestamp } from '../quant/format';
-import type { AnalysisSnapshot, BacktestTrade, Candle, EngineMode, Language, QuantSignal } from '../quant/types';
+import type {
+  AnalysisSnapshot,
+  BacktestTrade,
+  Candle,
+  EngineMode,
+  Language,
+  QuantSignal,
+  TrapPattern,
+} from '../quant/types';
+import { SignalInsightCard } from './SignalInsightCard';
 
 export interface ChartOverlays {
   zones: boolean;
@@ -143,7 +152,116 @@ function drawRoundRect(
   ctx.closePath();
 }
 
-export function TradingChart({
+function drawPatternGlyph(
+  ctx: CanvasRenderingContext2D,
+  pattern: TrapPattern,
+  cx: number,
+  cy: number,
+  r: number,
+  color: string,
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (pattern.startsWith('JUDAS_SWING')) {
+    // Crisp lightning bolt (session sweep & fakeout)
+    ctx.beginPath();
+    ctx.moveTo(cx + r * 0.12, cy - r * 0.62);
+    ctx.lineTo(cx - r * 0.34, cy + r * 0.04);
+    ctx.lineTo(cx + r * 0.04, cy + r * 0.04);
+    ctx.lineTo(cx - r * 0.14, cy + r * 0.62);
+    ctx.lineTo(cx + r * 0.36, cy - r * 0.06);
+    ctx.lineTo(cx - r * 0.02, cy - r * 0.06);
+    ctx.closePath();
+    ctx.fill();
+  } else if (pattern.startsWith('TURTLE_SOUP') || pattern.startsWith('STOP_HUNT')) {
+    // Crisp crosshair target (stop-hunt / liquidity sweep)
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.38, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.64);
+    ctx.lineTo(cx, cy - r * 0.25);
+    ctx.moveTo(cx, cy + r * 0.25);
+    ctx.lineTo(cx, cy + r * 0.64);
+    ctx.moveTo(cx - r * 0.64, cy);
+    ctx.lineTo(cx - r * 0.25, cy);
+    ctx.moveTo(cx + r * 0.25, cy);
+    ctx.lineTo(cx + r * 0.64, cy);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (pattern.startsWith('RSI_DIVERGENCE')) {
+    // Crisp diverging pulse wave
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.56, cy + r * 0.28);
+    ctx.lineTo(cx - r * 0.2, cy - r * 0.24);
+    ctx.lineTo(cx + r * 0.14, cy + r * 0.14);
+    ctx.lineTo(cx + r * 0.54, cy - r * 0.4);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.54, cy + r * 0.52);
+    ctx.lineTo(cx + r * 0.5, cy + r * 0.22);
+    ctx.stroke();
+  } else {
+    // Wyckoff Spring / UTAD curved rebound arrow
+    const isTop = pattern.includes('UTAD');
+    ctx.beginPath();
+    if (isTop) {
+      ctx.moveTo(cx - r * 0.48, cy + r * 0.34);
+      ctx.quadraticCurveTo(cx, cy - r * 0.72, cx + r * 0.44, cy + r * 0.22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + r * 0.12, cy + r * 0.18);
+      ctx.lineTo(cx + r * 0.46, cy + r * 0.28);
+      ctx.lineTo(cx + r * 0.48, cy - r * 0.06);
+      ctx.stroke();
+    } else {
+      ctx.moveTo(cx - r * 0.48, cy - r * 0.34);
+      ctx.quadraticCurveTo(cx, cy + r * 0.72, cx + r * 0.44, cy - r * 0.22);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + r * 0.12, cy - r * 0.18);
+      ctx.lineTo(cx + r * 0.46, cy - r * 0.28);
+      ctx.lineTo(cx + r * 0.48, cy + r * 0.06);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+interface SignalHitbox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  signal: QuantSignal;
+}
+
+interface AnnotationInfo {
+  code: string;
+  price?: number;
+  titleAr: string;
+  titleEn: string;
+  summaryAr: string;
+  summaryEn: string;
+  tone: 'bull' | 'bear' | 'gold' | 'neutral';
+}
+
+interface AnnotationHitbox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  info: AnnotationInfo;
+}
+
+export const TradingChart = memo(function TradingChart({
   snapshot,
   liveTick,
   selectedSignal,
@@ -184,6 +302,22 @@ export function TradingChart({
   const riskUsdRef = useRef<number>(riskUsd);
   const engineModeRef = useRef<EngineMode>(engineMode);
   const lastSymbolIntervalRef = useRef<string>('');
+  const signalHitboxesRef = useRef<SignalHitbox[]>([]);
+  const annotationHitboxesRef = useRef<AnnotationHitbox[]>([]);
+  const hoveredSignalIdRef = useRef<string | null>(null);
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTapHandledMsRef = useRef<number>(0);
+  const skipNextFocusRef = useRef<boolean>(false);
+  const onSelectSignalRef = useRef(onSelectSignal);
+  const candleTimeToIdxRef = useRef<Map<number, number>>(new Map());
+  const tradeBySignalIdRef = useRef<Map<string, BacktestTrade>>(new Map());
+  const lastHoveredIdxRef = useRef<number | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
+  const pendingHoverIdxRef = useRef<number | null>(null);
+  const lastDataCandlesRef = useRef<Candle[] | null>(null);
+  const lastDataCvdRef = useRef<boolean>(overlays.cvd);
+  const lastDataEmaRef = useRef<boolean>(overlays.ema);
+  const lastDataThemeRef = useRef<'light' | 'dark'>(theme);
 
   snapshotRef.current = snapshot;
   selectedRef.current = selectedSignal;
@@ -194,8 +328,22 @@ export function TradingChart({
   themeRef.current = theme;
   riskUsdRef.current = riskUsd;
   engineModeRef.current = engineMode;
+  onSelectSignalRef.current = onSelectSignal;
 
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoveredSignal, setHoveredSignal] = useState<boolean>(false);
+  const [inspectedSignalId, setInspectedSignalId] = useState<string | null>(null);
+  const [inspectedAnnotation, setInspectedAnnotation] = useState<AnnotationInfo | null>(null);
+  const inspectedSignalIdRef = useRef<string | null>(null);
+  const inspectedAnnotationRef = useRef<AnnotationInfo | null>(null);
+  inspectedSignalIdRef.current = inspectedSignalId;
+  inspectedAnnotationRef.current = inspectedAnnotation;
+
+  useEffect(() => {
+    const map = new Map<string, BacktestTrade>();
+    for (const tr of trades) map.set(tr.signalId, tr);
+    tradeBySignalIdRef.current = map;
+  }, [trades]);
 
   const scheduleOverlayDraw = () => {
     if (rafRef.current !== null) return;
@@ -258,19 +406,24 @@ export function TradingChart({
     const grid = new CollisionGrid();
     const lastTime = snap.candles[snap.candles.length - 1].time;
     const activeSig = selectedRef.current;
-    const tradeBySignalId = new Map<string, BacktestTrade>();
-    for (const tr of tradesRef.current) tradeBySignalId.set(tr.signalId, tr);
+    const tradeBySignalId = tradeBySignalIdRef.current;
     const activeTrade = activeSig ? (tradeBySignalId.get(activeSig.id) ?? null) : null;
     const activeIsClosed = Boolean(activeTrade && activeTrade.exitReason !== 'OPEN');
     let activeExitBarIdx = -1;
     if (activeTrade && activeIsClosed) {
-      activeExitBarIdx = snap.candles.findIndex((c) => c.time >= activeTrade.exitTime);
+      const exactIdx = candleTimeToIdxRef.current.get(activeTrade.exitTime);
+      activeExitBarIdx =
+        exactIdx !== undefined
+          ? exactIdx
+          : snap.candles.findIndex((c) => c.time >= activeTrade.exitTime);
       if (activeExitBarIdx < 0) activeExitBarIdx = snap.candles.length - 1;
     }
     const activeBarsSinceExit =
       activeExitBarIdx >= 0 ? Math.max(0, snap.candles.length - 1 - activeExitBarIdx) : 0;
     const hideStaleActive =
       activeIsClosed && activeBarsSinceExit > 24 && !isExplicitSelectionRef.current;
+    const nextHitboxes: SignalHitbox[] = [];
+    const nextAnnotationHitboxes: AnnotationHitbox[] = [];
 
     ctx.save();
     ctx.beginPath();
@@ -403,7 +556,18 @@ export function TradingChart({
           ctx.lineTo(plotRight, yHi);
           ctx.stroke();
           ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.72)' : 'rgba(108, 102, 90, 0.78)';
-          ctx.fillText(`ASH ${formatPrice(asiaHi, snap.symbol)}`, 8, yHi - 3);
+          const txt = `ASH ${formatPrice(asiaHi, snap.symbol)}`;
+          const tw = ctx.measureText(txt).width;
+          ctx.fillText(txt, 8, yHi - 3);
+          nextAnnotationHitboxes.push({
+            x: 2, y: yHi - 18, w: tw + 16, h: 22,
+            info: {
+              code: 'ASH', price: asiaHi, tone: 'bear',
+              titleAr: 'قمة الجلسة الآسيوية (ASH)', titleEn: 'Asian Session High (ASH)',
+              summaryAr: 'أعلى سعر سُجّل خلال جلسة آسيا. تتكدس فوقه أوامر وقف البيع؛ كسره ثم العودة تحته يُشير غالباً لصيد سيولة وفرصة بيع انعكاسية.',
+              summaryEn: 'Highest price of the Asian session. Buy-stops rest above it; a sweep and reclaim back below often signals a bearish liquidity grab.',
+            },
+          });
         }
         if (yLo !== null && yLo > plotTop && yLo < plotBottom) {
           ctx.beginPath();
@@ -411,7 +575,18 @@ export function TradingChart({
           ctx.lineTo(plotRight, yLo);
           ctx.stroke();
           ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.72)' : 'rgba(108, 102, 90, 0.78)';
-          ctx.fillText(`ASL ${formatPrice(asiaLo, snap.symbol)}`, 8, yLo + 10);
+          const txt = `ASL ${formatPrice(asiaLo, snap.symbol)}`;
+          const tw = ctx.measureText(txt).width;
+          ctx.fillText(txt, 8, yLo + 10);
+          nextAnnotationHitboxes.push({
+            x: 2, y: yLo - 4, w: tw + 16, h: 22,
+            info: {
+              code: 'ASL', price: asiaLo, tone: 'bull',
+              titleAr: 'قاع الجلسة الآسيوية (ASL)', titleEn: 'Asian Session Low (ASL)',
+              summaryAr: 'أدنى سعر خلال جلسة آسيا. تتجمع تحته أوامر وقف الشراء؛ سحبه والارتداد فوقه يُعد وقوداً شرائياً محتملاً في لندن أو نيويورك.',
+              summaryEn: 'Lowest price of the Asian session. Sell-stops rest below it; a sweep and reclaim above often fuels a bullish London/NY reversal.',
+            },
+          });
         }
         ctx.setLineDash([]);
       }
@@ -447,6 +622,15 @@ export function TradingChart({
         if (r) {
           ctx.fillStyle = isDark ? 'rgba(239, 68, 68, 0.65)' : 'rgba(201, 50, 50, 0.65)';
           ctx.fillText(lbl, r.x, r.y + 9);
+          nextAnnotationHitboxes.push({
+            x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12,
+            info: {
+              code: 'SUP', price: dr.oteShortLow, tone: 'bear',
+              titleAr: 'منطقة العرض / جيب البيع الذهبي (SUP)', titleEn: 'Supply / Short OTE Pocket (SUP)',
+              summaryAr: 'منطقة العلاوة السعرية (61.8%–78.6% من النطاق). أفضل مكان للبحث عن إشارات بيع انعكاسية بعد سحب السيولة.',
+              summaryEn: 'Premium OTE zone (61.8%–78.6% of the dealing range). Prime institutional area to look for bearish reversal setups after a sweep.',
+            },
+          });
         }
       }
 
@@ -470,6 +654,15 @@ export function TradingChart({
         if (r) {
           ctx.fillStyle = isDark ? 'rgba(16, 185, 129, 0.65)' : 'rgba(14, 143, 100, 0.65)';
           ctx.fillText(lbl, r.x, r.y + 9);
+          nextAnnotationHitboxes.push({
+            x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12,
+            info: {
+              code: 'DEM', price: dr.oteLongHigh, tone: 'bull',
+              titleAr: 'منطقة الطلب / جيب الشراء الذهبي (DEM)', titleEn: 'Demand / Long OTE Pocket (DEM)',
+              summaryAr: 'منطقة الخصم السعري (21.4%–38.2% من النطاق). أفضل مكان للبحث عن إشارات شراء انعكاسية بعد كسر القيعان والارتداد.',
+              summaryEn: 'Discount OTE zone (21.4%–38.2% of the dealing range). Prime institutional area to look for bullish reversal setups after a sweep.',
+            },
+          });
         }
       }
 
@@ -489,6 +682,15 @@ export function TradingChart({
         if (r) {
           ctx.fillStyle = isDark ? 'rgba(212, 161, 62, 0.75)' : 'rgba(148, 112, 52, 0.75)';
           ctx.fillText(lbl, r.x, r.y + 9);
+          nextAnnotationHitboxes.push({
+            x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12,
+            info: {
+              code: 'EQ', price: dr.equilibrium, tone: 'gold',
+              titleAr: 'مستوى التوازن (EQ 50%)', titleEn: 'Equilibrium Level (EQ 50%)',
+              summaryAr: 'منتصف النطاق السعري العادل. فوقه منطقة علاوة (تُفضّل فيها إشارات البيع)، وتحته منطقة خصم (تُفضّل فيها إشارات الشراء)، وحوله تزداد احتمالية التذبذب.',
+              summaryEn: 'Midpoint (50%) of the current dealing range. Above is Premium (favor shorts), below is Discount (favor longs). Avoid low-edge entries right on EQ.',
+            },
+          });
         }
       }
     }
@@ -556,6 +758,20 @@ export function TradingChart({
             ? (isDark ? 'rgba(16, 185, 129, 0.85)' : 'rgba(14, 143, 100, 0.85)')
             : (isDark ? 'rgba(239, 68, 68, 0.85)' : 'rgba(201, 50, 50, 0.85)');
           ctx.fillText(tag, placed.x + 2, placed.y + 8.5);
+          nextAnnotationHitboxes.push({
+            x: placed.x - 8, y: placed.y - 8, w: placed.w + 16, h: placed.h + 16,
+            info: {
+              code: tag, price: isBull ? ob.top : ob.bottom, tone: isBull ? 'bull' : 'bear',
+              titleAr: isBull ? 'أوردر بلوك شرائي (OB↑)' : 'أوردر بلوك بيعي (OB↓)',
+              titleEn: isBull ? 'Bullish Order Block (OB↑)' : 'Bearish Order Block (OB↓)',
+              summaryAr: isBull
+                ? 'آخر شمعة بيع قوية قبل اندفاع صاعد مؤسساتي. غالباً يعود السعر لإعادة اختبارها كمنطقة دعم قوية عند توفر تأكيد.'
+                : 'آخر شمعة شراء قوية قبل هبوط مؤسساتي حاد. تعمل كمقاومة ذكية محتملة عند عودة السعر إليها.',
+              summaryEn: isBull
+                ? 'Last bearish candle before a strong institutional rally. Often acts as a high-interest demand retest zone.'
+                : 'Last bullish candle before a strong institutional drop. Often acts as a supply/resistance retest zone.',
+            },
+          });
         }
       }
 
@@ -627,6 +843,36 @@ export function TradingChart({
           ? (isDark ? 'rgba(16, 185, 129, 0.85)' : 'rgba(14, 143, 100, 0.88)')
           : (isDark ? 'rgba(239, 68, 68, 0.85)' : 'rgba(201, 50, 50, 0.88)');
         ctx.fillText(lbl, placed.x + 4, placed.y + 9.5);
+        nextAnnotationHitboxes.push({
+          x: placed.x - 8, y: placed.y - 8, w: placed.w + 16, h: placed.h + 16,
+          info: {
+            code: br.kind, price: br.price, tone: isBull ? 'bull' : 'bear',
+            titleAr:
+              br.kind === 'CHoCH'
+                ? isBull ? 'تغيّر طابع صاعد (↗ CHoCH)' : 'تغيّر طابع هابط (↘ CHoCH)'
+                : isBull ? 'كسر هيكل صاعد (↑ BOS)' : 'كسر هيكل هابط (↓ BOS)',
+            titleEn:
+              br.kind === 'CHoCH'
+                ? isBull ? 'Bullish Change of Character (CHoCH)' : 'Bearish Change of Character (CHoCH)'
+                : isBull ? 'Bullish Break of Structure (BOS)' : 'Bearish Break of Structure (BOS)',
+            summaryAr:
+              br.kind === 'CHoCH'
+                ? isBull
+                  ? 'أول كسر فعلي لقمة داخل اتجاه هابط؛ إشارة مبكرة على احتمال تحوّل الهيكل لصاعد ودخول سيولة شرائية.'
+                  : 'أول كسر فعلي لقاع داخل اتجاه صاعد؛ إشارة مبكرة على ضعف المشترين واحتمال انعكاس هابط.'
+                : isBull
+                  ? 'إغلاق فوق قمة هيكلية مؤكدة يؤكد استمرار الزخم الصاعد الحالي.'
+                  : 'إغلاق أسفل قاع هيكلي مؤكد يؤكد استمرار الضغط البيعي والاتجاه الهابط.',
+            summaryEn:
+              br.kind === 'CHoCH'
+                ? isBull
+                  ? 'First break of a swing high inside a downtrend — an early structural warning of bullish reversal.'
+                  : 'First break of a swing low inside an uptrend — an early warning of weakening buyers and possible drop.'
+                : isBull
+                  ? 'Break and close above a confirmed swing high confirming bullish trend continuation.'
+                  : 'Break and close below a confirmed swing low confirming bearish trend continuation.',
+          },
+        });
       }
 
       // 4b. Institutional Reference Levels (PDH/PDL & PWH/PWL) — whisper-thin collision-checked lines
@@ -684,6 +930,31 @@ export function TradingChart({
           if (placed) {
             ctx.fillStyle = row.text;
             ctx.fillText(lbl, placed.x, placed.y + 8.5);
+            const isHigh = row.label === 'PWH' || row.label === 'PDH';
+            const isWeekly = row.label === 'PWH' || row.label === 'PWL';
+            nextAnnotationHitboxes.push({
+              x: placed.x - 6, y: placed.y - 6, w: placed.w + 12, h: placed.h + 14,
+              info: {
+                code: row.label, price: row.price,
+                tone: isWeekly ? 'gold' : isHigh ? 'bear' : 'bull',
+                titleAr:
+                  row.label === 'PWH' ? 'قمة الأسبوع السابق (PWH)'
+                  : row.label === 'PWL' ? 'قاع الأسبوع السابق (PWL)'
+                  : row.label === 'PDH' ? 'قمة اليوم السابق (PDH)'
+                  : 'قاع اليوم السابق (PDL)',
+                titleEn:
+                  row.label === 'PWH' ? 'Previous Week High (PWH)'
+                  : row.label === 'PWL' ? 'Previous Week Low (PWL)'
+                  : row.label === 'PDH' ? 'Previous Day High (PDH)'
+                  : 'Previous Day Low (PDL)',
+                summaryAr: isHigh
+                  ? 'مستوى سيولة مؤسساتي تتكدس فوقه أوامر وقف البيع. كسره والإغلاق دونه يُعد سحب سيولة قوي ومهيّئ للانعكاس الهابط.'
+                  : 'مستوى سيولة مؤسساتي تتجمع تحته أوامر وقف الشراء. كسره والارتداد فوقه يُعد سحب سيولة داعم للانعكاس الصاعد.',
+                summaryEn: isHigh
+                  ? 'Institutional buy-side liquidity pool. A wick sweep and reclaim back below frequently triggers bearish reversals.'
+                  : 'Institutional sell-side liquidity pool. A sweep and reclaim back above frequently triggers bullish reversals.',
+              },
+            });
           }
         }
       }
@@ -787,6 +1058,12 @@ export function TradingChart({
             ctx.stroke();
             ctx.fillStyle = lv.color;
             ctx.fillText(lv.label, rect.x + (lv.isEntry ? 7 : 5), rect.y + (lv.isEntry ? 12.5 : 10.5));
+            if (lv.isEntry) {
+              nextHitboxes.push({
+                x: rect.x - 6, y: rect.y - 6, w: rect.w + 12, h: rect.h + 12,
+                signal: activeSig,
+              });
+            }
           }
           ctx.globalAlpha = 1;
         }
@@ -807,7 +1084,7 @@ export function TradingChart({
       }
     }
 
-    // 6. Signal Pills (prominent BUY/SELL; SWP/ABS/DIV gold tag shown only for active signal)
+    // 6. Signal Icons (custom vector badges with halo, grade chip, status dot & interactive hit-testing)
     if (ov.signals) {
       const visibleSignals = snap.signals
         .filter((s) => s.barIndex >= minIdx && s.barIndex <= maxIdx)
@@ -820,31 +1097,125 @@ export function TradingChart({
 
         const isShort = sig.direction === 'TOP_SHORT';
         const isActive = activeSig?.id === sig.id;
+        const isHovered = hoveredSignalIdRef.current === sig.id;
         const sigTrade = tradeBySignalId.get(sig.id);
         const sigIsClosed = Boolean(sigTrade && sigTrade.exitReason !== 'OPEN');
         const anchorY = series.priceToCoordinate(isShort ? candle.high : candle.low);
         if (anchorY === null) continue;
 
-        // Primary colored ▼ S / ▲ B pill
-        ctx.font = '700 9px "IBM Plex Mono", monospace';
-        const txt = isShort ? `▼ S · ${sig.grade}` : `▲ B · ${sig.grade}`;
-        const w = ctx.measureText(txt).width + 12;
-        const h = 16;
-        const baseY = isShort ? anchorY - 28 : anchorY + 13;
-        const placed = grid.tryPlace({ x: x - w / 2, y: baseY, w, h }, 5, isShort ? 18 : -18);
+        const radius = isActive || isHovered ? 13.5 : 12;
+        const badgeSize = radius * 2;
+        const baseY = isShort ? anchorY - badgeSize - 13 : anchorY + 13;
+        const placed = grid.tryPlace(
+          { x: x - radius, y: baseY, w: badgeSize, h: badgeSize },
+          5,
+          isShort ? 26 : -26,
+        );
         if (!placed) continue;
         if (placed.y < plotTop || placed.y + placed.h > plotBottom) continue;
 
-        ctx.globalAlpha = sigIsClosed && !isActive ? 0.72 : 1;
-        ctx.fillStyle = isShort ? bearColor : bullColor;
-        drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(txt, placed.x + 6, placed.y + 11);
-        ctx.globalAlpha = 1;
+        const cx = placed.x + placed.w / 2;
+        const cy = placed.y + placed.h / 2;
+        nextHitboxes.push({
+          x: placed.x - 10,
+          y: placed.y - 10,
+          w: placed.w + 20,
+          h: placed.h + 20,
+          signal: sig,
+        });
 
-        // Secondary cream-gold semantic tag (only on the currently selected signal to avoid clutter)
-        if (isActive) {
+        ctx.save();
+        ctx.globalAlpha = sigIsClosed && !isActive && !isHovered ? 0.78 : 1;
+
+        // Soft outer halo ring
+        if (isActive || isHovered) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius + 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = isShort
+            ? (isDark ? 'rgba(239, 68, 68, 0.24)' : 'rgba(201, 50, 50, 0.16)')
+            : (isDark ? 'rgba(16, 185, 129, 0.24)' : 'rgba(14, 143, 100, 0.16)');
+          ctx.fill();
+        }
+
+        // Subtle pointer triangle toward exact candle wick
+        ctx.beginPath();
+        if (isShort) {
+          ctx.moveTo(cx - 4.5, placed.y + placed.h - 2);
+          ctx.lineTo(cx + 4.5, placed.y + placed.h - 2);
+          ctx.lineTo(cx, placed.y + placed.h + 6);
+        } else {
+          ctx.moveTo(cx - 4.5, placed.y + 2);
+          ctx.lineTo(cx + 4.5, placed.y + 2);
+          ctx.lineTo(cx, placed.y - 6);
+        }
+        ctx.closePath();
+        ctx.fillStyle = isShort ? bearColor : bullColor;
+        ctx.fill();
+
+        // Zero-cost crisp drop shadow offset disc (replaces expensive mobile CPU shadowBlur)
+        ctx.beginPath();
+        ctx.arc(cx, cy + 1.5, radius + 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = isDark ? 'rgba(0, 0, 0, 0.32)' : 'rgba(15, 23, 42, 0.16)';
+        ctx.fill();
+
+        // Main circular jewel badge (solid fast fill; subtle specular arc for depth)
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = isShort
+          ? (isDark ? '#DC2626' : '#C93232')
+          : (isDark ? '#059669' : '#0E8F64');
+        ctx.fill();
+
+        // Subtle inner highlight cap (zero allocation)
+        ctx.beginPath();
+        ctx.arc(cx, cy - radius * 0.22, radius * 0.68, Math.PI * 1.12, Math.PI * 1.88);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.fill();
+
+        // Crisp rim ring (gold when active/hovered)
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.lineWidth = isActive || isHovered ? 1.85 : 1.15;
+        ctx.strokeStyle = isActive || isHovered
+          ? goldColor
+          : (isDark ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.85)');
+        ctx.stroke();
+
+        // Vector pattern icon glyph
+        drawPatternGlyph(ctx, sig.pattern, cx, cy, radius * 0.72, '#FFFFFF');
+
+        // Corner grade chip (A+, A, B, C)
+        ctx.font = '700 7.5px "IBM Plex Mono", monospace';
+        const gw = Math.max(12, ctx.measureText(sig.grade).width + 5);
+        const gh = 11;
+        const gx = placed.x + placed.w - gw + 5;
+        const gy = placed.y - 4;
+        ctx.fillStyle = isDark ? '#0F172A' : '#1F1D19';
+        ctx.strokeStyle = isActive || isHovered ? goldColor : 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 0.85;
+        drawRoundRect(ctx, gx, gy, gw, gh, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillText(sig.grade, gx + (gw - ctx.measureText(sig.grade).width) / 2, gy + 8);
+
+        // Outcome status dot (bottom-left)
+        const dotX = placed.x + 2.5;
+        const dotY = placed.y + placed.h - 2.5;
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = sigIsClosed && sigTrade
+          ? (sigTrade.netR > 0 ? '#10B981' : sigTrade.exitReason === 'BE' ? '#94A3B8' : '#EF4444')
+          : '#F59E0B';
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = isDark ? '#0B0F19' : '#FFFFFF';
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Secondary cream-gold semantic tag (only on active signal when popover isn't open)
+        if (isActive && !inspectedSignalIdRef.current) {
           const hasDiv = sig.factors.some((f) => f.key === 'rsiDivergence' && f.active);
           const hasCvd = sig.factors.some((f) => f.key === 'cvdDivergence' && f.active);
           const baseTag = hasDiv ? (isShort ? 'DIV−' : 'DIV+') : hasCvd ? 'ABS' : 'SWP';
@@ -858,7 +1229,7 @@ export function TradingChart({
           ctx.font = '600 8px "IBM Plex Mono", monospace';
           const sw = ctx.measureText(`◆ ${subTag}`).width + 10;
           const subRect = grid.tryPlace(
-            { x: x - sw / 2, y: isShort ? placed.y - 16 : placed.y + h + 3, w: sw, h: 13 },
+            { x: x - sw / 2, y: isShort ? placed.y - 18 : placed.y + placed.h + 8, w: sw, h: 13 },
             3,
             isShort ? 14 : -14,
           );
@@ -875,6 +1246,8 @@ export function TradingChart({
         }
       }
     }
+    signalHitboxesRef.current = nextHitboxes;
+    annotationHitboxesRef.current = nextAnnotationHitboxes;
 
     ctx.restore();
   };
@@ -973,22 +1346,73 @@ export function TradingChart({
     });
 
     chart.subscribeCrosshairMove((param) => {
-      const snap = snapshotRef.current;
-      if (!param.time || !snap) {
-        setHoveredIdx(null);
-        return;
-      }
-      const t = Number(param.time);
-      const idx = snap.candles.findIndex((c) => c.time === t);
-      setHoveredIdx(idx >= 0 ? idx : null);
+      const nextIdx = param.time ? (candleTimeToIdxRef.current.get(Number(param.time)) ?? null) : null;
+      if (nextIdx === lastHoveredIdxRef.current) return;
+      pendingHoverIdxRef.current = nextIdx;
+      if (hoverRafRef.current !== null) return;
+      hoverRafRef.current = window.requestAnimationFrame(() => {
+        hoverRafRef.current = null;
+        const val = pendingHoverIdxRef.current;
+        if (val !== lastHoveredIdxRef.current) {
+          lastHoveredIdxRef.current = val;
+          setHoveredIdx(val);
+        }
+      });
     });
 
     chart.subscribeClick((param) => {
       const snap = snapshotRef.current;
-      if (!param.time || !snap) return;
-      const t = Number(param.time);
-      const sig = snap.signals.find((s) => s.time === t);
-      if (sig) onSelectSignal(sig);
+      if (!snap) return;
+
+      // 1) Check exact pixel hit on signal icons / S1/B1 entry pill first (works on mobile & desktop!)
+      if (param.point) {
+        const sBoxes = signalHitboxesRef.current;
+        for (let i = sBoxes.length - 1; i >= 0; i--) {
+          const b = sBoxes[i];
+          if (param.point.x >= b.x && param.point.x <= b.x + b.w && param.point.y >= b.y && param.point.y <= b.y + b.h) {
+            lastTapHandledMsRef.current = performance.now();
+            skipNextFocusRef.current = true;
+            setInspectedAnnotation(null);
+            setInspectedSignalId(b.signal.id);
+            onSelectSignalRef.current(b.signal);
+            return;
+          }
+        }
+      }
+
+      // 2) Check clicking directly on a signal candle column
+      if (param.time) {
+        const t = Number(param.time);
+        const sig = snap.signals.find((s) => s.time === t);
+        if (sig) {
+          lastTapHandledMsRef.current = performance.now();
+          skipNextFocusRef.current = true;
+          setInspectedAnnotation(null);
+          setInspectedSignalId(sig.id);
+          onSelectSignalRef.current(sig);
+          return;
+        }
+      }
+
+      // 3) Check structural label hit (CHoCH / BOS / OB / PDH / PDL / PWH / PWL / ASH / ASL / EQ / SUP / DEM)
+      if (param.point) {
+        const aBoxes = annotationHitboxesRef.current;
+        for (let i = aBoxes.length - 1; i >= 0; i--) {
+          const b = aBoxes[i];
+          if (param.point.x >= b.x && param.point.x <= b.x + b.w && param.point.y >= b.y && param.point.y <= b.y + b.h) {
+            lastTapHandledMsRef.current = performance.now();
+            setInspectedSignalId(null);
+            setInspectedAnnotation(b.info);
+            return;
+          }
+        }
+      }
+
+      // 4) Otherwise dismiss open card on background click
+      if (performance.now() - lastTapHandledMsRef.current > 260) {
+        if (inspectedSignalIdRef.current) setInspectedSignalId(null);
+        if (inspectedAnnotationRef.current) setInspectedAnnotation(null);
+      }
     });
 
     const ro = new ResizeObserver((entries) => {
@@ -1004,6 +1428,7 @@ export function TradingChart({
 
     return () => {
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
       ro.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -1044,7 +1469,7 @@ export function TradingChart({
     scheduleOverlayDraw();
   }, [theme]);
 
-  // Update series data when snapshot or overlays change
+  // 1) Upload candle/EMA/CVD series data ONLY when candles or indicator toggles actually change
   useEffect(() => {
     const chart = chartRef.current;
     const series = candleSeriesRef.current;
@@ -1052,73 +1477,116 @@ export function TradingChart({
     const ema50S = ema50Ref.current;
     const ema200S = ema200Ref.current;
     const deltaS = deltaSeriesRef.current;
+    if (!chart || !series || !ema21S || !ema50S || !ema200S || !deltaS || !snapshot) return;
+
+    const candlesChanged = lastDataCandlesRef.current !== snapshot.candles;
+    const cvdChanged = lastDataCvdRef.current !== overlays.cvd || lastDataThemeRef.current !== theme;
+    const emaChanged = lastDataEmaRef.current !== overlays.ema;
+
+    if (candlesChanged || cvdChanged) {
+      chart.priceScale('right').applyOptions({
+        scaleMargins: {
+          top: 0.08,
+          bottom: overlays.cvd ? 0.2 : 0.08,
+        },
+      });
+    }
+
+    if (candlesChanged) {
+      const timeMap = new Map<number, number>();
+      const data = new Array<{ time: UTCTimestamp; open: number; high: number; low: number; close: number }>(
+        snapshot.candles.length,
+      );
+      for (let i = 0; i < snapshot.candles.length; i++) {
+        const c = snapshot.candles[i];
+        timeMap.set(c.time, i);
+        data[i] = {
+          time: c.time as UTCTimestamp,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+        };
+      }
+      candleTimeToIdxRef.current = timeMap;
+
+      const precision = snapshot.symbol === 'XAUUSD' ? 2 : 1;
+      series.applyOptions({
+        priceFormat: {
+          type: 'price',
+          precision,
+          minMove: snapshot.symbol === 'XAUUSD' ? 0.01 : 0.1,
+        },
+      });
+      series.setData(data);
+    }
+
+    if (candlesChanged || cvdChanged) {
+      if (overlays.cvd) {
+        const upC = theme === 'dark' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(14, 143, 100, 0.24)';
+        const dnC = theme === 'dark' ? 'rgba(239, 68, 68, 0.35)' : 'rgba(201, 50, 50, 0.22)';
+        deltaS.setData(
+          snapshot.candles.map((c, i) => {
+            const val = snapshot.barDelta[i] ?? 0;
+            return {
+              time: c.time as UTCTimestamp,
+              value: Math.abs(val),
+              color: val >= 0 ? upC : dnC,
+            };
+          }),
+        );
+      } else {
+        deltaS.setData([]);
+      }
+    }
+
+    if (candlesChanged || emaChanged) {
+      if (overlays.ema) {
+        const e21: Array<{ time: UTCTimestamp; value: number }> = [];
+        const e50: Array<{ time: UTCTimestamp; value: number }> = [];
+        const e200: Array<{ time: UTCTimestamp; value: number }> = [];
+        for (let i = 0; i < snapshot.candles.length; i++) {
+          const t = snapshot.candles[i].time as UTCTimestamp;
+          const v21 = snapshot.ema21[i];
+          const v50 = snapshot.ema50[i];
+          const v200 = snapshot.ema200[i];
+          if (v21 !== null) e21.push({ time: t, value: v21 });
+          if (v50 !== null) e50.push({ time: t, value: v50 });
+          if (v200 !== null) e200.push({ time: t, value: v200 });
+        }
+        ema21S.setData(e21);
+        ema50S.setData(e50);
+        ema200S.setData(e200);
+      } else {
+        ema21S.setData([]);
+        ema50S.setData([]);
+        ema200S.setData([]);
+      }
+    }
+
+    lastDataCandlesRef.current = snapshot.candles;
+    lastDataCvdRef.current = overlays.cvd;
+    lastDataEmaRef.current = overlays.ema;
+    lastDataThemeRef.current = theme;
+
+    const key = `${snapshot.symbol}:${snapshot.interval}`;
+    if (lastSymbolIntervalRef.current !== key) {
+      lastSymbolIntervalRef.current = key;
+      const len = snapshot.candles.length;
+      if (len > 110) {
+        chart.timeScale().setVisibleLogicalRange({ from: len - 115, to: len + 8 });
+      } else {
+        chart.timeScale().fitContent();
+      }
+    }
+
+    scheduleOverlayDraw();
+  }, [snapshot?.candles, snapshot?.symbol, snapshot?.interval, overlays.cvd, overlays.ema, theme]);
+
+  // 2) Update markers only when signals, toggle, selectedSignal, or theme change
+  useEffect(() => {
     const markersApi = markersRef.current;
-    if (!chart || !series || !ema21S || !ema50S || !ema200S || !deltaS || !markersApi || !snapshot) return;
-
-    chart.priceScale('right').applyOptions({
-      scaleMargins: {
-        top: 0.08,
-        bottom: overlays.cvd ? 0.2 : 0.08,
-      },
-    });
-
-    const precision = snapshot.symbol === 'XAUUSD' ? 2 : 1;
-    series.applyOptions({
-      priceFormat: {
-        type: 'price',
-        precision,
-        minMove: snapshot.symbol === 'XAUUSD' ? 0.01 : 0.1,
-      },
-    });
-
-    const data = snapshot.candles.map((c) => ({
-      time: c.time as UTCTimestamp,
-      open: c.open,
-      high: c.high,
-      low: c.low,
-      close: c.close,
-    }));
-    series.setData(data);
-
-    if (overlays.cvd) {
-      const upC = theme === 'dark' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(14, 143, 100, 0.24)';
-      const dnC = theme === 'dark' ? 'rgba(239, 68, 68, 0.35)' : 'rgba(201, 50, 50, 0.22)';
-      deltaS.setData(
-        snapshot.candles.map((c, i) => {
-          const val = snapshot.barDelta[i] ?? 0;
-          return {
-            time: c.time as UTCTimestamp,
-            value: Math.abs(val),
-            color: val >= 0 ? upC : dnC,
-          };
-        }),
-      );
-    } else {
-      deltaS.setData([]);
-    }
-
-    if (overlays.ema) {
-      ema21S.setData(
-        snapshot.candles
-          .map((c, i) => (snapshot.ema21[i] !== null ? { time: c.time as UTCTimestamp, value: snapshot.ema21[i]! } : null))
-          .filter((d): d is { time: UTCTimestamp; value: number } => d !== null),
-      );
-      ema50S.setData(
-        snapshot.candles
-          .map((c, i) => (snapshot.ema50[i] !== null ? { time: c.time as UTCTimestamp, value: snapshot.ema50[i]! } : null))
-          .filter((d): d is { time: UTCTimestamp; value: number } => d !== null),
-      );
-      ema200S.setData(
-        snapshot.candles
-          .map((c, i) => (snapshot.ema200[i] !== null ? { time: c.time as UTCTimestamp, value: snapshot.ema200[i]! } : null))
-          .filter((d): d is { time: UTCTimestamp; value: number } => d !== null),
-      );
-    } else {
-      ema21S.setData([]);
-      ema50S.setData([]);
-      ema200S.setData([]);
-    }
-
+    if (!markersApi || !snapshot) return;
     if (overlays.signals) {
       const sortedMarkers: SeriesMarker<Time>[] = [...snapshot.signals]
         .sort((a, b) => a.time - b.time)
@@ -1134,20 +1602,12 @@ export function TradingChart({
     } else {
       markersApi.setMarkers([]);
     }
+  }, [snapshot?.signals, overlays.signals, selectedSignal?.id, theme]);
 
-    const key = `${snapshot.symbol}:${snapshot.interval}`;
-    if (lastSymbolIntervalRef.current !== key) {
-      lastSymbolIntervalRef.current = key;
-      const len = snapshot.candles.length;
-      if (len > 110) {
-        chart.timeScale().setVisibleLogicalRange({ from: len - 115, to: len + 8 });
-      } else {
-        chart.timeScale().fitContent();
-      }
-    }
-
+  // 3) Cheap canvas overlay redraw for visual/selection state updates
+  useEffect(() => {
     scheduleOverlayDraw();
-  }, [snapshot, overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode]);
+  }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode]);
 
   // Auto-fit & Jump-to-Latest imperative actions from Intelligence Desk
   useEffect(() => {
@@ -1168,11 +1628,15 @@ export function TradingChart({
     scheduleOverlayDraw();
   }, [jumpLatestKey]);
 
-  // Focus chart on clicked signal
+  // Focus chart on clicked signal (skip jumping when user tapped an icon already visible on chart)
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !snapshot || !focusSignalTime) return;
-    const idx = snapshot.candles.findIndex((c) => c.time === focusSignalTime);
+    if (skipNextFocusRef.current) {
+      skipNextFocusRef.current = false;
+      return;
+    }
+    const idx = candleTimeToIdxRef.current.get(focusSignalTime) ?? snapshot.candles.findIndex((c) => c.time === focusSignalTime);
     if (idx >= 0) {
       chart.timeScale().setVisibleLogicalRange({
         from: Math.max(0, idx - 48),
@@ -1229,18 +1693,187 @@ export function TradingChart({
       ? ((readoutCandle.close - readoutCandle.open) / readoutCandle.open) * 100
       : 0;
 
+  useEffect(() => {
+    setInspectedSignalId(null);
+    setInspectedAnnotation(null);
+  }, [snapshot?.symbol, snapshot?.interval]);
+
+  useEffect(() => {
+    if (!inspectedSignalId && !inspectedAnnotation) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setInspectedSignalId(null);
+        setInspectedAnnotation(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inspectedSignalId, inspectedAnnotation]);
+
+  useEffect(() => {
+    scheduleOverlayDraw();
+  }, [inspectedSignalId]);
+
+  const hitTestLocal = (mx: number, my: number) => {
+    const sBoxes = signalHitboxesRef.current;
+    for (let i = sBoxes.length - 1; i >= 0; i--) {
+      const b = sBoxes[i];
+      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+        return { kind: 'signal' as const, signal: b.signal };
+      }
+    }
+    const aBoxes = annotationHitboxesRef.current;
+    for (let i = aBoxes.length - 1; i >= 0; i--) {
+      const b = aBoxes[i];
+      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+        return { kind: 'annotation' as const, info: b.info };
+      }
+    }
+    return null;
+  };
+
+  const handleTapPoint = (clientX: number, clientY: number, allowDismiss: boolean) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const hit = hitTestLocal(clientX - rect.left, clientY - rect.top);
+    if (hit?.kind === 'signal') {
+      lastTapHandledMsRef.current = performance.now();
+      skipNextFocusRef.current = true;
+      setInspectedAnnotation(null);
+      setInspectedSignalId(hit.signal.id);
+      onSelectSignalRef.current(hit.signal);
+    } else if (hit?.kind === 'annotation') {
+      lastTapHandledMsRef.current = performance.now();
+      setInspectedSignalId(null);
+      setInspectedAnnotation(hit.info);
+    } else if (allowDismiss && performance.now() - lastTapHandledMsRef.current > 260) {
+      if (inspectedSignalIdRef.current) setInspectedSignalId(null);
+      if (inspectedAnnotationRef.current) setInspectedAnnotation(null);
+    }
+  };
+
+  const inspectedSignal =
+    inspectedSignalId && snapshot
+      ? snapshot.signals.find((s) => s.id === inspectedSignalId) ?? null
+      : null;
+  const inspectedTrade =
+    inspectedSignal
+      ? trades.find((tr) => tr.signalId === inspectedSignal.id) ?? null
+      : null;
+
   return (
     <div
       className="relative flex h-full w-full flex-col overflow-hidden select-none bg-[var(--agq-chart)]"
       dir="ltr"
     >
       {/* Main Candlestick + Canvas Layer (100% full height) */}
-      <div className="relative flex-1 min-h-0 w-full">
+      <div
+        className={`relative flex-1 min-h-0 w-full ${hoveredSignal ? 'cursor-pointer' : ''}`}
+        onPointerDown={(e) => {
+          pointerDownRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerUpCapture={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button,[role="dialog"]')) return;
+          const down = pointerDownRef.current;
+          if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 14) return;
+          handleTapPoint(e.clientX, e.clientY, false);
+        }}
+        onPointerMove={(e) => {
+          const el = containerRef.current;
+          if (!el) return;
+          const rect = el.getBoundingClientRect();
+          const hit = hitTestLocal(e.clientX - rect.left, e.clientY - rect.top);
+          const nextSigId = hit?.kind === 'signal' ? hit.signal.id : null;
+          const isInteractive = Boolean(hit);
+          if (nextSigId !== hoveredSignalIdRef.current) {
+            hoveredSignalIdRef.current = nextSigId;
+            scheduleOverlayDraw();
+          }
+          if (isInteractive !== hoveredSignal) setHoveredSignal(isInteractive);
+        }}
+        onPointerLeave={() => {
+          if (hoveredSignalIdRef.current !== null || hoveredSignal) {
+            hoveredSignalIdRef.current = null;
+            setHoveredSignal(false);
+            scheduleOverlayDraw();
+          }
+        }}
+        onClick={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('button,[role="dialog"]')) return;
+          const down = pointerDownRef.current;
+          if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 14) return;
+          handleTapPoint(e.clientX, e.clientY, true);
+        }}
+      >
         <div ref={containerRef} className="absolute inset-0" />
         <canvas
           ref={canvasRef}
           className="pointer-events-none absolute inset-0 z-10 h-full w-full"
         />
+
+        {inspectedSignal && snapshot && (
+          <SignalInsightCard
+            signal={inspectedSignal}
+            trade={inspectedTrade}
+            interval={snapshot.interval}
+            lang={lang}
+            riskUsd={riskUsd}
+            engineMode={engineMode}
+            onClose={() => setInspectedSignalId(null)}
+            onOpenDesk={onOpenDesk}
+          />
+        )}
+
+        {!inspectedSignal && inspectedAnnotation && snapshot && (
+          <div
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            role="dialog"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute inset-x-3 bottom-3 z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[330px] rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] shadow-2xl backdrop-blur-md"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-extrabold ${
+                      inspectedAnnotation.tone === 'bull'
+                        ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)] border border-[var(--agq-bull-border)]'
+                        : inspectedAnnotation.tone === 'bear'
+                          ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)] border border-[var(--agq-bear-border)]'
+                          : 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)] border border-[var(--agq-gold-border)]'
+                    }`}
+                  >
+                    {inspectedAnnotation.code}
+                  </span>
+                  {inspectedAnnotation.price !== undefined && (
+                    <span className="font-mono text-[11px] font-bold tabular-nums text-[var(--agq-muted)]" dir="ltr">
+                      {formatPrice(inspectedAnnotation.price, snapshot.symbol)}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 text-[12.5px] font-extrabold">
+                  {lang === 'ar' ? inspectedAnnotation.titleAr : inspectedAnnotation.titleEn}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedAnnotation(null)}
+                aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)] text-xs font-bold text-[var(--agq-muted)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-ink)] cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="mt-2 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/75 px-3 py-2 text-[11.5px] leading-relaxed text-[var(--agq-ink)]">
+              {lang === 'ar' ? inspectedAnnotation.summaryAr : inspectedAnnotation.summaryEn}
+            </p>
+          </div>
+        )}
 
         {/* Inline OHLC Header Strip matching Screenshot 2 */}
         {readoutCandle && snapshot && (
@@ -1325,4 +1958,4 @@ export function TradingChart({
       </div>
     </div>
   );
-}
+});

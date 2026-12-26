@@ -27,6 +27,7 @@ import { evaluateUnifiedBrain } from './quant/unifiedBrain';
 import type {
   ActiveTab,
   BacktestResult,
+  BacktestTrade,
   BtcOrderflowLive,
   Candle,
   EngineMode,
@@ -42,6 +43,7 @@ import type {
   Timeframe,
 } from './quant/types';
 
+const EMPTY_TRADES: BacktestTrade[] = [];
 const LS_JOURNAL = 'agq_journal_v1';
 const LS_REPORTS = 'agq_reports_v1';
 const LS_SETTINGS = 'agq_settings_v2';
@@ -162,6 +164,7 @@ export default function App() {
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [liveTick, setLiveTick] = useState<Candle | null>(null);
   const [livePriceOverride, setLivePriceOverride] = useState<number | null>(null);
+  const pendingTickRef = useRef<Candle | null>(null);
   const [btcOrderflow, setBtcOrderflow] = useState<BtcOrderflowLive | null>(null);
   const orderflowRef = useRef<{
     topBidUsd: number;
@@ -371,6 +374,14 @@ export default function App() {
 
     let closed = false;
     let ws: WebSocket | null = null;
+    pendingTickRef.current = null;
+    const tickFlushTimer = window.setInterval(() => {
+      if (closed || !pendingTickRef.current) return;
+      const tick = pendingTickRef.current;
+      pendingTickRef.current = null;
+      setLiveTick(tick);
+      setLivePriceOverride(tick.close);
+    }, 250);
     const flushTimer = window.setInterval(() => {
       if (closed || !orderflowRef.current.dirty) return;
       orderflowRef.current.dirty = false;
@@ -397,7 +408,7 @@ export default function App() {
         tradeCount: recent.length,
         updatedAt: nowMs,
       });
-    }, 800);
+    }, 2500);
 
     try {
       const streams = `btcusdt@kline_${interval}/btcusdt@depth20@1000ms/btcusdt@aggTrade`;
@@ -469,8 +480,7 @@ export default function App() {
           const volume = Number(k.v);
           if (!Number.isFinite(close) || close <= 0) return;
 
-          setLiveTick({ time: tSec, open, high, low, close, volume });
-          setLivePriceOverride(close);
+          pendingTickRef.current = { time: tSec, open, high, low, close, volume };
 
           if (k.x) {
             setDataset((prev) => {
@@ -499,6 +509,8 @@ export default function App() {
 
     return () => {
       closed = true;
+      pendingTickRef.current = null;
+      window.clearInterval(tickFlushTimer);
       window.clearInterval(flushTimer);
       setWsConnected(false);
       setBtcOrderflow(null);
@@ -557,22 +569,31 @@ export default function App() {
   const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
 
+  const hasRecentSignal = useMemo(() => {
+    if (!rawSnapshot || rawSnapshot.signals.length === 0) return false;
+    const lastSig = rawSnapshot.signals[rawSnapshot.signals.length - 1];
+    return lastSig.barIndex >= rawSnapshot.candles.length - 2;
+  }, [rawSnapshot]);
+
+  const liveOrderflowForIfca =
+    symbol === 'BTCUSD' && hasRecentSignal ? btcOrderflow : null;
+
   const ifcaEvaluated = useMemo(() => {
     if (!rawSnapshot) return null;
     return annotateSnapshotWithIfca(
       rawSnapshot,
       backtest,
       journal,
-      symbol === 'BTCUSD' ? btcOrderflow : null,
+      liveOrderflowForIfca,
     );
-  }, [rawSnapshot, backtest, journal, symbol, btcOrderflow]);
+  }, [rawSnapshot, backtest, journal, liveOrderflowForIfca]);
 
   const snapshot = ifcaEvaluated?.snapshot ?? rawSnapshot;
 
   const ifcaComparison = useMemo(() => {
-    if (!snapshot || !backtest) return null;
-    return runIfcaComparison(snapshot, backtest, journal);
-  }, [snapshot, backtest, journal]);
+    if (!rawSnapshot || !backtest) return null;
+    return runIfcaComparison(rawSnapshot, backtest, journal);
+  }, [rawSnapshot, backtest, journal]);
 
   const displaySnapshot = useMemo(() => {
     if (!snapshot) return null;
@@ -582,6 +603,8 @@ export default function App() {
       signals: snapshot.signals.filter((s) => (s.ifca?.sizeMultiplier ?? 0) > 0),
     };
   }, [snapshot, engineMode]);
+
+  const backtestTrades = useMemo(() => backtest?.trades ?? EMPTY_TRADES, [backtest]);
 
   const ifcaCounts = useMemo(
     () =>
@@ -612,6 +635,10 @@ export default function App() {
   const handleSelectSignal = useCallback((sig: QuantSignal) => {
     setSelectedSignalId(sig.id);
     setFocusSignalTime(sig.time);
+  }, []);
+
+  const handleOpenDesk = useCallback(() => {
+    setDeskOpen(true);
   }, []);
 
   const handleToggleEngineMode = useCallback(() => {
@@ -1192,10 +1219,10 @@ export default function App() {
                     snapshot={displaySnapshot}
                     liveTick={liveTick}
                     selectedSignal={selectedSignal}
-                    trades={backtest?.trades ?? []}
+                    trades={backtestTrades}
                     isExplicitSelection={selectedSignalId !== null}
                     onSelectSignal={handleSelectSignal}
-                    onOpenDesk={() => setDeskOpen(true)}
+                    onOpenDesk={handleOpenDesk}
                     overlays={overlays}
                     lang={lang}
                     theme={theme}
