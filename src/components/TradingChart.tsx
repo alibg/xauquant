@@ -28,6 +28,7 @@ import { SignalInsightCard } from './SignalInsightCard';
 
 export interface ChartOverlays {
   zones: boolean;
+  smcFull: boolean;
   ote: boolean;
   signals: boolean;
   ema: boolean;
@@ -150,6 +151,67 @@ function drawRoundRect(
   ctx.arcTo(x, y + h, x, y, rad);
   ctx.arcTo(x, y, x + w, y, rad);
   ctx.closePath();
+}
+
+type SmcMiniIconKind = 'ob' | 'fvg' | 'brk' | 'liq' | 'fib';
+
+function drawSmcMiniIcon(
+  ctx: CanvasRenderingContext2D,
+  kind: SmcMiniIconKind,
+  x: number,
+  y: number,
+  color: string,
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.1;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (kind === 'ob') {
+    // Stacked institutional order block glyph
+    ctx.fillRect(x, y - 3.2, 6.2, 2.2);
+    ctx.globalAlpha = 0.65;
+    ctx.fillRect(x, y + 0.4, 6.2, 2.2);
+  } else if (kind === 'fvg') {
+    // Hollow gap rectangle with central equilibrium dash
+    ctx.strokeRect(x + 0.2, y - 3.2, 5.8, 6.4);
+    ctx.beginPath();
+    ctx.moveTo(x + 1.2, y);
+    ctx.lineTo(x + 5, y);
+    ctx.stroke();
+  } else if (kind === 'brk') {
+    // Polarity-flip chevron bolt (Breaker Block)
+    ctx.beginPath();
+    ctx.moveTo(x + 3.8, y - 3.4);
+    ctx.lineTo(x + 0.8, y + 0.2);
+    ctx.lineTo(x + 3.1, y + 0.2);
+    ctx.lineTo(x + 2.1, y + 3.4);
+    ctx.lineTo(x + 5.6, y - 0.3);
+    ctx.lineTo(x + 3.3, y - 0.3);
+    ctx.closePath();
+    ctx.fill();
+  } else if (kind === 'liq') {
+    // Liquidity diamond ($) glyph
+    ctx.beginPath();
+    ctx.moveTo(x + 3.1, y - 3.4);
+    ctx.lineTo(x + 6.1, y);
+    ctx.lineTo(x + 3.1, y + 3.4);
+    ctx.lineTo(x + 0.1, y);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Fibonacci horizontal ratio bars
+    ctx.beginPath();
+    ctx.moveTo(x, y - 2.6);
+    ctx.lineTo(x + 6, y - 2.6);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 4.4, y);
+    ctx.moveTo(x, y + 2.6);
+    ctx.lineTo(x + 6, y + 2.6);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawPatternGlyph(
@@ -738,85 +800,184 @@ export const TradingChart = memo(function TradingChart({
           });
         }
       }
+
+      // OTE 70.5% Sweet-Spot Fib lines + clickable ratio pills when smcFull is active
+      if (ov.smcFull) {
+        const span = dr.anchorHigh - dr.anchorLow;
+        const oteShort705 = dr.anchorLow + span * 0.705;
+        const oteLong705 = dr.anchorLow + span * 0.295;
+        const fibRows: Array<{
+          label: string;
+          price: number;
+          color: string;
+          border: string;
+          tone: 'bull' | 'bear' | 'gold';
+          titleAr: string;
+          titleEn: string;
+          summaryAr: string;
+          summaryEn: string;
+        }> = [
+          {
+            label: '0.705 OTE',
+            price: oteShort705,
+            color: isDark ? 'rgba(248, 113, 113, 0.92)' : 'rgba(201, 50, 50, 0.9)',
+            border: isDark ? 'rgba(239, 68, 68, 0.34)' : 'rgba(201, 50, 50, 0.28)',
+            tone: 'bear',
+            titleAr: 'نقطة الدخول المثلى للبيع (0.705 OTE)',
+            titleEn: 'Short Optimal Trade Entry (0.705 OTE)',
+            summaryAr: 'قلب جيب العلاوة السعرية في منهجية ICT (منتصف المسافة بين 0.618 و0.786). كثيراً ما يرتد منها السعر هبوطاً بعد سحب سيولة قريبة.',
+            summaryEn: 'ICT sweet-spot midpoint between 0.618 and 0.786 in Premium. Institutional shorts frequently trigger right near this pocket.',
+          },
+          {
+            label: '0.705 OTE',
+            price: oteLong705,
+            color: isDark ? 'rgba(52, 211, 153, 0.92)' : 'rgba(14, 143, 100, 0.9)',
+            border: isDark ? 'rgba(16, 185, 129, 0.34)' : 'rgba(14, 143, 100, 0.28)',
+            tone: 'bull',
+            titleAr: 'نقطة الدخول المثلى للشراء (0.705 OTE)',
+            titleEn: 'Long Optimal Trade Entry (0.705 OTE)',
+            summaryAr: 'قلب جيب الخصم السعري في منهجية ICT (منتصف المسافة بين 0.618 و0.786 من القمة). منطقه ذهبية لارتداد المشترين بعد سحب سيولة.',
+            summaryEn: 'ICT sweet-spot midpoint inside Discount. Institutional longs frequently trigger right near this pocket after a sweep.',
+          },
+        ];
+        ctx.font = '600 8px "IBM Plex Mono", monospace';
+        for (const fRow of fibRows) {
+          const fy = series.priceToCoordinate(fRow.price);
+          if (fy === null || fy < plotTop + 12 || fy > plotBottom - 12) continue;
+          ctx.strokeStyle = fRow.border;
+          ctx.setLineDash([2, 5]);
+          ctx.lineWidth = 0.75;
+          ctx.beginPath();
+          ctx.moveTo(bandStart, fy);
+          ctx.lineTo(plotRight, fy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const fw = ctx.measureText(fRow.label).width + 18;
+          const placed = grid.tryPlaceExact({ x: bandStart + 6, y: fy - 7, w: fw, h: 13.5 });
+          if (placed) {
+            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.9)';
+            ctx.strokeStyle = fRow.border;
+            ctx.lineWidth = 0.7;
+            drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4);
+            ctx.fill();
+            ctx.stroke();
+            drawSmcMiniIcon(ctx, 'fib', placed.x + 4, placed.y + placed.h / 2, fRow.color);
+            ctx.fillStyle = fRow.color;
+            ctx.fillText(fRow.label, placed.x + 13, placed.y + 9.5);
+            nextAnnotationHitboxes.push({
+              x: placed.x - 6, y: placed.y - 6, w: placed.w + 12, h: placed.h + 12,
+              info: {
+                code: fRow.label, price: fRow.price, tone: fRow.tone,
+                titleAr: fRow.titleAr, titleEn: fRow.titleEn,
+                summaryAr: fRow.summaryAr, summaryEn: fRow.summaryEn,
+              },
+            });
+          }
+        }
+      }
     }
 
-    // 3. Minimal Nearest Order Blocks (max 1 bullish + 1 bearish) & Fair Value Gaps (max 1+1)
+    // 3. Institutional SMC/ICT Zones: Order Blocks (2+2 in full mode), Breaker Blocks (1+1), Labeled FVGs (2+2)
     if (ov.zones) {
       const currentPrice = snap.candles[snap.candles.length - 1].close;
       const plotH = Math.max(120, plotBottom - plotTop);
 
-      let nearestBullOb: (typeof snap.orderBlocks)[number] | null = null;
-      let nearestBullDist = Infinity;
-      let nearestBearOb: (typeof snap.orderBlocks)[number] | null = null;
-      let nearestBearDist = Infinity;
+      const maxZonesPerSide = ov.smcFull ? 2 : 1;
+      const bullObs: Array<{ ob: (typeof snap.orderBlocks)[number]; dist: number }> = [];
+      const bearObs: Array<{ ob: (typeof snap.orderBlocks)[number]; dist: number }> = [];
+      const bullBreakers: Array<{ ob: (typeof snap.orderBlocks)[number]; dist: number }> = [];
+      const bearBreakers: Array<{ ob: (typeof snap.orderBlocks)[number]; dist: number }> = [];
+
+      const insertNearest = (
+        arr: Array<{ ob: (typeof snap.orderBlocks)[number]; dist: number }>,
+        item: { ob: (typeof snap.orderBlocks)[number]; dist: number },
+        cap: number,
+      ) => {
+        arr.push(item);
+        arr.sort((a, b) => a.dist - b.dist);
+        if (arr.length > cap) arr.pop();
+      };
+
       for (let i = 0; i < snap.orderBlocks.length; i++) {
         const ob = snap.orderBlocks[i];
-        if (ob.mitigated || ob.index > maxIdx || maxIdx - ob.index > 220) continue;
-        if (ob.direction === 'BULLISH' && ob.bottom <= currentPrice) {
-          const dist = Math.abs(currentPrice - ob.top);
-          if (dist < nearestBullDist) {
-            nearestBullDist = dist;
-            nearestBullOb = ob;
+        if (ob.index > maxIdx) continue;
+        if (!ob.mitigated) {
+          if (maxIdx - ob.index > (ov.smcFull ? 280 : 220)) continue;
+          if (ob.direction === 'BULLISH' && ob.bottom <= currentPrice) {
+            insertNearest(bullObs, { ob, dist: Math.abs(currentPrice - ob.top) }, maxZonesPerSide);
+          } else if (ob.direction === 'BEARISH' && ob.top >= currentPrice) {
+            insertNearest(bearObs, { ob, dist: Math.abs(ob.bottom - currentPrice) }, maxZonesPerSide);
           }
-        } else if (ob.direction === 'BEARISH' && ob.top >= currentPrice) {
-          const dist = Math.abs(ob.bottom - currentPrice);
-          if (dist < nearestBearDist) {
-            nearestBearDist = dist;
-            nearestBearOb = ob;
+        } else if (
+          ov.smcFull &&
+          ob.mitigatedIndex !== null &&
+          ob.mitigatedIndex <= maxIdx &&
+          maxIdx - ob.mitigatedIndex <= 140
+        ) {
+          // Causal Polarity-Flip Breaker Block: broken Bear OB -> Bullish Breaker (BRK↑), broken Bull OB -> Bearish Breaker (BRK↓)
+          if (ob.direction === 'BEARISH' && ob.bottom <= currentPrice) {
+            insertNearest(bullBreakers, { ob, dist: Math.abs(currentPrice - ob.top) }, 1);
+          } else if (ob.direction === 'BULLISH' && ob.top >= currentPrice) {
+            insertNearest(bearBreakers, { ob, dist: Math.abs(ob.bottom - currentPrice) }, 1);
           }
         }
       }
 
-      const drawOb = (ob: (typeof snap.orderBlocks)[number]) => {
+      const drawOb = (ob: (typeof snap.orderBlocks)[number], rank: number) => {
         const x1Raw = timeScale.timeToCoordinate(ob.time as UTCTimestamp);
         const x2Raw = timeScale.timeToCoordinate(lastTime as UTCTimestamp);
         const yTop = series.priceToCoordinate(ob.top);
         const yBot = series.priceToCoordinate(ob.bottom);
         if (yTop === null || yBot === null) return;
         const top = Math.min(yTop, yBot);
-        const h = Math.max(4, Math.abs(yBot - yTop));
+        const h = Math.max(5, Math.abs(yBot - yTop));
         if (h > plotH * 0.18) return;
 
         const x2 = x2Raw !== null ? Math.min(plotRight - 4, x2Raw + 28) : plotRight - 4;
-        const x1 = x1Raw !== null ? Math.max(plotRight * 0.25, Math.max(0, x1Raw)) : plotRight * 0.45;
-        if (x2 <= x1 + 14) return;
+        const x1 = x1Raw !== null ? Math.max(plotRight * 0.18, Math.max(0, x1Raw)) : plotRight * 0.45;
+        if (x2 <= x1 + 16) return;
 
         const isBull = ob.direction === 'BULLISH';
-        // Sleek rounded institutional zone card with crisp 3px left accent rail
+        const alphaScale = rank === 0 ? 1 : 0.72;
+        ctx.save();
+        ctx.globalAlpha = alphaScale;
         ctx.fillStyle = isBull
-          ? (isDark ? 'rgba(16, 185, 129, 0.06)' : 'rgba(14, 143, 100, 0.045)')
-          : (isDark ? 'rgba(239, 68, 68, 0.06)' : 'rgba(201, 50, 50, 0.042)');
+          ? (isDark ? 'rgba(16, 185, 129, 0.07)' : 'rgba(14, 143, 100, 0.052)')
+          : (isDark ? 'rgba(239, 68, 68, 0.07)' : 'rgba(201, 50, 50, 0.048)');
         ctx.strokeStyle = isBull
-          ? (isDark ? 'rgba(16, 185, 129, 0.24)' : 'rgba(14, 143, 100, 0.22)')
-          : (isDark ? 'rgba(239, 68, 68, 0.24)' : 'rgba(201, 50, 50, 0.20)');
-        ctx.lineWidth = 0.8;
-        drawRoundRect(ctx, x1, top, x2 - x1, h, 4);
+          ? (isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(14, 143, 100, 0.24)')
+          : (isDark ? 'rgba(239, 68, 68, 0.28)' : 'rgba(201, 50, 50, 0.22)');
+        ctx.lineWidth = 0.85;
+        drawRoundRect(ctx, x1, top, x2 - x1, h, 4.5);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = isBull
-          ? (isDark ? 'rgba(16, 185, 129, 0.65)' : 'rgba(14, 143, 100, 0.6)')
-          : (isDark ? 'rgba(239, 68, 68, 0.65)' : 'rgba(201, 50, 50, 0.58)');
-        drawRoundRect(ctx, x1, top, 3, h, 2);
+          ? (isDark ? 'rgba(16, 185, 129, 0.72)' : 'rgba(14, 143, 100, 0.65)')
+          : (isDark ? 'rgba(239, 68, 68, 0.72)' : 'rgba(201, 50, 50, 0.62)');
+        drawRoundRect(ctx, x1, top, 3.2, h, 2);
         ctx.fill();
+        ctx.restore();
 
         ctx.font = '700 8.5px "IBM Plex Mono", monospace';
         const tag = isBull ? 'OB↑' : 'OB↓';
-        const tw = ctx.measureText(tag).width + 10;
-        const placed = grid.tryPlaceExact({ x: x2 - tw - 4, y: top + Math.max(1, (h - 14) / 2), w: tw, h: 14 });
+        const tw = ctx.measureText(tag).width + 19;
+        const placed = grid.tryPlaceExact({ x: x2 - tw - 4, y: top + Math.max(1, (h - 15) / 2), w: tw, h: 15 });
         if (placed) {
-          ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.92)';
+          const textCol = isBull
+            ? (isDark ? 'rgba(52, 211, 153, 0.96)' : 'rgba(14, 143, 100, 0.96)')
+            : (isDark ? 'rgba(248, 113, 113, 0.96)' : 'rgba(201, 50, 50, 0.96)');
+          ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
           ctx.strokeStyle = isBull
-            ? (isDark ? 'rgba(16, 185, 129, 0.42)' : 'rgba(14, 143, 100, 0.36)')
-            : (isDark ? 'rgba(239, 68, 68, 0.42)' : 'rgba(201, 50, 50, 0.36)');
-          ctx.lineWidth = 0.8;
-          drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4);
+            ? (isDark ? 'rgba(16, 185, 129, 0.46)' : 'rgba(14, 143, 100, 0.38)')
+            : (isDark ? 'rgba(239, 68, 68, 0.46)' : 'rgba(201, 50, 50, 0.38)');
+          ctx.lineWidth = 0.85;
+          drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4.5);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = isBull
-            ? (isDark ? 'rgba(52, 211, 153, 0.95)' : 'rgba(14, 143, 100, 0.95)')
-            : (isDark ? 'rgba(248, 113, 113, 0.95)' : 'rgba(201, 50, 50, 0.95)');
-          ctx.fillText(tag, placed.x + 5, placed.y + 10);
+          drawSmcMiniIcon(ctx, 'ob', placed.x + 4.5, placed.y + placed.h / 2, textCol);
+          ctx.fillStyle = textCol;
+          ctx.fillText(tag, placed.x + 13.5, placed.y + 10.5);
           nextAnnotationHitboxes.push({
             x: placed.x - 8, y: placed.y - 8, w: placed.w + 16, h: placed.h + 16,
             info: {
@@ -833,32 +994,95 @@ export const TradingChart = memo(function TradingChart({
           });
         }
       };
-      if (nearestBullOb) drawOb(nearestBullOb);
-      if (nearestBearOb) drawOb(nearestBearOb);
 
-      let nearestBullFvg: (typeof snap.fvgs)[number] | null = null;
-      let nearestBullFvgDist = Infinity;
-      let nearestBearFvg: (typeof snap.fvgs)[number] | null = null;
-      let nearestBearFvgDist = Infinity;
+      for (let i = 0; i < bullObs.length; i++) drawOb(bullObs[i].ob, i);
+      for (let i = 0; i < bearObs.length; i++) drawOb(bearObs[i].ob, i);
+
+      const drawBreaker = (ob: (typeof snap.orderBlocks)[number], isBullFlip: boolean) => {
+        const startCandle = ob.mitigatedIndex !== null ? snap.candles[ob.mitigatedIndex] : null;
+        const x1Raw = timeScale.timeToCoordinate((startCandle ? startCandle.time : ob.time) as UTCTimestamp);
+        const x2Raw = timeScale.timeToCoordinate(lastTime as UTCTimestamp);
+        const yTop = series.priceToCoordinate(ob.top);
+        const yBot = series.priceToCoordinate(ob.bottom);
+        if (yTop === null || yBot === null) return;
+        const top = Math.min(yTop, yBot);
+        const h = Math.max(5, Math.abs(yBot - yTop));
+        if (h > plotH * 0.16) return;
+
+        const x2 = x2Raw !== null ? Math.min(plotRight - 4, x2Raw + 20) : plotRight - 4;
+        const x1 = x1Raw !== null ? Math.max(plotRight * 0.25, Math.max(0, x1Raw)) : plotRight * 0.45;
+        if (x2 <= x1 + 18) return;
+
+        const accent = isDark ? 'rgba(167, 139, 250, 0.92)' : 'rgba(109, 40, 217, 0.9)';
+        const border = isDark ? 'rgba(167, 139, 250, 0.36)' : 'rgba(109, 40, 217, 0.28)';
+        const fill = isDark ? 'rgba(139, 92, 246, 0.065)' : 'rgba(109, 40, 217, 0.042)';
+
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = border;
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 0.85;
+        drawRoundRect(ctx, x1, top, x2 - x1, h, 4.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.font = '700 8px "IBM Plex Mono", monospace';
+        const tag = isBullFlip ? 'BRK↑' : 'BRK↓';
+        const tw = ctx.measureText(tag).width + 18;
+        const placed = grid.tryPlaceExact({ x: x2 - tw - 4, y: top + Math.max(1, (h - 14.5) / 2), w: tw, h: 14.5 });
+        if (placed) {
+          ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+          ctx.strokeStyle = border;
+          ctx.lineWidth = 0.85;
+          drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4.5);
+          ctx.fill();
+          ctx.stroke();
+          drawSmcMiniIcon(ctx, 'brk', placed.x + 4, placed.y + placed.h / 2, accent);
+          ctx.fillStyle = accent;
+          ctx.fillText(tag, placed.x + 12.5, placed.y + 10);
+          nextAnnotationHitboxes.push({
+            x: placed.x - 8, y: placed.y - 8, w: placed.w + 16, h: placed.h + 16,
+            info: {
+              code: tag, price: isBullFlip ? ob.top : ob.bottom, tone: isBullFlip ? 'bull' : 'bear',
+              titleAr: isBullFlip ? 'بريكر بلوك شرائي (BRK↑)' : 'بريكر بلوك بيعي (BRK↓)',
+              titleEn: isBullFlip ? 'Bullish Breaker Block (BRK↑)' : 'Bearish Breaker Block (BRK↓)',
+              summaryAr: isBullFlip
+                ? 'أوردر بلوك بيعي تم كسره صعوداً فانقلبت وظيفته إلى دعم قوي (تبادل أدوار مؤسساتي). إعادة اختباره تُعد نقطة ارتداد كلاسيكية في ICT.'
+                : 'أوردر بلوك شرائي تم كسره هبوطاً فانقلبت وظيفته إلى مقاومة قوية (تبادل أدوار مؤسساتي). إعادة اختباره تدعم الهبوط.',
+              summaryEn: isBullFlip
+                ? 'Failed bearish Order Block broken upward, flipping polarity into institutional support on retest.'
+                : 'Failed bullish Order Block broken downward, flipping polarity into institutional resistance on retest.',
+            },
+          });
+        }
+      };
+
+      if (bullBreakers[0]) drawBreaker(bullBreakers[0].ob, true);
+      if (bearBreakers[0]) drawBreaker(bearBreakers[0].ob, false);
+
+      const bullFvgs: Array<{ f: (typeof snap.fvgs)[number]; dist: number }> = [];
+      const bearFvgs: Array<{ f: (typeof snap.fvgs)[number]; dist: number }> = [];
+      const insertNearestFvg = (
+        arr: Array<{ f: (typeof snap.fvgs)[number]; dist: number }>,
+        item: { f: (typeof snap.fvgs)[number]; dist: number },
+        cap: number,
+      ) => {
+        arr.push(item);
+        arr.sort((a, b) => a.dist - b.dist);
+        if (arr.length > cap) arr.pop();
+      };
+
       for (let i = 0; i < snap.fvgs.length; i++) {
         const f = snap.fvgs[i];
-        if (f.mitigated || f.startIndex > maxIdx || maxIdx - f.startIndex > 75) continue;
+        if (f.mitigated || f.startIndex > maxIdx || maxIdx - f.startIndex > (ov.smcFull ? 140 : 75)) continue;
         if (f.direction === 'BULLISH' && f.bottom <= currentPrice) {
-          const dist = Math.abs(currentPrice - f.top);
-          if (dist < nearestBullFvgDist) {
-            nearestBullFvgDist = dist;
-            nearestBullFvg = f;
-          }
+          insertNearestFvg(bullFvgs, { f, dist: Math.abs(currentPrice - f.top) }, maxZonesPerSide);
         } else if (f.direction === 'BEARISH' && f.top >= currentPrice) {
-          const dist = Math.abs(f.bottom - currentPrice);
-          if (dist < nearestBearFvgDist) {
-            nearestBearFvgDist = dist;
-            nearestBearFvg = f;
-          }
+          insertNearestFvg(bearFvgs, { f, dist: Math.abs(f.bottom - currentPrice) }, maxZonesPerSide);
         }
       }
 
-      const drawFvg = (f: (typeof snap.fvgs)[number]) => {
+      const drawFvg = (f: (typeof snap.fvgs)[number], rank: number) => {
         const x1Raw = timeScale.timeToCoordinate(f.startTime as UTCTimestamp);
         const x2Raw = timeScale.timeToCoordinate(lastTime as UTCTimestamp);
         const yTop = series.priceToCoordinate(f.top);
@@ -866,28 +1090,195 @@ export const TradingChart = memo(function TradingChart({
         if (yTop === null || yBot === null) return;
         const top = Math.min(yTop, yBot);
         const h = Math.abs(yBot - yTop);
-        if (h < 4 || h > plotH * 0.12) return;
+        if (h < 4 || h > plotH * 0.13) return;
 
         const x2 = x2Raw !== null ? Math.min(plotRight - 4, x2Raw + 16) : plotRight - 4;
-        const x1 = x1Raw !== null ? Math.max(plotRight * 0.45, Math.max(0, x1Raw)) : plotRight * 0.55;
-        if (x2 <= x1 + 10) return;
+        const x1 = x1Raw !== null ? Math.max(plotRight * 0.34, Math.max(0, x1Raw)) : plotRight * 0.52;
+        if (x2 <= x1 + 14) return;
 
         const isBull = f.direction === 'BULLISH';
+        const alphaScale = rank === 0 ? 1 : 0.72;
+        ctx.save();
+        ctx.globalAlpha = alphaScale;
         ctx.fillStyle = isBull
-          ? (isDark ? 'rgba(56, 189, 248, 0.048)' : 'rgba(30, 136, 181, 0.036)')
-          : (isDark ? 'rgba(212, 161, 62, 0.048)' : 'rgba(148, 112, 52, 0.036)');
+          ? (isDark ? 'rgba(56, 189, 248, 0.055)' : 'rgba(30, 136, 181, 0.04)')
+          : (isDark ? 'rgba(212, 161, 62, 0.055)' : 'rgba(148, 112, 52, 0.04)');
         ctx.strokeStyle = isBull
-          ? (isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(30, 136, 181, 0.18)')
-          : (isDark ? 'rgba(212, 161, 62, 0.24)' : 'rgba(148, 112, 52, 0.20)');
+          ? (isDark ? 'rgba(56, 189, 248, 0.28)' : 'rgba(30, 136, 181, 0.22)')
+          : (isDark ? 'rgba(212, 161, 62, 0.30)' : 'rgba(148, 112, 52, 0.24)');
         ctx.setLineDash([3, 3]);
-        ctx.lineWidth = 0.75;
+        ctx.lineWidth = 0.8;
         drawRoundRect(ctx, x1, top, x2 - x1, h, 4);
         ctx.fill();
         ctx.stroke();
         ctx.setLineDash([]);
+        ctx.restore();
+
+        if (ov.smcFull) {
+          ctx.font = '700 8px "IBM Plex Mono", monospace';
+          const tag = isBull ? 'FVG↑' : 'FVG↓';
+          const tw = ctx.measureText(tag).width + 19;
+          const placed = grid.tryPlaceExact({ x: x1 + 4, y: top + Math.max(1, (h - 14) / 2), w: tw, h: 14 });
+          if (placed) {
+            const textCol = isBull
+              ? (isDark ? 'rgba(56, 189, 248, 0.95)' : 'rgba(30, 136, 181, 0.95)')
+              : (isDark ? 'rgba(234, 189, 98, 0.95)' : 'rgba(148, 112, 52, 0.95)');
+            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.92)';
+            ctx.strokeStyle = isBull
+              ? (isDark ? 'rgba(56, 189, 248, 0.38)' : 'rgba(30, 136, 181, 0.32)')
+              : (isDark ? 'rgba(212, 161, 62, 0.42)' : 'rgba(148, 112, 52, 0.34)');
+            ctx.lineWidth = 0.75;
+            drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4);
+            ctx.fill();
+            ctx.stroke();
+            drawSmcMiniIcon(ctx, 'fvg', placed.x + 4, placed.y + placed.h / 2, textCol);
+            ctx.fillStyle = textCol;
+            ctx.fillText(tag, placed.x + 13, placed.y + 10);
+            nextAnnotationHitboxes.push({
+              x: placed.x - 8, y: placed.y - 8, w: placed.w + 16, h: placed.h + 16,
+              info: {
+                code: tag, price: (f.top + f.bottom) / 2, tone: isBull ? 'bull' : 'gold',
+                titleAr: isBull ? 'فجوة قيمة عادلة صاعدة (FVG↑)' : 'فجوة قيمة عادلة هابطة (FVG↓)',
+                titleEn: isBull ? 'Bullish Fair Value Gap (FVG↑)' : 'Bearish Fair Value Gap (FVG↓)',
+                summaryAr: isBull
+                  ? 'عدم توازن سعري صاعد ناتج عن اندفاع سريع لثلاث شموع. غالباً يميل السعر للعودة لملء الفجوة قبل استكمال الصعود.'
+                  : 'عدم توازن سعري هابط ناتج عن هبوط حاد سريع. تعمل كمغناطيس سعري ومنطقة ارتداد بيعية عند إعادة الاختبار.',
+                summaryEn: isBull
+                  ? 'Three-candle bullish imbalance left by rapid displacement. Price often rebalances into the gap before continuing higher.'
+                  : 'Three-candle bearish imbalance left by sharp displacement. Often acts as a magnet and supply reaction zone.',
+              },
+            });
+          }
+        }
       };
-      if (nearestBullFvg) drawFvg(nearestBullFvg);
-      if (nearestBearFvg) drawFvg(nearestBearFvg);
+
+      for (let i = 0; i < bullFvgs.length; i++) drawFvg(bullFvgs[i].f, i);
+      for (let i = 0; i < bearFvgs.length; i++) drawFvg(bearFvgs[i].f, i);
+
+      // 3b. Causal Liquidity Pools: EQH / BSL (Buy-Side Liquidity) & EQL / SSL (Sell-Side Liquidity)
+      if (ov.smcFull && snap.swings.length >= 2) {
+        const recentHighs: Array<(typeof snap.swings)[number]> = [];
+        const recentLows: Array<(typeof snap.swings)[number]> = [];
+        for (let i = snap.swings.length - 1; i >= 0; i--) {
+          const sw = snap.swings[i];
+          if (sw.confirmIndex > maxIdx || maxIdx - sw.index > 180) continue;
+          if (sw.type === 'HIGH' && recentHighs.length < 10) recentHighs.push(sw);
+          else if (sw.type === 'LOW' && recentLows.length < 10) recentLows.push(sw);
+          if (recentHighs.length >= 10 && recentLows.length >= 10) break;
+        }
+
+        const lastAtr = snap.atr[Math.min(maxIdx, snap.atr.length - 1)] ?? currentPrice * 0.005;
+        const eqTol = Math.max(currentPrice * 0.0028, lastAtr * 0.45);
+
+        const findPool = (list: Array<(typeof snap.swings)[number]>, isHigh: boolean) => {
+          // Prefer genuine Equal Highs / Equal Lows cluster above/below current price
+          for (let a = 0; a < list.length; a++) {
+            const p1 = list[a];
+            if (isHigh ? p1.price < currentPrice : p1.price > currentPrice) continue;
+            for (let b = a + 1; b < list.length; b++) {
+              const p2 = list[b];
+              if (Math.abs(p1.price - p2.price) <= eqTol && Math.abs(p1.index - p2.index) >= 5) {
+                return {
+                  price: isHigh ? Math.max(p1.price, p2.price) : Math.min(p1.price, p2.price),
+                  first: p1.index < p2.index ? p1 : p2,
+                  second: p1.index < p2.index ? p2 : p1,
+                  isEqual: true,
+                };
+              }
+            }
+          }
+          // Otherwise show nearest resting external BSL/SSL swing pool
+          let best: (typeof snap.swings)[number] | null = null;
+          let bestDist = Infinity;
+          for (const p of list) {
+            if (isHigh ? p.price <= currentPrice : p.price >= currentPrice) continue;
+            const d = Math.abs(p.price - currentPrice);
+            if (d < bestDist) {
+              bestDist = d;
+              best = p;
+            }
+          }
+          return best ? { price: best.price, first: best, second: null, isEqual: false } : null;
+        };
+
+        const drawPool = (
+          pool: { price: number; first: (typeof snap.swings)[number]; second: (typeof snap.swings)[number] | null; isEqual: boolean },
+          isHigh: boolean,
+        ) => {
+          const y = series.priceToCoordinate(pool.price);
+          if (y === null || y < plotTop + 14 || y > plotBottom - 14) return;
+          const x1Raw = timeScale.timeToCoordinate(pool.first.time as UTCTimestamp);
+          const x1 = x1Raw !== null ? Math.max(8, Math.min(plotRight - 60, x1Raw)) : plotRight * 0.45;
+          const strokeCol = isHigh
+            ? (isDark ? 'rgba(251, 191, 36, 0.52)' : 'rgba(180, 118, 22, 0.48)')
+            : (isDark ? 'rgba(45, 212, 191, 0.52)' : 'rgba(13, 148, 136, 0.46)');
+          const textCol = isHigh
+            ? (isDark ? 'rgba(252, 211, 77, 0.96)' : 'rgba(161, 98, 7, 0.96)')
+            : (isDark ? 'rgba(94, 234, 212, 0.96)' : 'rgba(15, 118, 110, 0.96)');
+
+          ctx.strokeStyle = strokeCol;
+          ctx.setLineDash([2, 3]);
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x1, y);
+          ctx.lineTo(plotRight, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Tiny crisp liquidity anchor dots on the equal pivots
+          const pts = pool.second ? [pool.first, pool.second] : [pool.first];
+          for (const pt of pts) {
+            const px = timeScale.timeToCoordinate(pt.time as UTCTimestamp);
+            if (px === null || px < 4 || px > plotRight - 4) continue;
+            ctx.beginPath();
+            ctx.arc(px, y, 2.8, 0, Math.PI * 2);
+            ctx.fillStyle = isDark ? '#0B0F17' : '#FDFCFA';
+            ctx.fill();
+            ctx.strokeStyle = textCol;
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+          }
+
+          const code = pool.isEqual ? (isHigh ? 'EQH · BSL' : 'EQL · SSL') : (isHigh ? 'BSL' : 'SSL');
+          ctx.font = '700 8px "IBM Plex Mono", monospace';
+          const tw = ctx.measureText(code).width + 19;
+          const placed = grid.tryPlaceExact({ x: Math.max(8, Math.min(plotRight - tw - 6, x1 + 6)), y: isHigh ? y - 16 : y + 3, w: tw, h: 14 });
+          if (placed) {
+            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+            ctx.strokeStyle = strokeCol;
+            ctx.lineWidth = 0.85;
+            drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4.5);
+            ctx.fill();
+            ctx.stroke();
+            drawSmcMiniIcon(ctx, 'liq', placed.x + 4, placed.y + placed.h / 2, textCol);
+            ctx.fillStyle = textCol;
+            ctx.fillText(code, placed.x + 13, placed.y + 10);
+            nextAnnotationHitboxes.push({
+              x: placed.x - 8, y: placed.y - 8, w: placed.w + 16, h: placed.h + 16,
+              info: {
+                code, price: pool.price, tone: isHigh ? 'gold' : 'bull',
+                titleAr: pool.isEqual
+                  ? (isHigh ? 'قمم متساوية / سيولة بيعية (EQH · BSL)' : 'قيعان متساوية / سيولة شرائية (EQL · SSL)')
+                  : (isHigh ? 'سيولة فوق القمم (BSL)' : 'سيولة تحت القيعان (SSL)'),
+                titleEn: pool.isEqual
+                  ? (isHigh ? 'Equal Highs / Buy-Side Liquidity' : 'Equal Lows / Sell-Side Liquidity')
+                  : (isHigh ? 'Buy-Side Liquidity Pool (BSL)' : 'Sell-Side Liquidity Pool (SSL)'),
+                summaryAr: isHigh
+                  ? 'تجمّع واضح لأوامر وقف الخسارة فوق القمم. يتجه السعر إليها غالباً لسحب السيولة قبل الانعكاس أو الاختراق الحقيقي.'
+                  : 'تجمّع واضح لأوامر وقف الخسارة أسفل القيعان. يُعد هدفاً مغناطيسياً لصناع السوق لسحب السيولة قبل الارتداد.',
+                summaryEn: isHigh
+                  ? 'Stacked buy-stops resting above equal or major swing highs — a prime sweep target before potential reversals.'
+                  : 'Stacked sell-stops resting below equal or major swing lows — a prime sweep target before potential bounces.',
+              },
+            });
+          }
+        };
+
+        const bslPool = findPool(recentHighs, true);
+        const sslPool = findPool(recentLows, false);
+        if (bslPool) drawPool(bslPool, true);
+        if (sslPool) drawPool(sslPool, false);
+      }
     }
 
     // 4. Selected Signal Execution Levels FIRST (highest collision priority so S1/B1/SL/TP never hide behind PDH/CHoCH)
@@ -1019,11 +1410,12 @@ export const TradingChart = memo(function TradingChart({
       }
     }
 
-    // 5. Recent Structure Break Labels (latest 3 only, crisp opaque rounded micro-pills)
+    // 5. Recent Structure Break Labels (up to 5 in SMC full mode, 3 in clean mode)
     if (ov.zones) {
       let drawnBreaks = 0;
+      const breakCap = ov.smcFull ? 5 : 3;
       ctx.font = '700 8.5px "IBM Plex Mono", monospace';
-      for (let i = snap.breaks.length - 1; i >= 0 && drawnBreaks < 3; i--) {
+      for (let i = snap.breaks.length - 1; i >= 0 && drawnBreaks < breakCap; i--) {
         const br = snap.breaks[i];
         if (br.index < minIdx || br.index > maxIdx) continue;
         const x = timeScale.timeToCoordinate(br.time as UTCTimestamp);

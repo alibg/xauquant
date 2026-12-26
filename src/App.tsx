@@ -278,6 +278,7 @@ export default function App() {
 
   const [overlays, setOverlays] = useState<ChartOverlays>({
     zones: true,
+    smcFull: true,
     ote: true,
     signals: true,
     ema: true,

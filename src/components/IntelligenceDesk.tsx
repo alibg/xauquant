@@ -219,6 +219,7 @@ export function IntelligenceDesk({
 
   const overlayRows: Array<{ key: keyof ChartOverlays; ar: string; en: string }> = [
     { key: 'zones', ar: 'مناطق OB و FVG وهيكل السوق', en: 'OB / FVG Zones & CHoCH/BOS' },
+    { key: 'smcFull', ar: 'SMC/ICT كامل (BRK / BSL / SSL / EQH / EQL / OTE)', en: 'Full SMC/ICT (Breakers, BSL/SSL, FVG labels, 0.705)' },
     { key: 'ote', ar: 'نطاق التسعير و OTE', en: 'Dealing Range & OTE' },
     { key: 'signals', ar: 'إشارات القمم والقيعان + الأهداف', en: 'Signals & Entry/SL/TP' },
     { key: 'ema', ar: 'المتوسطات المتحركة (EMA)', en: 'Moving Averages (EMA)' },
