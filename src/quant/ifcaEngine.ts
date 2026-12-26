@@ -1064,31 +1064,38 @@ function evaluateSignalInCourt(
 
   const margin = prosecutorScore - defenderScore;
   const hostileGate = ctx.surpriseBrake >= 0.3;
-  const conditionalMinMargin = hostileGate ? 6 : 0;
-  const conditionalMinObl = hostileGate ? 0.0 : -0.15;
+  const conditionalMinMargin = hostileGate ? 12 : 4;
+  const conditionalMinObl = hostileGate ? 0.10 : 0.0;
   const rangeEdgeAligned =
-    input.direction === 'TOP_SHORT' ? input.rangePos >= 64 : input.rangePos <= 36;
+    input.direction === 'TOP_SHORT' ? input.rangePos >= 58 : input.rangePos <= 42;
   let verdict: IfcaVerdict;
   let sizeMultiplier = 0;
 
   if (scarBlocked) {
     verdict = 'SCAR_VETO';
     sizeMultiplier = 0;
-  } else if (margin >= 22 && prosecutorScore >= 58 && obl.netBalance >= 0.18 && rangeEdgeAligned) {
+  } else if (margin >= 24 && prosecutorScore >= 58 && obl.netBalance >= 0.22 && rangeEdgeAligned) {
     verdict = 'COLLAPSE_CONVICTION';
     sizeMultiplier =
       ctx.surpriseBrake >= 0.45
         ? 0.85
-        : ctx.stageTrades >= 2 && ctx.stageNetR > 0.6
-          ? 1.18
+        : ctx.stageTrades >= 2 && ctx.stageNetR > 0.8
+          ? 1.12
           : 1.05;
   } else if (
     margin >= conditionalMinMargin &&
-    prosecutorScore >= 48 &&
+    prosecutorScore >= 52 &&
     obl.netBalance >= conditionalMinObl
   ) {
     verdict = 'CONDITIONAL_STRIKE';
-    sizeMultiplier = ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45 ? 0.56 : isMidRange ? 0.72 : 0.82;
+    sizeMultiplier =
+      ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45
+        ? 0.62
+        : margin >= 32 && obl.netBalance >= 0.28 && !isMidRange
+          ? 1.0
+          : isMidRange
+            ? 0.84
+            : 0.92;
   } else {
     verdict = 'DEFENDER_SURVIVES';
     sizeMultiplier = 0;

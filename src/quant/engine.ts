@@ -784,6 +784,33 @@ export function runAnalysisAndBacktest(
 
       // 5. Require real absorption / exhaustion / zone / structure-shift proof alongside the liquidity sweep
       if (!hasCvdDiv && !trap.hasDivergence && !adxRollingOver && !recentChoch && !nearOb && !nearFvg) continue;
+
+      // 6. Real Candle Body + Causal Heikin-Ashi Momentum Confirmation
+      //    Either Heikin-Ashi confirms reversal direction, OR EMA21/50 trend-aligned pullback at deep statistical stretch
+      const bodyAtr = Math.abs(c.close - c.open) / localAtr;
+      if (bodyAtr < 0.14) continue;
+      const haAligned = haDir[i] === (isShort ? -1 : 1);
+      const ema21Aligned = e21 !== null && e50 !== null ? (isShort ? e21 < e50 : e21 > e50) : false;
+      const trendPullbackSnap =
+        ema21Aligned &&
+        (inOptimalZone || Math.abs(localZ) >= 1.55) &&
+        (isShort ? localZ >= 0.72 : localZ <= -1.28);
+      if (!haAligned && !trendPullbackSnap) continue;
+
+      // 7. True Peak/Trough Anchor Proximity & No-Late-Chasing Filter
+      let hi12 = -Infinity;
+      let lo12 = Infinity;
+      for (let k = Math.max(0, i - 12); k <= i; k++) {
+        if (candles[k].high > hi12) hi12 = candles[k].high;
+        if (candles[k].low < lo12) lo12 = candles[k].low;
+      }
+      const prevHighRef = i > 0 ? Math.max(c.high, candles[i - 1].high) : c.high;
+      const prevLowRef = i > 0 ? Math.min(c.low, candles[i - 1].low) : c.low;
+      const extDistPrevAtr = isShort ? (hi12 - prevHighRef) / localAtr : (prevLowRef - lo12) / localAtr;
+
+      if (!inOptimalZone && (!ema21Aligned || (isShort ? localZ <= -0.5 : localZ > -1.2))) continue;
+      if (isShort ? localZ <= -1.35 : (localZ >= 0.55 && mtfScore < 32)) continue;
+      if (extDistPrevAtr > 0.85 && !ema21Aligned) continue;
     }
 
     // Smart Liquidity-Aware TP1 anchored toward Dealing Range Equilibrium (clamped 1.15R..1.85R)
