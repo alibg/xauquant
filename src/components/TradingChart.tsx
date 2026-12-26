@@ -15,7 +15,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { formatPrice, formatTimestamp } from '../quant/format';
-import type { AnalysisSnapshot, Candle, EngineMode, Language, QuantSignal } from '../quant/types';
+import type { AnalysisSnapshot, BacktestTrade, Candle, EngineMode, Language, QuantSignal } from '../quant/types';
 
 export interface ChartOverlays {
   zones: boolean;
@@ -32,7 +32,10 @@ interface TradingChartProps {
   snapshot: AnalysisSnapshot | null;
   liveTick: Candle | null;
   selectedSignal: QuantSignal | null;
+  trades?: BacktestTrade[];
+  isExplicitSelection?: boolean;
   onSelectSignal: (sig: QuantSignal) => void;
+  onOpenDesk?: () => void;
   overlays: ChartOverlays;
   lang: Language;
   theme: 'light' | 'dark';
@@ -44,6 +47,33 @@ interface TradingChartProps {
   onToggleEngineMode?: () => void;
   ifcaCounts?: { approved: number; total: number } | null;
   onChartReadyToggle?: () => void;
+}
+
+function formatShortTradeDate(unixSeconds: number): string {
+  const d = new Date(unixSeconds * 1000);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  return `${mm}/${dd}`;
+}
+
+function getExitStatusTag(reason: BacktestTrade['exitReason']): string {
+  switch (reason) {
+    case 'SL':
+      return 'SL';
+    case 'TP':
+    case 'TP1+TP':
+      return 'TP';
+    case 'TP1+BE':
+      return 'TP1+BE';
+    case 'TP1+TO':
+      return 'TP1';
+    case 'BE':
+      return 'BE';
+    case 'TIMEOUT':
+      return 'TO';
+    case 'OPEN':
+      return 'LIVE';
+  }
 }
 
 interface Rect {
@@ -117,7 +147,10 @@ export function TradingChart({
   snapshot,
   liveTick,
   selectedSignal,
+  trades = [],
+  isExplicitSelection = false,
   onSelectSignal,
+  onOpenDesk,
   overlays,
   lang,
   theme,
@@ -143,6 +176,8 @@ export function TradingChart({
   // Store latest props in refs so canvas draw callback avoids tearing down the chart
   const snapshotRef = useRef<AnalysisSnapshot | null>(snapshot);
   const selectedRef = useRef<QuantSignal | null>(selectedSignal);
+  const tradesRef = useRef<BacktestTrade[]>(trades);
+  const isExplicitSelectionRef = useRef<boolean>(isExplicitSelection);
   const overlaysRef = useRef<ChartOverlays>(overlays);
   const langRef = useRef<Language>(lang);
   const themeRef = useRef<'light' | 'dark'>(theme);
@@ -152,6 +187,8 @@ export function TradingChart({
 
   snapshotRef.current = snapshot;
   selectedRef.current = selectedSignal;
+  tradesRef.current = trades;
+  isExplicitSelectionRef.current = isExplicitSelection;
   overlaysRef.current = overlays;
   langRef.current = lang;
   themeRef.current = theme;
@@ -221,14 +258,27 @@ export function TradingChart({
     const grid = new CollisionGrid();
     const lastTime = snap.candles[snap.candles.length - 1].time;
     const activeSig = selectedRef.current;
+    const tradeBySignalId = new Map<string, BacktestTrade>();
+    for (const tr of tradesRef.current) tradeBySignalId.set(tr.signalId, tr);
+    const activeTrade = activeSig ? (tradeBySignalId.get(activeSig.id) ?? null) : null;
+    const activeIsClosed = Boolean(activeTrade && activeTrade.exitReason !== 'OPEN');
+    let activeExitBarIdx = -1;
+    if (activeTrade && activeIsClosed) {
+      activeExitBarIdx = snap.candles.findIndex((c) => c.time >= activeTrade.exitTime);
+      if (activeExitBarIdx < 0) activeExitBarIdx = snap.candles.length - 1;
+    }
+    const activeBarsSinceExit =
+      activeExitBarIdx >= 0 ? Math.max(0, snap.candles.length - 1 - activeExitBarIdx) : 0;
+    const hideStaleActive =
+      activeIsClosed && activeBarsSinceExit > 24 && !isExplicitSelectionRef.current;
 
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, plotTop, plotRight, plotBottom - plotTop);
     ctx.clip();
 
-    // 0. Subtle Concentric Radar Arcs behind the active signal (signature visual from reference)
-    if (ov.radarArcs && activeSig) {
+    // 0. Subtle Concentric Radar Arcs behind the active signal (hidden for stale closed trades)
+    if (ov.radarArcs && activeSig && !hideStaleActive) {
       const rx = timeScale.timeToCoordinate(activeSig.time as UTCTimestamp);
       const ry = series.priceToCoordinate(activeSig.entry);
       const cx = rx !== null ? Math.max(plotRight * 0.25, Math.min(plotRight * 0.85, rx)) : plotRight * 0.55;
@@ -639,16 +689,31 @@ export function TradingChart({
       }
     }
 
-    // 5. Selected Signal Execution Levels (crisp hairline dashed lines + right-edge pills)
-    if (ov.signals && activeSig) {
+    // 5. Selected Signal Execution Levels (stopped at exit bar when closed; stale closed auto-hidden)
+    if (ov.signals && activeSig && !hideStaleActive) {
       const isShort = activeSig.direction === 'TOP_SHORT';
       const startXRaw = timeScale.timeToCoordinate(activeSig.time as UTCTimestamp);
       const startX = startXRaw !== null ? Math.max(0, Math.min(plotRight - 40, startXRaw)) : plotRight * 0.45;
+      let endX = plotRight;
+      let exitVisible = false;
+      if (activeIsClosed && activeTrade) {
+        const exitXRaw = timeScale.timeToCoordinate(activeTrade.exitTime as UTCTimestamp);
+        if (exitXRaw !== null) {
+          if (exitXRaw >= 0 && exitXRaw <= plotRight) exitVisible = true;
+          endX = Math.max(startX + 18, Math.min(plotRight, exitXRaw));
+        } else if (activeExitBarIdx >= 0 && activeExitBarIdx < minIdx) {
+          endX = startX;
+        }
+      }
+      const lineSpanVisible = endX > startX + 2 && (!activeIsClosed || (startXRaw ?? 0) < plotRight);
       const ifcaMult =
         engineModeRef.current === 'IFCA' && activeSig.ifca && activeSig.ifca.sizeMultiplier > 0
           ? activeSig.ifca.sizeMultiplier
           : 1;
       const actualRiskUsd = Math.max(1, riskUsdRef.current * ifcaMult);
+      const statusTag = activeIsClosed && activeTrade
+        ? `${getExitStatusTag(activeTrade.exitReason)} · ${formatShortTradeDate(activeSig.time)}`
+        : 'LIVE';
       const levels = [
         {
           price: activeSig.tp2,
@@ -680,41 +745,64 @@ export function TradingChart({
         {
           price: activeSig.entry,
           color: '#FFFFFF',
-          bg: isShort ? bearColor : bullColor,
-          border: isShort ? bearColor : bullColor,
-          label: `${isShort ? '▼ S1' : '▲ B1'}${ifcaMult !== 1 ? ` ${ifcaMult.toFixed(2)}×` : ''} · ${formatPrice(activeSig.entry, snap.symbol)}`,
-          dash: [] as number[],
+          bg: activeIsClosed
+            ? isDark ? 'rgba(100, 116, 139, 0.88)' : 'rgba(71, 85, 105, 0.9)'
+            : isShort ? bearColor : bullColor,
+          border: activeIsClosed
+            ? isDark ? 'rgba(148, 163, 184, 0.55)' : 'rgba(71, 85, 105, 0.7)'
+            : isShort ? bearColor : bullColor,
+          label: `${isShort ? '▼ S1' : '▲ B1'}${ifcaMult !== 1 ? ` ${ifcaMult.toFixed(2)}×` : ''} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
+          dash: activeIsClosed ? [4, 3] : ([] as number[]),
           isEntry: true,
         },
       ];
 
-      ctx.font = '600 9.5px "IBM Plex Mono", monospace';
-      for (const lv of levels) {
-        const y = series.priceToCoordinate(lv.price);
-        if (y === null || y < plotTop || y > plotBottom) continue;
-        ctx.strokeStyle = lv.isEntry ? lv.bg : lv.color;
-        ctx.globalAlpha = lv.isEntry ? 0.85 : 0.45;
-        ctx.lineWidth = lv.isEntry ? 1.25 : 0.85;
-        ctx.setLineDash(lv.dash);
-        ctx.beginPath();
-        ctx.moveTo(startX, y);
-        ctx.lineTo(plotRight, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 1;
-
-        const tw = ctx.measureText(lv.label).width + (lv.isEntry ? 14 : 10);
-        const h = lv.isEntry ? 19 : 15;
-        const rect = grid.tryPlaceExact({ x: plotRight - tw - 6, y: y - h / 2, w: tw, h });
-        if (rect) {
-          ctx.fillStyle = lv.bg;
-          ctx.strokeStyle = lv.border;
-          ctx.lineWidth = 0.85;
-          drawRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, lv.isEntry ? 9 : 4);
-          ctx.fill();
+      if (lineSpanVisible) {
+        ctx.font = '600 9.5px "IBM Plex Mono", monospace';
+        for (const lv of levels) {
+          const y = series.priceToCoordinate(lv.price);
+          if (y === null || y < plotTop || y > plotBottom) continue;
+          ctx.strokeStyle = lv.isEntry ? lv.bg : lv.color;
+          ctx.globalAlpha = activeIsClosed ? (lv.isEntry ? 0.55 : 0.28) : (lv.isEntry ? 0.85 : 0.45);
+          ctx.lineWidth = lv.isEntry ? 1.25 : 0.85;
+          ctx.setLineDash(lv.dash);
+          ctx.beginPath();
+          ctx.moveTo(startX, y);
+          ctx.lineTo(endX, y);
           ctx.stroke();
-          ctx.fillStyle = lv.color;
-          ctx.fillText(lv.label, rect.x + (lv.isEntry ? 7 : 5), rect.y + (lv.isEntry ? 12.5 : 10.5));
+          ctx.setLineDash([]);
+          ctx.globalAlpha = activeIsClosed ? 0.82 : 1;
+
+          const tw = ctx.measureText(lv.label).width + (lv.isEntry ? 14 : 10);
+          const h = lv.isEntry ? 19 : 15;
+          const pillAnchorX = activeIsClosed ? endX - tw - 4 : plotRight - tw - 6;
+          const pillX = Math.max(6, Math.min(plotRight - tw - 6, pillAnchorX));
+          const rect = grid.tryPlaceExact({ x: pillX, y: y - h / 2, w: tw, h });
+          if (rect) {
+            ctx.fillStyle = lv.bg;
+            ctx.strokeStyle = lv.border;
+            ctx.lineWidth = 0.85;
+            drawRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, lv.isEntry ? 9 : 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = lv.color;
+            ctx.fillText(lv.label, rect.x + (lv.isEntry ? 7 : 5), rect.y + (lv.isEntry ? 12.5 : 10.5));
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        // Crisp exit marker dot when closed trade's exit bar is on screen
+        if (activeIsClosed && activeTrade && exitVisible) {
+          const exitY = series.priceToCoordinate(activeTrade.exitPrice);
+          if (exitY !== null && exitY >= plotTop && exitY <= plotBottom) {
+            ctx.fillStyle = activeTrade.netR > 0 ? bullColor : bearColor;
+            ctx.strokeStyle = badgeSurfaceBg;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(endX, exitY, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
         }
       }
     }
@@ -732,6 +820,8 @@ export function TradingChart({
 
         const isShort = sig.direction === 'TOP_SHORT';
         const isActive = activeSig?.id === sig.id;
+        const sigTrade = tradeBySignalId.get(sig.id);
+        const sigIsClosed = Boolean(sigTrade && sigTrade.exitReason !== 'OPEN');
         const anchorY = series.priceToCoordinate(isShort ? candle.high : candle.low);
         if (anchorY === null) continue;
 
@@ -745,11 +835,13 @@ export function TradingChart({
         if (!placed) continue;
         if (placed.y < plotTop || placed.y + placed.h > plotBottom) continue;
 
+        ctx.globalAlpha = sigIsClosed && !isActive ? 0.72 : 1;
         ctx.fillStyle = isShort ? bearColor : bullColor;
         drawRoundRect(ctx, placed.x, placed.y, placed.w, placed.h, 4);
         ctx.fill();
         ctx.fillStyle = '#FFFFFF';
         ctx.fillText(txt, placed.x + 6, placed.y + 11);
+        ctx.globalAlpha = 1;
 
         // Secondary cream-gold semantic tag (only on the currently selected signal to avoid clutter)
         if (isActive) {
@@ -1055,7 +1147,7 @@ export function TradingChart({
     }
 
     scheduleOverlayDraw();
-  }, [snapshot, overlays, selectedSignal, lang, theme, riskUsd, engineMode]);
+  }, [snapshot, overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode]);
 
   // Auto-fit & Jump-to-Latest imperative actions from Intelligence Desk
   useEffect(() => {
@@ -1197,6 +1289,37 @@ export function TradingChart({
                 )}
               </button>
             )}
+            {selectedSignal && (() => {
+              const headerTrade = trades.find((tr) => tr.signalId === selectedSignal.id) ?? null;
+              const headerClosed = Boolean(headerTrade && headerTrade.exitReason !== 'OPEN');
+              const isLong = selectedSignal.direction === 'BOTTOM_LONG';
+              const tag = headerClosed && headerTrade
+                ? `${getExitStatusTag(headerTrade.exitReason)} ${formatShortTradeDate(selectedSignal.time)}`
+                : `1:${selectedSignal.rr2.toFixed(1)}`;
+              return (
+                <button
+                  type="button"
+                  onClick={onOpenDesk}
+                  className={`pointer-events-auto sm:hidden inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums backdrop-blur-sm cursor-pointer ${
+                    headerClosed
+                      ? 'border-[var(--agq-border-strong)] bg-[var(--agq-card)]/85 text-[var(--agq-muted)]'
+                      : isLong
+                        ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]/95 text-[var(--agq-bull)]'
+                        : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)]/95 text-[var(--agq-bear)]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      headerClosed
+                        ? 'bg-[var(--agq-muted)]'
+                        : isLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
+                    }`}
+                  />
+                  <span>{isLong ? 'B1 ↑' : 'S1 ↓'}</span>
+                  <span>{tag}</span>
+                </button>
+              );
+            })()}
           </div>
         )}
       </div>

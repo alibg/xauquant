@@ -835,6 +835,28 @@ export default function App() {
     (dataset?.candles.length ? dataset.candles[dataset.candles.length - 1].close : null);
   const changePct = dataset?.change24hPct ?? 0;
   const sigIsLong = selectedSignal ? selectedSignal.direction === 'BOTTOM_LONG' : true;
+  const selectedTrade = useMemo(
+    () =>
+      selectedSignal && backtest
+        ? backtest.trades.find((tr) => tr.signalId === selectedSignal.id) ?? null
+        : null,
+    [selectedSignal, backtest],
+  );
+  const selectedTradeClosed = Boolean(selectedTrade && selectedTrade.exitReason !== 'OPEN');
+  const selectedTradeDate = selectedSignal
+    ? `${String(new Date(selectedSignal.time * 1000).getUTCMonth() + 1).padStart(2, '0')}/${String(
+        new Date(selectedSignal.time * 1000).getUTCDate(),
+      ).padStart(2, '0')}`
+    : '';
+  const selectedTradeStatus = selectedTradeClosed && selectedTrade
+    ? selectedTrade.exitReason === 'TP1+TP' || selectedTrade.exitReason === 'TP'
+      ? 'TP'
+      : selectedTrade.exitReason === 'TP1+TO'
+        ? 'TP1'
+        : selectedTrade.exitReason === 'TIMEOUT'
+          ? 'TO'
+          : selectedTrade.exitReason
+    : '';
 
   const unifiedBrain = useMemo(
     () =>
@@ -1045,24 +1067,32 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Active Setup Pill inline on sm+ */}
+                {/* Active/Closed Setup Pill inline on sm+ */}
                 {selectedSignal && (
                   <button
                     type="button"
                     onClick={() => setDeskOpen(true)}
                     className={`hidden sm:inline-flex h-8 md:h-9 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-bold tabular-nums cursor-pointer ${
-                      sigIsLong
-                        ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                        : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                      selectedTradeClosed
+                        ? 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                        : sigIsLong
+                          ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                          : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
                     }`}
                   >
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
-                        sigIsLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
+                        selectedTradeClosed
+                          ? 'bg-[var(--agq-muted)]'
+                          : sigIsLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
                       }`}
                     />
                     <span>{sigIsLong ? 'B1 ↑' : 'S1 ↓'}</span>
-                    <span>1:{selectedSignal.rr2.toFixed(1)}</span>
+                    <span>
+                      {selectedTradeClosed
+                        ? `${selectedTradeStatus} ${selectedTradeDate}`
+                        : `1:${selectedSignal.rr2.toFixed(1)}`}
+                    </span>
                   </button>
                 )}
               </>
@@ -1162,7 +1192,10 @@ export default function App() {
                     snapshot={displaySnapshot}
                     liveTick={liveTick}
                     selectedSignal={selectedSignal}
+                    trades={backtest?.trades ?? []}
+                    isExplicitSelection={selectedSignalId !== null}
                     onSelectSignal={handleSelectSignal}
+                    onOpenDesk={() => setDeskOpen(true)}
                     overlays={overlays}
                     lang={lang}
                     theme={theme}
@@ -1185,25 +1218,6 @@ export default function App() {
                   >
                     <Minimize2 className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
                     <span className="hidden sm:inline">{lang === 'ar' ? 'تصغير' : 'Exit'}</span>
-                  </button>
-                )}
-                {selectedSignal && !deskOpen && (
-                  <button
-                    type="button"
-                    onClick={() => setDeskOpen(true)}
-                    className={`sm:hidden absolute top-8 left-3 z-20 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold tabular-nums backdrop-blur-sm shadow-xs cursor-pointer ${
-                      sigIsLong
-                        ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]/95 text-[var(--agq-bull)]'
-                        : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)]/95 text-[var(--agq-bear)]'
-                    }`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        sigIsLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
-                      }`}
-                    />
-                    <span>{sigIsLong ? 'B1 ↑' : 'S1 ↓'}</span>
-                    <span>1:{selectedSignal.rr2.toFixed(1)}</span>
                   </button>
                 )}
               </div>

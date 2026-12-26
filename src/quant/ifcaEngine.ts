@@ -1010,7 +1010,8 @@ function evaluateSignalInCourt(
         ? 12
         : 0;
   const dCounterObl = obl.netBalance < 0.28 ? clamp((0.28 - obl.netBalance) * 34, 4, 34) : 0;
-  const dMidNoMansLand = input.rangePos > 34 && input.rangePos < 66 ? 16 : 0;
+  const isMidRange = input.rangePos > 34 && input.rangePos < 66;
+  const dMidNoMansLand = isMidRange ? 26 : 0;
   const dWeakZone =
     (input.direction === 'TOP_SHORT' && input.rangePos < 55) ||
     (input.direction === 'BOTTOM_LONG' && input.rangePos > 45)
@@ -1064,13 +1065,15 @@ function evaluateSignalInCourt(
   const hostileGate = ctx.surpriseBrake >= 0.3;
   const conditionalMinMargin = hostileGate ? 10 : 6;
   const conditionalMinObl = hostileGate ? 0.08 : -0.15;
+  const rangeEdgeAligned =
+    input.direction === 'TOP_SHORT' ? input.rangePos >= 66 : input.rangePos <= 34;
   let verdict: IfcaVerdict;
   let sizeMultiplier = 0;
 
   if (scarBlocked) {
     verdict = 'SCAR_VETO';
     sizeMultiplier = 0;
-  } else if (margin >= 24 && prosecutorScore >= 60 && obl.netBalance >= 0.22) {
+  } else if (margin >= 24 && prosecutorScore >= 60 && obl.netBalance >= 0.22 && rangeEdgeAligned) {
     verdict = 'COLLAPSE_CONVICTION';
     sizeMultiplier =
       ctx.surpriseBrake >= 0.45
@@ -1078,9 +1081,26 @@ function evaluateSignalInCourt(
         : ctx.stageTrades >= 2 && ctx.stageNetR > 0.6
           ? 1.18
           : 1.05;
-  } else if (margin >= conditionalMinMargin && prosecutorScore >= 48 && obl.netBalance >= conditionalMinObl) {
+  } else if (
+    !isMidRange &&
+    margin >= conditionalMinMargin &&
+    prosecutorScore >= 48 &&
+    obl.netBalance >= conditionalMinObl
+  ) {
     verdict = 'CONDITIONAL_STRIKE';
     sizeMultiplier = ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45 ? 0.52 : 0.78;
+  } else if (
+    isMidRange &&
+    margin >= 18 &&
+    prosecutorScore >= 64 &&
+    obl.netBalance >= 0.4 &&
+    input.hasLiquidityTrapFactor &&
+    input.hasDivergenceFactor &&
+    input.mtfScore >= 15 &&
+    Math.abs(input.zScore) >= 1.3
+  ) {
+    verdict = 'CONDITIONAL_STRIKE';
+    sizeMultiplier = 0.52;
   } else {
     verdict = 'DEFENDER_SURVIVES';
     sizeMultiplier = 0;
