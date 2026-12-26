@@ -14,11 +14,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { formatPrice, formatTimestamp } from '../quant/format';
+import type { ResolvedTradeOutcome } from '../quant/tradeMap';
 import type { BacktestTrade, Language, QuantSignal, Timeframe, TrapPattern } from '../quant/types';
 
 interface SignalInsightCardProps {
   signal: QuantSignal;
   trade: BacktestTrade | null;
+  outcome?: ResolvedTradeOutcome | null;
   interval: Timeframe;
   lang: Language;
   riskUsd: number;
@@ -34,45 +36,58 @@ function getPatternIcon(pattern: TrapPattern) {
   return ArrowUpRight;
 }
 
-function getTradeStatusMeta(trade: BacktestTrade | null, lang: Language) {
-  if (!trade || trade.exitReason === 'OPEN') {
+function getTradeStatusMeta(
+  trade: BacktestTrade | null,
+  outcome: ResolvedTradeOutcome | null | undefined,
+  lang: Language,
+) {
+  const exitReason = outcome ? outcome.exitReason : trade?.exitReason ?? 'OPEN';
+  const netR = outcome ? outcome.netR : trade?.netR ?? 0;
+
+  if (exitReason === 'OPEN') {
+    const rText = `${netR >= 0 ? '+' : ''}${netR.toFixed(2)}R`;
     return {
-      label: lang === 'ar' ? 'مفتوحة · LIVE' : 'OPEN · LIVE',
-      cls: 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]',
+      label: lang === 'ar' ? `مفتوحة · LIVE ${rText}` : `OPEN · LIVE ${rText}`,
+      cls:
+        netR > 0
+          ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+          : netR < 0
+            ? 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+            : 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]',
     };
   }
-  switch (trade.exitReason) {
+  switch (exitReason) {
     case 'TP':
     case 'TP1+TP':
       return {
-        label: lang === 'ar' ? `هدف TP · +${trade.netR.toFixed(2)}R` : `TP HIT · +${trade.netR.toFixed(2)}R`,
+        label: lang === 'ar' ? `هدف TP · +${netR.toFixed(2)}R` : `TP HIT · +${netR.toFixed(2)}R`,
         cls: 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]',
       };
     case 'TP1+TO':
     case 'TP1+BE':
       return {
         label:
-          trade.netR >= 0
-            ? `${trade.exitReason} · +${trade.netR.toFixed(2)}R`
-            : `${trade.exitReason} · ${trade.netR.toFixed(2)}R`,
+          netR >= 0
+            ? `${exitReason} · +${netR.toFixed(2)}R`
+            : `${exitReason} · ${netR.toFixed(2)}R`,
         cls:
-          trade.netR >= 0
+          netR >= 0
             ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
             : 'border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)]',
       };
     case 'SL':
       return {
-        label: lang === 'ar' ? `وقف SL · ${trade.netR.toFixed(2)}R` : `STOPPED · ${trade.netR.toFixed(2)}R`,
+        label: lang === 'ar' ? `وقف SL · ${netR.toFixed(2)}R` : `STOPPED · ${netR.toFixed(2)}R`,
         cls: 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]',
       };
     case 'BE':
       return {
-        label: lang === 'ar' ? `تعادل BE · ${trade.netR.toFixed(2)}R` : `BREAKEVEN · ${trade.netR.toFixed(2)}R`,
+        label: lang === 'ar' ? `تعادل BE · ${netR.toFixed(2)}R` : `BREAKEVEN · ${netR.toFixed(2)}R`,
         cls: 'border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)]',
       };
     default:
       return {
-        label: lang === 'ar' ? `انتهاء وقت · ${trade.netR.toFixed(2)}R` : `TIMEOUT · ${trade.netR.toFixed(2)}R`,
+        label: lang === 'ar' ? `انتهاء وقت · ${netR.toFixed(2)}R` : `TIMEOUT · ${netR.toFixed(2)}R`,
         cls: 'border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)]',
       };
   }
@@ -125,6 +140,7 @@ function buildNarrative(signal: QuantSignal, lang: Language): string {
 export function SignalInsightCard({
   signal,
   trade,
+  outcome = null,
   interval,
   lang,
   riskUsd,
@@ -140,7 +156,7 @@ export function SignalInsightCard({
         ? ArrowDownRight
         : ArrowUpRight
       : getPatternIcon(signal.pattern);
-  const status = getTradeStatusMeta(trade, lang);
+  const status = getTradeStatusMeta(trade, outcome, lang);
   const ifca = signal.ifca ?? null;
   const ifcaMult = engineMode === 'IFCA' && ifca && ifca.sizeMultiplier > 0 ? ifca.sizeMultiplier : 1;
   const actualRisk = Math.max(1, riskUsd * ifcaMult);
@@ -356,13 +372,15 @@ export function SignalInsightCard({
 
       {/* Footer Actions */}
       <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--agq-border)] pt-2.5">
-        {trade && trade.exitReason !== 'OPEN' ? (
+        {outcome?.isClosed || (trade && trade.exitReason !== 'OPEN') ? (
           <span className="font-mono text-[10px] text-[var(--agq-muted)] tabular-nums">
-            {isAr ? `أُغلقت بعد ${trade.barsHeld} شمعة` : `Closed after ${trade.barsHeld} bars`}
+            {isAr
+              ? `أُغلقت بعد ${outcome?.barsHeld ?? trade?.barsHeld ?? 0} شمعة${outcome && !outcome.inBacktest ? ' (مسار الإشارة)' : ''}`
+              : `Closed after ${outcome?.barsHeld ?? trade?.barsHeld ?? 0} bars${outcome && !outcome.inBacktest ? ' (signal path)' : ''}`}
           </span>
         ) : (
           <span className="font-mono text-[10px] text-[var(--agq-bull)]">
-            {isAr ? 'إشارة نشطة على الشارت' : 'Live setup on chart'}
+            {isAr ? 'إشارة نشطة مفتوحة حالياً' : 'Currently live on chart'}
           </span>
         )}
         <div className="flex items-center gap-1.5">

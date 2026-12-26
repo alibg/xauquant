@@ -1011,11 +1011,11 @@ function evaluateSignalInCourt(
         : 0;
   const dCounterObl = obl.netBalance < 0.28 ? clamp((0.28 - obl.netBalance) * 34, 4, 34) : 0;
   const isMidRange = input.rangePos > 34 && input.rangePos < 66;
-  const dMidNoMansLand = isMidRange ? 26 : 0;
+  const dMidNoMansLand = isMidRange ? (input.mtfScore >= 15 ? 10 : 26) : 0;
   const dWeakZone =
     (input.direction === 'TOP_SHORT' && input.rangePos < 55) ||
     (input.direction === 'BOTTOM_LONG' && input.rangePos > 45)
-      ? 18
+      ? (input.mtfScore >= 15 ? 8 : 18)
       : 0;
   const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
   const dScarAmmo = ctx.scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
@@ -1025,7 +1025,7 @@ function evaluateSignalInCourt(
     isFastTf && ctx.surpriseBrake >= 0.25 && (tb.compression < 1.02 || (input.adx >= 26 && !input.adxRollingOver))
       ? 8
       : 0;
-  const dMtfFight = input.mtfScore < 0 ? clamp(Math.abs(input.mtfScore) * 0.45, 6, 18) : 0;
+  const dMtfFight = input.mtfScore < 0 ? clamp(Math.abs(input.mtfScore) * 0.72, 14, 28) : 0;
 
   const defenderScore = clamp(
     dInertia +

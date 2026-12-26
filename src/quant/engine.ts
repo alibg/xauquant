@@ -647,56 +647,7 @@ export function runAnalysisAndBacktest(
           : false;
     const fightingMacro = (isShort && macroBull) || (!isShort && macroBear);
 
-    // Require minimum Bayesian posterior AND quality gates
-    if (scored.posterior < settings.minPosterior || confluenceCount < 3 || localAtrPct < 12) continue;
-    if (settings.highPrecisionOnly) {
-      // 1. Veto non-directional or weak rejection closes (never enter on wrong-color candle or doji)
-      const directionalCandle = isShort ? c.close < c.open : c.close > c.open;
-      if (!directionalCandle) continue;
-      if (closeStrength < 0.5) continue;
-      if (localAtrPct < 22 && closeStrength < 0.56) continue;
-
-      // 2. Strict Top/Bottom Dealing-Range & Statistical Stretch Discipline (never buy Tops or short Bottoms)
-      const zoneAligned = isShort
-        ? dealingRange.positionPct >= 62 && localZ >= 0.35
-        : dealingRange.positionPct <= 38 && localZ <= -0.35;
-      if (!zoneAligned) continue;
-
-      // 3. Respect Higher-Timeframe Orderflow (block counter-HTF knives unless major CHoCH + CVD + Z exhaustion)
-      if (activeMtf && mtfScore < 0) {
-        const majorHtfPivot =
-          recentChoch && hasCvdDiv && hasZExhaustion && closeStrength >= 0.65;
-        if (!majorHtfPivot) continue;
-      }
-
-      // 4. Filter out dead chop (ADX < 20) and runaway accelerating trends without CHoCH/divergence
-      if (localAdx < 20) continue;
-      if (opposingTrendStrong && !recentChoch && !hasCvdDiv && !trap.hasDivergence) continue;
-
-      // 5. Institutional Macro-Aligned Pullback OR True Deep Climax Reversal
-      const isSwingTf = interval === '4h' || interval === '1d';
-      const extremeBlowoff =
-        Math.abs(localZ) >= 1.55 && (isShort ? dealingRange.positionPct >= 90 : dealingRange.positionPct <= 10);
-      const deepClimax = isSwingTf
-        ? Math.abs(localZ) >= 1.5 &&
-          (isShort ? dealingRange.positionPct >= 75 : dealingRange.positionPct <= 25) &&
-          closeStrength >= 0.6 &&
-          recentChoch &&
-          (hasCvdDiv || adxRollingOver)
-        : Math.abs(localZ) >= 1.35 &&
-          (isShort ? dealingRange.positionPct >= 75 : dealingRange.positionPct <= 25) &&
-          closeStrength >= 0.6 &&
-          (localAdx < 30 || adxRollingOver || extremeBlowoff) &&
-          (recentChoch || hasCvdDiv || trap.hasDivergence);
-      if (!withMacroCross && !deepClimax) continue;
-      if (fightingMacro && !deepClimax) continue;
-      if (isSwingTf && activeMtf && mtfScore < 15 && !recentChoch && !adxRollingOver) continue;
-
-      // 6. Require real absorption / exhaustion / structure-shift proof alongside the liquidity sweep
-      if (!hasCvdDiv && !trap.hasDivergence && !adxRollingOver && !recentChoch) continue;
-    }
-
-    // 3-Bar Sweep Anchor Structural Stop Loss buffered by ATR
+    // 3-Bar Sweep Anchor Structural Stop Loss buffered by ATR (computed before friction gate)
     const entry = roundPrice(c.close, symbol);
     const sweepExtreme = isShort
       ? Math.max(c.high, candles[i - 1].high, i >= 2 ? candles[i - 2].high : c.high)
@@ -709,6 +660,51 @@ export function runAnalysisAndBacktest(
     const unclampedRisk = Math.abs(rawStop - entry);
     const riskAmount = Math.min(maxRisk, Math.max(minRisk, unclampedRisk));
     const stopLoss = roundPrice(isShort ? entry + riskAmount : entry - riskAmount, symbol);
+
+    // Require minimum Bayesian posterior AND quality gates
+    if (scored.posterior < settings.minPosterior || confluenceCount < 3 || localAtrPct < 12) continue;
+    if (settings.highPrecisionOnly) {
+      // 0. Hard Friction-to-Risk Gate: reject fee-bleed micro setups (e.g. BTC 1m/5m noise where spread+fees > 16% of risk)
+      const frictionPrice = settings.spreadCost + entry * (settings.commissionPct / 100);
+      const estFrictionR = riskAmount > 0 ? frictionPrice / riskAmount : 1;
+      if (estFrictionR > 0.16) continue;
+
+      // 1. Veto non-directional or weak rejection closes (never enter on wrong-color candle or doji)
+      const directionalCandle = isShort ? c.close < c.open : c.close > c.open;
+      if (!directionalCandle) continue;
+      if (closeStrength < 0.5) continue;
+      if (localAtrPct < 20 && closeStrength < 0.56) continue;
+
+      // 2. Strict Higher-Timeframe Orderflow Protection (block counter-HTF knives completely)
+      if (activeMtf && mtfScore < 0) continue;
+
+      // 3. Filter dead chop (ADX < 18) and runaway opposing trends without structural break/divergence
+      if (localAdx < 18) continue;
+      if (opposingTrendStrong && !recentChoch && !hasCvdDiv && !trap.hasDivergence) continue;
+
+      // 4. Institutional Macro-Aligned Structure (eliminates counter-trend falling knives!)
+      //    Path A: Clean EMA21/50/200 stack + close on aligned side of EMA50
+      //    Path B: EMA50/200 aligned + strong HTF confluence (mtf >= 15) + decisive close + confirmation
+      const fullEmaAligned =
+        e21 !== null && e50 !== null && e200 !== null
+          ? (isShort ? e21 < e50 && e50 < e200 && c.close < e50 : e21 > e50 && e50 > e200 && c.close > e50)
+          : e21 !== null && e50 !== null
+            ? (isShort ? e21 < e50 && c.close < e50 : e21 > e50 && c.close > e50)
+            : false;
+      const macroHtfReversal =
+        e50 !== null &&
+        e200 !== null &&
+        (isShort ? e50 < e200 : e50 > e200) &&
+        (!activeMtf || mtfScore >= 15) &&
+        closeStrength >= 0.55 &&
+        (recentChoch || hasCvdDiv || trap.hasDivergence || nearOb || nearFvg);
+      const extremeZoneOk = isShort ? dealingRange.positionPct >= 62 : dealingRange.positionPct <= 38;
+      if (!fullEmaAligned && !(macroHtfReversal && extremeZoneOk)) continue;
+      if (fightingMacro) continue;
+
+      // 5. Require real absorption / exhaustion / zone / structure-shift proof alongside the liquidity sweep
+      if (!hasCvdDiv && !trap.hasDivergence && !adxRollingOver && !recentChoch && !nearOb && !nearFvg) continue;
+    }
 
     // Smart Liquidity-Aware TP1 anchored toward Dealing Range Equilibrium (clamped 1.15R..1.85R)
     const eqMove = isShort ? entry - dealingRange.equilibrium : dealingRange.equilibrium - entry;

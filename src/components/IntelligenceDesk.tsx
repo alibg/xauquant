@@ -5,13 +5,17 @@ import {
   BookOpen,
   Calculator,
   Check,
+  Clock,
   Crosshair,
+  Eye,
   EyeOff,
   Globe,
   Layers,
   Maximize2,
+  Radar,
   RefreshCw,
   Scale,
+  Shapes,
   SkipForward,
   Sparkles,
   TrendingUp,
@@ -217,17 +221,98 @@ export function IntelligenceDesk({
     { key: 'risk', label: lang === 'ar' ? 'المخاطرة' : 'Risk', icon: Calculator },
   ];
 
-  const overlayRows: Array<{ key: keyof ChartOverlays; ar: string; en: string }> = [
-    { key: 'zones', ar: 'مناطق OB و FVG وهيكل السوق', en: 'OB / FVG Zones & CHoCH/BOS' },
-    { key: 'smcFull', ar: 'SMC/ICT كامل (BRK / BSL / SSL / EQH / EQL / OTE)', en: 'Full SMC/ICT (Breakers, BSL/SSL, FVG labels, 0.705)' },
-    { key: 'ote', ar: 'نطاق التسعير و OTE', en: 'Dealing Range & OTE' },
-    { key: 'signals', ar: 'إشارات القمم والقيعان + الأهداف', en: 'Signals & Entry/SL/TP' },
-    { key: 'ema', ar: 'المتوسطات المتحركة (EMA)', en: 'Moving Averages (EMA)' },
-    { key: 'sessions', ar: 'جلسات التداول (آسيا/لندن/نيويورك)', en: 'Session Killzones' },
-    { key: 'cvd', ar: 'أعمدة الدلتا CVD', en: 'Delta Volume Histogram' },
-    { key: 'volumeProfile', ar: 'البروفايل الحجمي الجانبي', en: 'Horizontal Volume Profile' },
-    { key: 'radarArcs', ar: 'أقواس الرادار المرجعية', en: 'Concentric Radar Arcs' },
+  const overlayRows: Array<{
+    key: keyof ChartOverlays;
+    ar: string;
+    en: string;
+    descAr: string;
+    descEn: string;
+    icon: typeof Layers;
+    accent?: 'gold' | 'bull' | 'info';
+  }> = [
+    {
+      key: 'zones',
+      ar: 'مناطق OB و FVG وهيكل السوق',
+      en: 'OB / FVG Zones & CHoCH/BOS',
+      descAr: 'الأوردر بلوك والفجوات وكسور الهيكل الأساسية',
+      descEn: 'Core order blocks, gaps & structure breaks',
+      icon: Shapes,
+      accent: 'bull',
+    },
+    {
+      key: 'smcFull',
+      ar: 'منظومة SMC/ICT الكاملة',
+      en: 'Full SMC/ICT Suite',
+      descAr: 'بريكر بلوك، سيولة BSL/SSL/EQH/EQL، ووسوم FVG',
+      descEn: 'Breakers, BSL/SSL/EQH/EQL pools & FVG labels',
+      icon: Sparkles,
+      accent: 'gold',
+    },
+    {
+      key: 'ote',
+      ar: 'نطاق التسعير و OTE',
+      en: 'Dealing Range & OTE',
+      descAr: 'مناطق العرض والطلب وخط التوازن 50% و0.705',
+      descEn: 'Premium/Discount bands, EQ 50% & 0.705 OTE',
+      icon: Crosshair,
+      accent: 'gold',
+    },
+    {
+      key: 'signals',
+      ar: 'إشارات القمم والقيعان + الأهداف',
+      en: 'Signals & Entry/SL/TP',
+      descAr: 'أيقونات الصفقات مع خطوط الدخول والوقف والأهداف',
+      descEn: 'Interactive signal badges & execution levels',
+      icon: Radar,
+      accent: 'bull',
+    },
+    {
+      key: 'ema',
+      ar: 'المتوسطات المتحركة (EMA)',
+      en: 'Moving Averages (EMA)',
+      descAr: 'خطوط 21 / 50 / 200 لتأكيد الاتجاه',
+      descEn: 'EMA 21 / 50 / 200 trend ribbon',
+      icon: TrendingUp,
+      accent: 'info',
+    },
+    {
+      key: 'sessions',
+      ar: 'جلسات التداول (Killzones)',
+      en: 'Session Killzones',
+      descAr: 'آسيا ولندن ونيويورك + قمة وقاع آسيا',
+      descEn: 'Asia, London & NY sessions + ASH/ASL',
+      icon: Clock,
+      accent: 'info',
+    },
+    {
+      key: 'cvd',
+      ar: 'أعمدة الدلتا (CVD)',
+      en: 'Delta Volume Histogram',
+      descAr: 'ضغط الشراء والبيع الصافي أسفل الشارت',
+      descEn: 'Net buy/sell delta histogram below price',
+      icon: BarChart3,
+      accent: 'bull',
+    },
+    {
+      key: 'volumeProfile',
+      ar: 'البروفايل الحجمي الجانبي',
+      en: 'Horizontal Volume Profile',
+      descAr: 'توزيع السيولة والحجم حسب مستويات السعر',
+      descEn: 'Price-level liquidity & volume distribution',
+      icon: Activity,
+      accent: 'info',
+    },
+    {
+      key: 'radarArcs',
+      ar: 'أقواس الرادار المرجعية',
+      en: 'Concentric Radar Arcs',
+      descAr: 'دوائر تركيز خفيفة خلف الصفقة النشطة',
+      descEn: 'Subtle focus arcs behind active signal',
+      icon: Layers,
+      accent: 'gold',
+    },
   ];
+  const activeOverlayCount = overlayRows.reduce((acc, r) => acc + (overlays[r.key] ? 1 : 0), 0);
 
   const appNavItems: Array<{ key: ActiveTab; label: string; icon: typeof TrendingUp }> = [
     { key: 'terminal', label: t.navTerminal, icon: TrendingUp },
@@ -244,8 +329,8 @@ export function IntelligenceDesk({
   };
 
   const asideLayoutClass = isOverlayMode
-    ? 'agq-shadow fixed inset-x-0 bottom-0 z-50 flex max-h-[76dvh] flex-col rounded-t-3xl border-t border-[var(--agq-border-strong)] bg-[var(--agq-card)] pb-[env(safe-area-inset-bottom)] lg:inset-x-auto lg:end-0 lg:top-0 lg:bottom-0 lg:h-full lg:max-h-none lg:w-[390px] lg:rounded-none lg:border-t-0 lg:border-s lg:pb-0'
-    : 'agq-shadow fixed inset-x-0 bottom-0 z-40 flex max-h-[74dvh] flex-col rounded-t-3xl border-t border-[var(--agq-border-strong)] bg-[var(--agq-card)] pb-[env(safe-area-inset-bottom)] lg:static lg:z-auto lg:h-full lg:max-h-none lg:w-[390px] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-s lg:border-[var(--agq-border)] lg:pb-0 lg:shadow-none';
+    ? 'agq-shadow fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col rounded-t-[28px] border-t border-[var(--agq-border-strong)] bg-[var(--agq-card)]/98 backdrop-blur-xl pb-[env(safe-area-inset-bottom)] lg:inset-x-auto lg:end-0 lg:top-0 lg:bottom-0 lg:h-full lg:max-h-none lg:w-[396px] lg:rounded-none lg:border-t-0 lg:border-s lg:pb-0'
+    : 'agq-shadow fixed inset-x-0 bottom-0 z-40 flex max-h-[80dvh] flex-col rounded-t-[28px] border-t border-[var(--agq-border-strong)] bg-[var(--agq-card)]/98 backdrop-blur-xl pb-[env(safe-area-inset-bottom)] lg:static lg:z-auto lg:h-full lg:max-h-none lg:w-[396px] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-s lg:border-[var(--agq-border)] lg:pb-0 lg:shadow-none';
 
   return (
     <>
@@ -253,7 +338,7 @@ export function IntelligenceDesk({
         type="button"
         aria-label="Close Intelligence Desk"
         onClick={onClose}
-        className={`fixed inset-0 bg-black/30 backdrop-blur-[1px] cursor-pointer ${
+        className={`fixed inset-0 bg-black/35 backdrop-blur-[2px] cursor-pointer transition-opacity ${
           isOverlayMode ? 'z-40' : 'z-30 lg:hidden'
         }`}
       />
@@ -261,40 +346,49 @@ export function IntelligenceDesk({
         className={asideLayoutClass}
         aria-label={lang === 'ar' ? 'مكتب الذكاء' : 'Intelligence Desk'}
       >
+        {/* Subtle top gold hairline accent */}
+        <div className="pointer-events-none h-[2px] w-full bg-gradient-to-r from-transparent via-[var(--agq-gold)]/55 to-transparent lg:hidden" />
+
         {/* Mobile drag handle */}
-        <div className="flex justify-center pt-2 lg:hidden">
-          <span className="h-1 w-10 rounded-full bg-[var(--agq-border-strong)]" />
+        <div className="flex justify-center pt-2 pb-0.5 lg:hidden">
+          <span className="h-1.5 w-11 rounded-full bg-[var(--agq-border-strong)]/90" />
         </div>
 
-        {/* Desk Header with consolidated Theme / Language / Signal Visibility / Close controls */}
-        <div className="flex items-center justify-between gap-1.5 border-b border-[var(--agq-border)] px-3 py-2 sm:px-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <BrandMark size={26} framed={false} />
-            <div className="flex items-baseline gap-1.5 min-w-0">
-              <h2 className="text-xs sm:text-sm font-bold text-[var(--agq-ink)] whitespace-nowrap">
+        {/* Executive Drawer Header */}
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 sm:px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)]/70">
+              <BrandMark size={24} framed={false} />
+            </div>
+            <div className="flex flex-col leading-tight min-w-0">
+              <h2 className="text-[13px] font-extrabold tracking-tight text-[var(--agq-ink)] truncate">
                 {lang === 'ar' ? 'مكتب الذكاء' : 'Intelligence Desk'}
               </h2>
-              <span className="hidden sm:inline text-[11px] font-mono tabular-nums text-[var(--agq-gold)] font-semibold">
-                • {formatPrice(livePrice, symbol)}
-              </span>
+              <div className="flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--agq-bull)]" />
+                <span className="font-semibold text-[var(--agq-muted)]">{symbol}</span>
+                <span className="font-bold text-[var(--agq-gold)]">{formatPrice(livePrice, symbol)}</span>
+              </div>
             </div>
           </div>
+
+          {/* Sleek Action Control Pill Group */}
           <div className="flex items-center gap-1 shrink-0">
             {onToggleEngineMode && (
               <button
                 type="button"
                 onClick={onToggleEngineMode}
-                className={`flex h-7.5 items-center gap-1 rounded-lg border px-2 text-[10px] font-bold transition-colors cursor-pointer ${
+                className={`flex h-8 items-center gap-1 rounded-xl border px-2.5 text-[10px] font-extrabold transition-all cursor-pointer ${
                   engineMode === 'IFCA'
                     ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                    : 'border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                    : 'border-[var(--agq-border)] bg-[var(--agq-surface)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
                 }`}
                 title={lang === 'ar' ? 'تبديل محرك الشارت (IFCA / الأساسي)' : 'Switch Chart Engine (IFCA / Baseline)'}
               >
                 <Scale className="h-3 w-3" />
-                <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
+                <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'أساسي' : 'BASE')}</span>
                 {ifcaCounts && (
-                  <span className="font-mono opacity-80">
+                  <span className="rounded-md bg-black/10 px-1 py-0.5 font-mono text-[9px] leading-none dark:bg-white/10">
                     {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
                   </span>
                 )}
@@ -303,29 +397,29 @@ export function IntelligenceDesk({
             <button
               type="button"
               onClick={onToggleLang}
-              className="flex h-7.5 items-center gap-1 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] px-1.5 text-[10px] font-bold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+              className="flex h-8 items-center gap-1 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)] px-2 text-[10px] font-bold text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] cursor-pointer"
               aria-label="Language"
               title={lang === 'ar' ? 'تغيير اللغة' : 'Switch Language'}
             >
-              <Globe className="h-3 w-3 text-[var(--agq-muted)]" />
+              <Globe className="h-3.5 w-3.5 text-[var(--agq-muted)]" />
               <span>{t.langSwitch}</span>
             </button>
             <button
               type="button"
               onClick={() => onToggleOverlay('signals')}
-              className={`flex h-7.5 w-7.5 items-center justify-center rounded-lg border cursor-pointer ${
+              className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
                 overlays.signals
-                  ? 'border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                  ? 'border-[var(--agq-border)] bg-[var(--agq-surface)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)]'
                   : 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
               }`}
               title={t.signalsOverlay}
             >
-              <EyeOff className="h-3.5 w-3.5" />
+              {overlays.signals ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="flex h-7.5 w-7.5 items-center justify-center rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--agq-border)] bg-[var(--agq-surface)] text-[var(--agq-muted)] transition-colors hover:border-[var(--agq-bear-border)] hover:bg-[var(--agq-bear-soft)] hover:text-[var(--agq-bear)] cursor-pointer"
               aria-label="Close"
             >
               <X className="h-4 w-4" />
@@ -333,60 +427,69 @@ export function IntelligenceDesk({
           </div>
         </div>
 
-        {/* Unified App Page Switcher Strip inside Intelligence Desk */}
-        <div className="grid grid-cols-4 gap-1 border-b border-[var(--agq-border)] bg-[var(--agq-surface)]/60 px-2.5 py-1.5">
-          {appNavItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => handleNavClick(item.key)}
-                className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[10.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'bg-[var(--agq-gold)] text-white shadow-xs'
-                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-card)] hover:text-[var(--agq-ink)]'
-                }`}
-              >
-                <Icon className="h-3 w-3 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+        {/* Navigation Section: Floating App Switcher Capsule + Elevated Sub-Tab Rail */}
+        <div className="flex flex-col gap-2 border-y border-[var(--agq-border)] bg-[var(--agq-surface)]/55 px-3 py-2.5">
+          {/* App Pages Capsule */}
+          <div className="grid grid-cols-4 gap-1 rounded-2xl border border-[var(--agq-border)] bg-[var(--agq-bg)]/85 p-1">
+            {appNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => handleNavClick(item.key)}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl px-1.5 py-1.5 text-[10.5px] font-bold transition-all whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-[var(--agq-gold)] text-white shadow-sm'
+                      : 'text-[var(--agq-muted)] hover:bg-[var(--agq-card)] hover:text-[var(--agq-ink)]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 5-Tab Elevated Icon Rail */}
+          <div className="grid grid-cols-5 gap-1">
+            {tabItems.map((item) => {
+              const Icon = item.icon;
+              const active = deskTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setDeskTab(item.key)}
+                  className={`relative flex flex-col items-center justify-center gap-1 rounded-xl border py-2 text-[10.5px] transition-all cursor-pointer ${
+                    active
+                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-card)] text-[var(--agq-gold)] font-extrabold shadow-xs'
+                      : 'border-transparent text-[var(--agq-muted)] font-semibold hover:bg-[var(--agq-card)]/60 hover:text-[var(--agq-ink)]'
+                  }`}
+                >
+                  <span
+                    className={`relative flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+                      active ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]' : ''
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {item.dot && (
+                      <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-[var(--agq-gold)] ring-2 ring-[var(--agq-card)]" />
+                    )}
+                  </span>
+                  <span className="truncate max-w-full px-0.5">{item.label}</span>
+                  {active && (
+                    <span className="absolute inset-x-3 bottom-0.5 h-[2px] rounded-full bg-[var(--agq-gold)]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* 5-Tab Segmented Icon Strip matching Screenshot 1 */}
-        <div className="grid grid-cols-5 border-b border-[var(--agq-border)] bg-[var(--agq-card)]">
-          {tabItems.map((item) => {
-          const Icon = item.icon;
-          const active = deskTab === item.key;
-          return (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => setDeskTab(item.key)}
-              className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[var(--agq-card-soft)] text-[var(--agq-gold)] font-semibold'
-                  : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-              }`}
-            >
-              <span className="relative">
-                <Icon className="h-4 w-4" />
-                {item.dot && (
-                  <span className="absolute -top-0.5 -end-1 h-2 w-2 rounded-full bg-[var(--agq-gold)]" />
-                )}
-              </span>
-              <span className="truncate">{item.label}</span>
-              {active && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--agq-gold)]" />}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-3.5">
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-4">
         {/* TAB 1: RADAR (Exact structure of Screenshot 1) */}
         {deskTab === 'radar' && (
           <div className="flex flex-col gap-3.5">
@@ -1006,37 +1109,70 @@ export function IntelligenceDesk({
           </div>
         )}
 
-        {/* TAB 4: CHART LAYERS */}
+        {/* TAB 4: CHART LAYERS — Executive Icon-Backed Interactive Cards */}
         {deskTab === 'layers' && (
-          <div className="flex flex-col divide-y divide-[var(--agq-border)]">
-            {overlayRows.map((row) => {
-              const on = overlays[row.key];
-              return (
-                <button
-                  key={row.key}
-                  type="button"
-                  onClick={() => onToggleOverlay(row.key)}
-                  className="flex items-center justify-between gap-3 py-3 text-start cursor-pointer"
-                >
-                  <span className="text-xs font-medium text-[var(--agq-ink)]">
-                    {lang === 'ar' ? row.ar : row.en}
-                  </span>
-                  <span
-                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
-                      on ? 'bg-[var(--agq-gold)]' : 'bg-[var(--agq-border-strong)]'
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[11px] font-bold text-[var(--agq-muted)]">
+                {lang === 'ar' ? 'طبقات الشارت الاحترافية' : 'Chart Visual Layers'}
+              </span>
+              <span className="rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[var(--agq-gold)]">
+                {activeOverlayCount}/{overlayRows.length} {lang === 'ar' ? 'مفعّلة' : 'ON'}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {overlayRows.map((row) => {
+                const Icon = row.icon;
+                const on = overlays[row.key];
+                const iconTone = !on
+                  ? 'border-[var(--agq-border)] bg-[var(--agq-surface)] text-[var(--agq-muted)]'
+                  : row.accent === 'bull'
+                    ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                    : row.accent === 'info'
+                      ? 'border-[var(--agq-info)]/35 bg-[var(--agq-info-soft)] text-[var(--agq-info)]'
+                      : 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]';
+                return (
+                  <button
+                    key={row.key}
+                    type="button"
+                    onClick={() => onToggleOverlay(row.key)}
+                    className={`group flex items-center justify-between gap-3 rounded-2xl border p-2.5 text-start transition-all cursor-pointer ${
+                      on
+                        ? 'border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)]/80 hover:border-[var(--agq-gold-border)]'
+                        : 'border-[var(--agq-border)] bg-[var(--agq-card)]/60 opacity-75 hover:opacity-100'
                     }`}
                   >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors ${iconTone}`}>
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-[11.5px] font-bold text-[var(--agq-ink)] truncate">
+                          {lang === 'ar' ? row.ar : row.en}
+                        </span>
+                        <span className="text-[10px] text-[var(--agq-muted)] truncate">
+                          {lang === 'ar' ? row.descAr : row.descEn}
+                        </span>
+                      </div>
+                    </div>
                     <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform mt-0.5 ${
+                      className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors ${
                         on
-                          ? (lang === 'ar' ? '-translate-x-4.5' : 'translate-x-4.5')
-                          : (lang === 'ar' ? '-translate-x-0.5' : 'translate-x-0.5')
+                          ? 'border-[var(--agq-gold)] bg-[var(--agq-gold)]'
+                          : 'border-[var(--agq-border-strong)] bg-[var(--agq-surface)]'
                       }`}
-                    />
-                  </span>
-                </button>
-              );
-            })}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all ${
+                          on ? 'end-0.5' : 'start-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 

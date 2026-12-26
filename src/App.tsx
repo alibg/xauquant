@@ -23,6 +23,7 @@ import { formatPrice, getDefaultSettings, playSniperTone } from './quant/format'
 import { annotateSnapshotWithIfca, runIfcaComparison } from './quant/ifcaEngine';
 import { buildMTFContext, getHigherTimeframes, summarizeHigherTimeframe } from './quant/mtf';
 import { runInSampleOptimizer } from './quant/optimizer';
+import { resolveSignalOutcome } from './quant/tradeMap';
 import { evaluateUnifiedBrain } from './quant/unifiedBrain';
 import type {
   ActiveTab,
@@ -46,7 +47,7 @@ import type {
 const EMPTY_TRADES: BacktestTrade[] = [];
 const LS_JOURNAL = 'agq_journal_v1';
 const LS_REPORTS = 'agq_reports_v1';
-const LS_SETTINGS = 'agq_settings_v2';
+const LS_SETTINGS = 'agq_settings_v3';
 const LS_LANG = 'agq_lang_v1';
 const LS_THEME = 'agq_theme_v1';
 const LS_ENGINE_MODE = 'agq_engine_mode_v1';
@@ -1023,20 +1024,23 @@ export default function App() {
         : null,
     [selectedSignal, backtest],
   );
-  const selectedTradeClosed = Boolean(selectedTrade && selectedTrade.exitReason !== 'OPEN');
-  const selectedTradeDate = selectedSignal
-    ? `${String(new Date(selectedSignal.time * 1000).getUTCMonth() + 1).padStart(2, '0')}/${String(
-        new Date(selectedSignal.time * 1000).getUTCDate(),
-      ).padStart(2, '0')}`
-    : '';
-  const selectedTradeStatus = selectedTradeClosed && selectedTrade
-    ? selectedTrade.exitReason === 'TP1+TP' || selectedTrade.exitReason === 'TP'
-      ? 'TP'
-      : selectedTrade.exitReason === 'TP1+TO'
-        ? 'TP1'
-        : selectedTrade.exitReason === 'TIMEOUT'
-          ? 'TO'
-          : selectedTrade.exitReason
+  const selectedOutcome = useMemo(
+    () =>
+      selectedSignal && displaySnapshot
+        ? resolveSignalOutcome(
+            selectedSignal,
+            displaySnapshot.candles,
+            selectedTrade,
+            currentSettings,
+            livePrice,
+          )
+        : null,
+    [selectedSignal, displaySnapshot, selectedTrade, currentSettings, livePrice],
+  );
+  const selectedTradeClosed = Boolean(selectedOutcome?.isClosed);
+  const selectedTradeStatus = selectedOutcome ? selectedOutcome.statusTag : '';
+  const selectedTradeRLabel = selectedOutcome
+    ? `${selectedOutcome.netR >= 0 ? '+' : ''}${selectedOutcome.netR.toFixed(1)}R`
     : '';
 
   const unifiedBrain = useMemo(
@@ -1112,7 +1116,7 @@ export default function App() {
       <header className="sticky top-0 z-40 shrink-0 border-b border-[var(--agq-border)] bg-[var(--agq-bg)]/95 backdrop-blur">
         <div className="flex h-11.5 items-center justify-between gap-1.5 px-2.5 sm:px-3 md:h-13 md:px-4">
           {/* Brand Mark + Live Asset Quote */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0" dir="ltr">
             <button
               type="button"
               onClick={() => setTab('terminal')}
@@ -1127,6 +1131,12 @@ export default function App() {
                 <span className="text-[var(--agq-gold)]">QUANT</span>
               </div>
               <div className="flex items-center gap-1 font-mono text-[10px] sm:text-[11px] tabular-nums">
+                <span
+                  className={`h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full shrink-0 ${
+                    dataset?.isLive ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
+                  }`}
+                  title={dataset?.isLive ? (wsConnected ? t.wsLive : t.pollingLive) : t.offlineSnapshot}
+                />
                 <span className="hidden md:inline font-semibold text-[var(--agq-muted)]">{symbol}</span>
                 <span
                   className={`font-bold ${
@@ -1135,12 +1145,6 @@ export default function App() {
                 >
                   {formatPrice(livePrice, symbol)}
                 </span>
-                <span
-                  className={`h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full shrink-0 ${
-                    dataset?.isLive ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
-                  }`}
-                  title={dataset?.isLive ? (wsConnected ? t.wsLive : t.pollingLive) : t.offlineSnapshot}
-                />
               </div>
             </div>
           </div>
@@ -1253,9 +1257,14 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setDeskOpen(true)}
+                    dir="ltr"
                     className={`hidden sm:inline-flex h-8 md:h-9 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-bold tabular-nums cursor-pointer ${
                       selectedTradeClosed
-                        ? 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                        ? selectedOutcome?.isWin
+                          ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                          : selectedOutcome?.exitReason === 'BE'
+                            ? 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                            : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
                         : sigIsLong
                           ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
                           : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
@@ -1264,22 +1273,26 @@ export default function App() {
                     <span
                       className={`h-1.5 w-1.5 rounded-full ${
                         selectedTradeClosed
-                          ? 'bg-[var(--agq-muted)]'
+                          ? selectedOutcome?.isWin
+                            ? 'bg-[var(--agq-bull)]'
+                            : selectedOutcome?.exitReason === 'BE'
+                              ? 'bg-[var(--agq-muted)]'
+                              : 'bg-[var(--agq-bear)]'
                           : sigIsLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
                       }`}
                     />
                     <span>{sigIsLong ? 'B1 ↑' : 'S1 ↓'}</span>
                     <span>
                       {selectedTradeClosed
-                        ? `${selectedTradeStatus} ${selectedTradeDate}`
-                        : `1:${selectedSignal.rr2.toFixed(1)}`}
+                        ? `${selectedTradeStatus} ${selectedTradeRLabel}`
+                        : `LIVE ${selectedTradeRLabel}`}
                     </span>
                   </button>
                 )}
               </>
             )}
 
-            <div className="flex items-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-surface)] p-0.5">
+            <div className="flex items-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-surface)] p-0.5" dir="ltr">
               {(['XAUUSD', 'BTCUSD'] as MarketSymbol[]).map((s) => (
                 <button
                   key={s}
@@ -1384,6 +1397,9 @@ export default function App() {
                     autoFitKey={autoFitKey}
                     jumpLatestKey={jumpLatestKey}
                     riskUsd={currentSettings.accountBalance * (currentSettings.riskPerTradePct / 100)}
+                    settings={currentSettings}
+                    livePrice={livePrice}
+                    isLiveFeed={Boolean(dataset?.isLive)}
                     engineMode={engineMode}
                     onToggleEngineMode={handleToggleEngineMode}
                     ifcaCounts={ifcaCounts}
