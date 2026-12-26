@@ -318,6 +318,8 @@ export default function App() {
   const datasetIsFallbackRef = useRef<boolean>(false);
   const fetchSeqRef = useRef<number>(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const clientMarketCacheRef = useRef<Map<string, { dataset: MarketDataset; cachedAt: number }>>(new Map());
+  const clientHtfCacheRef = useRef<Map<string, { candles: Candle[]; cachedAt: number }>>(new Map());
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedSignalId, setSelectedSignalId] = useState<string | null>(null);
@@ -439,23 +441,73 @@ export default function App() {
     const controller = new AbortController();
     fetchAbortRef.current = controller;
 
+    const primaryKey = `${sym}:${iv}:${limit}`;
+    const htfList = getHigherTimeframes(iv);
+    const htfLimit = Math.min(480, Math.max(260, Math.ceil(limit * 0.45)));
+    const freshPrimaryMs = iv === '1m' ? 12_000 : iv === '5m' ? 18_000 : 28_000;
+    const freshHtfMs = 45_000;
+    const now = Date.now();
+
+    const applyHtfFromCacheOrFetch = (
+      primaryData: MarketDataset,
+      htfFetched: Array<{ htf: Timeframe; data: MarketDataset | null }>,
+    ) => {
+      const htfMap: Partial<Record<Timeframe, Candle[]>> = {};
+      const summaries = htfList.map((htf) => {
+        const fetchedItem = htfFetched.find((x) => x.htf === htf)?.data ?? null;
+        if (fetchedItem?.candles?.length && !fetchedItem.isFallback) {
+          clientHtfCacheRef.current.set(`${sym}:${htf}`, { candles: fetchedItem.candles, cachedAt: Date.now() });
+        }
+        const cachedHtf = clientHtfCacheRef.current.get(`${sym}:${htf}`)?.candles;
+        const useFetched = Boolean(fetchedItem?.candles?.length) && (primaryData.isFallback || !fetchedItem?.isFallback);
+        const htfBars = useFetched && fetchedItem ? fetchedItem.candles : (cachedHtf ?? []);
+        if (htfBars.length > 0) htfMap[htf] = htfBars;
+        return summarizeHigherTimeframe(htf, htfBars);
+      });
+      setHtfCandles(htfMap);
+      setMtfContext(buildMTFContext(summaries));
+    };
+
+    // Zero-wait SWR instant paint when switching back to any previously loaded symbol/timeframe
+    const cachedPrimary = clientMarketCacheRef.current.get(primaryKey);
+    const hasInstantCache = Boolean(cachedPrimary && !cachedPrimary.dataset.isFallback);
+    if (cachedPrimary && hasInstantCache) {
+      datasetIsFallbackRef.current = Boolean(cachedPrimary.dataset.isFallback);
+      setDataset(cachedPrimary.dataset);
+      applyHtfFromCacheOrFetch(cachedPrimary.dataset, []);
+      setErrorMsg(null);
+      setLiveTick(null);
+      setLivePriceOverride(null);
+      if (now - cachedPrimary.cachedAt < freshPrimaryMs) {
+        setLoading(false);
+        return;
+      }
+      showSpinner = false;
+    }
+
     if (showSpinner) setLoading(true);
     setErrorMsg(null);
-    setLiveTick(null);
-    setLivePriceOverride(null);
+    if (!hasInstantCache) {
+      setLiveTick(null);
+      setLivePriceOverride(null);
+    }
     try {
-      const htfList = getHigherTimeframes(iv);
-      const htfLimit = Math.min(1200, Math.max(300, Math.ceil(limit * 0.6)));
-      const [primaryRes, ...htfResults] = await Promise.all([
+      const htfNeedFetch = htfList.filter((htf) => {
+        const hit = clientHtfCacheRef.current.get(`${sym}:${htf}`);
+        return !hit || now - hit.cachedAt > freshHtfMs;
+      });
+
+      const [primaryRes, ...htfResponses] = await Promise.all([
         fetch(`/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}&limit=${limit}`, {
           signal: controller.signal,
         }),
-        ...htfList.map((htf) =>
+        ...htfNeedFetch.map((htf) =>
           fetch(`/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(htf)}&limit=${htfLimit}`, {
             signal: controller.signal,
           })
             .then((r) => (r.ok ? (r.json() as Promise<MarketDataset>) : null))
-            .catch(() => null),
+            .then((data) => ({ htf, data }))
+            .catch(() => ({ htf, data: null as MarketDataset | null })),
         ),
       ]);
 
@@ -474,22 +526,43 @@ export default function App() {
           data = directLive;
         }
       }
+
+      if (!data.isFallback) {
+        clientMarketCacheRef.current.set(primaryKey, { dataset: data, cachedAt: Date.now() });
+        if (clientMarketCacheRef.current.size > 24) {
+          const oldest = clientMarketCacheRef.current.keys().next().value;
+          if (oldest) clientMarketCacheRef.current.delete(oldest);
+        }
+        if (data.candles.length >= 120) {
+          clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
+        }
+      }
+
       datasetIsFallbackRef.current = Boolean(data.isFallback);
       setDataset(data);
+      applyHtfFromCacheOrFetch(data, htfResponses);
 
-      const htfMap: Partial<Record<Timeframe, Candle[]>> = {};
-      const summaries = htfList.map((htf, idx) => {
-        const htfData = htfResults[idx];
-        const useHtf = Boolean(htfData?.candles?.length) && (data.isFallback || !htfData?.isFallback);
-        const htfBars = useHtf && htfData ? htfData.candles : [];
-        if (htfBars.length > 0) htfMap[htf] = htfBars;
-        return summarizeHigherTimeframe(htf, htfBars);
-      });
-      setHtfCandles(htfMap);
-      setMtfContext(buildMTFContext(summaries));
+      // Silently warm-prefetch opposite asset so XAU <-> BTC toggle becomes 0ms instant
+      const otherSym: MarketSymbol = sym === 'XAUUSD' ? 'BTCUSD' : 'XAUUSD';
+      const otherKey = `${otherSym}:${iv}:${limit}`;
+      if (!clientMarketCacheRef.current.has(otherKey)) {
+        window.setTimeout(() => {
+          if (controller.signal.aborted || clientMarketCacheRef.current.has(otherKey)) return;
+          void fetch(`/api/market/candles?symbol=${otherSym}&interval=${iv}&limit=${limit}`)
+            .then((r) => (r.ok ? (r.json() as Promise<MarketDataset>) : null))
+            .then((warmData) => {
+              if (warmData && !warmData.isFallback && warmData.candles?.length) {
+                clientMarketCacheRef.current.set(otherKey, { dataset: warmData, cachedAt: Date.now() });
+              }
+            })
+            .catch(() => {});
+        }, 650);
+      }
     } catch (err) {
       if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
-      setErrorMsg(err instanceof Error ? err.message : 'Network error');
+      if (!hasInstantCache) {
+        setErrorMsg(err instanceof Error ? err.message : 'Network error');
+      }
     } finally {
       if (showSpinner && seq === fetchSeqRef.current) setLoading(false);
     }
@@ -517,6 +590,9 @@ export default function App() {
 
     let closed = false;
     let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let reconnectAttempt = 0;
+    let lastHeaderPriceMs = 0;
     pendingTickRef.current = null;
     const tickFlushTimer = window.setInterval(() => {
       if (closed || !pendingTickRef.current) return;
@@ -526,8 +602,12 @@ export default function App() {
       if (datasetIsFallbackRef.current) return;
       if (ref && ref.symbol === 'BTCUSD' && !isPriceCompatible(tick.close, ref.candle.close)) return;
       setLiveTick(tick);
-      setLivePriceOverride(tick.close);
-    }, 250);
+      const nowMs = Date.now();
+      if (nowMs - lastHeaderPriceMs >= 380) {
+        lastHeaderPriceMs = nowMs;
+        setLivePriceOverride(tick.close);
+      }
+    }, 100);
     const flushTimer = window.setInterval(() => {
       if (closed || !orderflowRef.current.dirty) return;
       orderflowRef.current.dirty = false;
@@ -554,109 +634,127 @@ export default function App() {
         tradeCount: recent.length,
         updatedAt: nowMs,
       });
-    }, 2500);
+    }, 2200);
 
-    try {
-      const streams = `btcusdt@kline_${interval}/btcusdt@depth20@1000ms/btcusdt@aggTrade`;
-      ws = new WebSocket(`wss://data-stream.binance.vision/stream?streams=${streams}`);
-      ws.onopen = () => {
-        if (!closed) setWsConnected(true);
-      };
-      ws.onmessage = (event) => {
-        try {
-          const envelope = JSON.parse(String(event.data)) as {
-            stream?: string;
-            data?: {
-              k?: { t: number; o: string; h: string; l: string; c: string; v: string; x?: boolean };
-              bids?: Array<[string, string]>;
-              asks?: Array<[string, string]>;
-              p?: string;
-              q?: string;
-              m?: boolean;
-              T?: number;
+    const connectWs = () => {
+      if (closed) return;
+      try {
+        const streams = `btcusdt@kline_${interval}/btcusdt@depth20@1000ms/btcusdt@aggTrade`;
+        ws = new WebSocket(`wss://data-stream.binance.vision/stream?streams=${streams}`);
+        ws.onopen = () => {
+          reconnectAttempt = 0;
+          if (!closed) setWsConnected(true);
+        };
+        ws.onmessage = (event) => {
+          try {
+            const envelope = JSON.parse(String(event.data)) as {
+              stream?: string;
+              data?: {
+                k?: { t: number; o: string; h: string; l: string; c: string; v: string; x?: boolean };
+                bids?: Array<[string, string]>;
+                asks?: Array<[string, string]>;
+                p?: string;
+                q?: string;
+                m?: boolean;
+                T?: number;
+              };
             };
-          };
-          const stream = envelope.stream ?? '';
-          const payload = envelope.data ?? (envelope as unknown as typeof envelope.data);
-          if (!payload) return;
+            const stream = envelope.stream ?? '';
+            const payload = envelope.data ?? (envelope as unknown as typeof envelope.data);
+            if (!payload) return;
 
-          if (stream.includes('@depth20') || (Array.isArray(payload.bids) && Array.isArray(payload.asks))) {
-            let bidSum = 0;
-            let askSum = 0;
-            for (const [p, q] of payload.bids ?? []) {
-              const val = Number(p) * Number(q);
-              if (Number.isFinite(val) && val > 0) bidSum += val;
-            }
-            for (const [p, q] of payload.asks ?? []) {
-              const val = Number(p) * Number(q);
-              if (Number.isFinite(val) && val > 0) askSum += val;
-            }
-            const denom = Math.max(1, bidSum + askSum);
-            orderflowRef.current.topBidUsd = bidSum;
-            orderflowRef.current.topAskUsd = askSum;
-            orderflowRef.current.bidAskImbalancePct = ((bidSum - askSum) / denom) * 100;
-            orderflowRef.current.dirty = true;
-            return;
-          }
-
-          if (stream.includes('@aggTrade') && payload.p && payload.q) {
-            const usd = Number(payload.p) * Number(payload.q);
-            if (Number.isFinite(usd) && usd > 0) {
-              const arr = orderflowRef.current.trades;
-              arr.push({
-                ts: typeof payload.T === 'number' ? payload.T : Date.now(),
-                usd,
-                isBuy: payload.m === false,
-              });
-              if (arr.length > 600) {
-                arr.splice(0, arr.length - 600);
+            if (stream.includes('@depth20') || (Array.isArray(payload.bids) && Array.isArray(payload.asks))) {
+              let bidSum = 0;
+              let askSum = 0;
+              for (const [p, q] of payload.bids ?? []) {
+                const val = Number(p) * Number(q);
+                if (Number.isFinite(val) && val > 0) bidSum += val;
               }
+              for (const [p, q] of payload.asks ?? []) {
+                const val = Number(p) * Number(q);
+                if (Number.isFinite(val) && val > 0) askSum += val;
+              }
+              const denom = Math.max(1, bidSum + askSum);
+              orderflowRef.current.topBidUsd = bidSum;
+              orderflowRef.current.topAskUsd = askSum;
+              orderflowRef.current.bidAskImbalancePct = ((bidSum - askSum) / denom) * 100;
               orderflowRef.current.dirty = true;
+              return;
             }
-            return;
+
+            if (stream.includes('@aggTrade') && payload.p && payload.q) {
+              const usd = Number(payload.p) * Number(payload.q);
+              if (Number.isFinite(usd) && usd > 0) {
+                const arr = orderflowRef.current.trades;
+                arr.push({
+                  ts: typeof payload.T === 'number' ? payload.T : Date.now(),
+                  usd,
+                  isBuy: payload.m === false,
+                });
+                if (arr.length > 600) {
+                  arr.splice(0, arr.length - 600);
+                }
+                orderflowRef.current.dirty = true;
+              }
+              return;
+            }
+
+            const k = payload.k;
+            if (!k) return;
+            const tSec = Math.floor(k.t / 1000);
+            const open = Number(k.o);
+            const high = Number(k.h);
+            const low = Number(k.l);
+            const close = Number(k.c);
+            const volume = Number(k.v);
+            if (!Number.isFinite(close) || close <= 0) return;
+
+            pendingTickRef.current = { time: tSec, open, high, low, close, volume };
+
+            if (k.x) {
+              setDataset((prev) => {
+                if (!prev || prev.isFallback || prev.symbol !== 'BTCUSD' || prev.interval !== interval) return prev;
+                const last = prev.candles[prev.candles.length - 1];
+                if (last && !isPriceCompatible(close, last.close)) return prev;
+                const candles = [...prev.candles];
+                const incoming = { time: tSec, open, high, low, close, volume };
+                if (last && last.time === tSec) candles[candles.length - 1] = incoming;
+                else if (!last || tSec > last.time) candles.push(incoming);
+                const next = { ...prev, candles, spotPrice: close, isLive: true };
+                clientMarketCacheRef.current.set(`${prev.symbol}:${prev.interval}:${candles.length}`, {
+                  dataset: next,
+                  cachedAt: Date.now(),
+                });
+                return next;
+              });
+            }
+          } catch {
+            // ignore malformed WS frames
           }
-
-          const k = payload.k;
-          if (!k) return;
-          const tSec = Math.floor(k.t / 1000);
-          const open = Number(k.o);
-          const high = Number(k.h);
-          const low = Number(k.l);
-          const close = Number(k.c);
-          const volume = Number(k.v);
-          if (!Number.isFinite(close) || close <= 0) return;
-
-          pendingTickRef.current = { time: tSec, open, high, low, close, volume };
-
-          if (k.x) {
-            setDataset((prev) => {
-              if (!prev || prev.isFallback || prev.symbol !== 'BTCUSD' || prev.interval !== interval) return prev;
-              const last = prev.candles[prev.candles.length - 1];
-              if (last && !isPriceCompatible(close, last.close)) return prev;
-              const candles = [...prev.candles];
-              const incoming = { time: tSec, open, high, low, close, volume };
-              if (last && last.time === tSec) candles[candles.length - 1] = incoming;
-              else if (!last || tSec > last.time) candles.push(incoming);
-              return { ...prev, candles, spotPrice: close, isLive: true };
-            });
+        };
+        ws.onerror = () => {
+          if (!closed) setWsConnected(false);
+        };
+        ws.onclose = () => {
+          if (closed) return;
+          setWsConnected(false);
+          if (reconnectAttempt < 4) {
+            const delay = 1400 * Math.pow(2, reconnectAttempt);
+            reconnectAttempt += 1;
+            reconnectTimer = window.setTimeout(connectWs, delay);
           }
-        } catch {
-          // ignore malformed WS frames
-        }
-      };
-      ws.onerror = () => {
-        if (!closed) setWsConnected(false);
-      };
-      ws.onclose = () => {
-        if (!closed) setWsConnected(false);
-      };
-    } catch {
-      setWsConnected(false);
-    }
+        };
+      } catch {
+        setWsConnected(false);
+      }
+    };
+
+    connectWs();
 
     return () => {
       closed = true;
       pendingTickRef.current = null;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       window.clearInterval(tickFlushTimer);
       window.clearInterval(flushTimer);
       setWsConnected(false);
@@ -681,13 +779,18 @@ export default function App() {
 
   useEffect(() => {
     if (tab !== 'terminal' || wsConnected) return;
-    const timer = window.setInterval(async () => {
-      if (datasetIsFallbackRef.current) return;
+    let active = true;
+    let inFlight = false;
+
+    const pollQuote = async () => {
+      if (!active || inFlight || datasetIsFallbackRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      inFlight = true;
       try {
         const res = await fetch(`/api/market/quote?symbol=${encodeURIComponent(symbol)}`);
-        if (!res.ok) return;
+        if (!res.ok || !active) return;
         const q = (await res.json()) as { symbol: MarketSymbol; price: number; isLive: boolean };
-        if (!q.isLive || !Number.isFinite(q.price) || q.symbol !== symbol) return;
+        if (!active || !q.isLive || !Number.isFinite(q.price) || q.symbol !== symbol) return;
         const ref = lastCandleRef.current;
         if (ref && ref.symbol === symbol && !isPriceCompatible(q.price, ref.candle.close)) return;
         setLivePriceOverride(q.price);
@@ -704,9 +807,26 @@ export default function App() {
         }
       } catch {
         // Silent background tick error
+      } finally {
+        inFlight = false;
       }
-    }, 6000);
-    return () => window.clearInterval(timer);
+    };
+
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void pollQuote();
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void pollQuote();
+    }, 1500);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [symbol, tab, wsConnected]);
 
   const computed = useMemo(() => {
@@ -798,18 +918,29 @@ export default function App() {
   const runRadarScan = useCallback(async () => {
     setRadarScanning(true);
     try {
-      // Pre-fetch shared higher timeframes once per symbol so Radar matches Terminal MTF + IFCA identically
+      // Reuse fresh client-cached HTF candles first so Radar completes near-instantly
       const htfBySymbol: Record<MarketSymbol, Partial<Record<Timeframe, Candle[]>>> = {
         XAUUSD: {},
         BTCUSD: {},
       };
+      const nowRadar = Date.now();
       await Promise.allSettled(
         (['XAUUSD', 'BTCUSD'] as const).flatMap((sym) =>
           (['1h', '4h', '1d'] as const).map(async (iv) => {
-            const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=600`);
+            const cached = clientHtfCacheRef.current.get(`${sym}:${iv}`);
+            if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
+              htfBySymbol[sym][iv] = cached.candles;
+              return;
+            }
+            const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=480`);
             if (!res.ok) return;
             const data = (await res.json()) as MarketDataset;
-            htfBySymbol[sym][iv] = data.candles;
+            if (data.candles?.length) {
+              htfBySymbol[sym][iv] = data.candles;
+              if (!data.isFallback) {
+                clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
+              }
+            }
           }),
         ),
       );
@@ -823,13 +954,18 @@ export default function App() {
           let isLive = true;
 
           if (!candles || candles.length < 120) {
-            const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=600`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = (await res.json()) as MarketDataset;
-            candles = data.candles;
-            spotPrice = data.spotPrice;
-            source = data.source;
-            isLive = data.isLive;
+            const cached15m = clientHtfCacheRef.current.get(`${sym}:${iv}`);
+            if (cached15m && nowRadar - cached15m.cachedAt < 45_000 && cached15m.candles.length >= 120) {
+              candles = cached15m.candles;
+            } else {
+              const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=480`);
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const data = (await res.json()) as MarketDataset;
+              candles = data.candles;
+              spotPrice = data.spotPrice;
+              source = data.source;
+              isLive = data.isLive;
+            }
           }
 
           const s = settingsBySymbol[sym];

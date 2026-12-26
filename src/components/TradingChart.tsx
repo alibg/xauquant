@@ -74,6 +74,11 @@ function formatShortTradeDate(unixSeconds: number): string {
   return `${mm}/${dd}`;
 }
 
+const VP_BULL_BINS = new Float64Array(26);
+const VP_BEAR_BINS = new Float64Array(26);
+const VP_Y_TOPS = new Float64Array(26);
+const VP_Y_HEIGHTS = new Float64Array(26);
+
 interface Rect {
   x: number;
   y: number;
@@ -402,8 +407,31 @@ export const TradingChart = memo(function TradingChart({
   inspectedSignalIdRef.current = inspectedSignalId;
   inspectedAnnotationRef.current = inspectedAnnotation;
 
-  const outcomeBySignalId = useMemo(() => {
+  const baseClosedOutcomes = useMemo(() => {
     if (!snapshot) return new Map<string, ResolvedTradeOutcome>();
+    return buildSignalOutcomeMap(
+      snapshot.signals,
+      snapshot.candles,
+      trades,
+      settings,
+      null,
+      candleTimeToIdxRef.current,
+    );
+  }, [snapshot?.signals, snapshot?.candles, trades, settings]);
+
+  const hasOpenSignal = useMemo(() => {
+    for (const oc of baseClosedOutcomes.values()) {
+      if (!oc.isClosed) return true;
+    }
+    return false;
+  }, [baseClosedOutcomes]);
+  const hasOpenSignalRef = useRef<boolean>(false);
+  hasOpenSignalRef.current = hasOpenSignal;
+
+  const outcomeBySignalId = useMemo(() => {
+    if (!snapshot || !hasOpenSignal || livePrice === null || livePrice === undefined) {
+      return baseClosedOutcomes;
+    }
     return buildSignalOutcomeMap(
       snapshot.signals,
       snapshot.candles,
@@ -412,7 +440,7 @@ export const TradingChart = memo(function TradingChart({
       livePrice,
       candleTimeToIdxRef.current,
     );
-  }, [snapshot?.signals, snapshot?.candles, trades, settings, livePrice]);
+  }, [baseClosedOutcomes, hasOpenSignal, snapshot?.signals, snapshot?.candles, trades, settings, livePrice]);
   outcomeBySignalIdRef.current = outcomeBySignalId;
 
   const scheduleOverlayDraw = () => {
@@ -716,7 +744,7 @@ export const TradingChart = memo(function TradingChart({
       ctx.restore();
     }
 
-    // 0b. Right-Edge Horizontal Volume Profile across visible bars
+    // 0b. Right-Edge Horizontal Volume Profile across visible bars (zero-allocation typed buffers + batched fills)
     if (ov.volumeProfile && maxIdx > minIdx) {
       let minP = Infinity;
       let maxP = -Infinity;
@@ -728,8 +756,10 @@ export const TradingChart = memo(function TradingChart({
       if (Number.isFinite(minP) && Number.isFinite(maxP) && maxP > minP) {
         const bins = 26;
         const step = (maxP - minP) / bins;
-        const bullVol = new Array<number>(bins).fill(0);
-        const bearVol = new Array<number>(bins).fill(0);
+        const bullVol = VP_BULL_BINS;
+        const bearVol = VP_BEAR_BINS;
+        bullVol.fill(0);
+        bearVol.fill(0);
         for (let i = minIdx; i <= maxIdx; i++) {
           const b = snap.candles[i];
           const mid = (b.high + b.low + b.close) / 3;
@@ -743,23 +773,42 @@ export const TradingChart = memo(function TradingChart({
           if (total > maxVol) maxVol = total;
         }
         const maxBarW = Math.min(68, plotRight * 0.16);
+        const yTops = VP_Y_TOPS;
+        const yHeights = VP_Y_HEIGHTS;
         for (let k = 0; k < bins; k++) {
-          const total = bullVol[k] + bearVol[k];
-          if (total <= 0) continue;
-          const pTop = minP + (k + 1) * step;
-          const pBot = minP + k * step;
-          const y1 = series.priceToCoordinate(pTop);
-          const y2 = series.priceToCoordinate(pBot);
-          if (y1 === null || y2 === null) continue;
-          const barH = Math.max(2, Math.abs(y2 - y1) - 1);
+          if (bullVol[k] + bearVol[k] <= 0) {
+            yHeights[k] = 0;
+            continue;
+          }
+          const y1 = series.priceToCoordinate(minP + (k + 1) * step);
+          const y2 = series.priceToCoordinate(minP + k * step);
+          if (y1 === null || y2 === null) {
+            yHeights[k] = 0;
+            continue;
+          }
+          yTops[k] = Math.min(y1, y2);
+          yHeights[k] = Math.max(2, Math.abs(y2 - y1) - 1);
+        }
+        ctx.fillStyle = isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(14, 143, 100, 0.16)';
+        ctx.beginPath();
+        for (let k = 0; k < bins; k++) {
+          const h = yHeights[k];
+          if (h <= 0 || bullVol[k] <= 0) continue;
           const wBull = (bullVol[k] / maxVol) * maxBarW;
           const wBear = (bearVol[k] / maxVol) * maxBarW;
-          const y = Math.min(y1, y2);
-          ctx.fillStyle = isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(14, 143, 100, 0.16)';
-          ctx.fillRect(plotRight - wBull - wBear, y, wBull, barH);
-          ctx.fillStyle = isDark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(201, 50, 50, 0.16)';
-          ctx.fillRect(plotRight - wBear, y, wBear, barH);
+          ctx.rect(plotRight - wBull - wBear, yTops[k], wBull, h);
         }
+        ctx.fill();
+
+        ctx.fillStyle = isDark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(201, 50, 50, 0.16)';
+        ctx.beginPath();
+        for (let k = 0; k < bins; k++) {
+          const h = yHeights[k];
+          if (h <= 0 || bearVol[k] <= 0) continue;
+          const wBear = (bearVol[k] / maxVol) * maxBarW;
+          ctx.rect(plotRight - wBear, yTops[k], wBear, h);
+        }
+        ctx.fill();
       }
     }
 
@@ -2464,10 +2513,17 @@ export const TradingChart = memo(function TradingChart({
     }
   }, [snapshot?.signals, overlays.signals, selectedSignal?.id, theme]);
 
-  // 3) Cheap canvas overlay redraw for visual/selection state updates
+  // 3) Cheap canvas overlay redraw for structural/selection state updates
   useEffect(() => {
     scheduleOverlayDraw();
-  }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode, livePrice]);
+  }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode]);
+
+  // Only redraw overlay on livePrice ticks if an OPEN trade trajectory / live R mark needs updating
+  useEffect(() => {
+    if (hasOpenSignalRef.current) {
+      scheduleOverlayDraw();
+    }
+  }, [livePrice]);
 
   // Auto-fit & Jump-to-Latest imperative actions from Intelligence Desk
   useEffect(() => {

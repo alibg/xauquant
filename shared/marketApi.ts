@@ -46,6 +46,8 @@ const VALID_INTERVALS = new Set<IntervalKey>(['1m', '5m', '15m', '1h', '4h', '1d
 
 const candlesCache = new Map<string, CacheEntry<CandlesPayload>>();
 const quoteCache = new Map<string, CacheEntry<QuotePayload>>();
+const inFlightCandles = new Map<string, Promise<{ status: number; body: CandlesPayload | { error: string }; cacheSeconds: number }>>();
+const inFlightQuotes = new Map<string, Promise<{ status: number; body: QuotePayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
 
 function pruneCache<T>(cache: Map<string, CacheEntry<T>>, maxEntries = 60): void {
   const now = Date.now();
@@ -306,7 +308,7 @@ async function fetchBinanceKlines(
         const batchSize = Math.min(1000, target - collected.length);
         const endParam = endTime !== undefined ? `&endTime=${endTime}` : '';
         const url = `${host.base}?symbol=${pair}&interval=${interval}&limit=${batchSize}${endParam}`;
-        const json = await fetchJsonWithTimeout(url, 6000);
+        const json = await fetchJsonWithTimeout(url, 3200);
         if (!Array.isArray(json) || json.length === 0) break;
 
         const batch: RawCandle[] = json.map((row: unknown) => {
@@ -375,7 +377,7 @@ async function fetchBybitBtcCandles(
   const bybitIv = BYBIT_INTERVAL[interval];
   const reqLimit = Math.min(1000, Math.max(120, limit));
   const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=BTCUSDT&interval=${bybitIv}&limit=${reqLimit}`;
-  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+  const json = (await fetchJsonWithTimeout(url, 3500)) as {
     result?: { list?: string[][] };
   };
   const list = json?.result?.list;
@@ -402,7 +404,7 @@ async function fetchOkxBtcCandles(
   const bar = OKX_BAR[interval];
   const reqLimit = Math.min(300, Math.max(120, limit));
   const url = `https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=${encodeURIComponent(bar)}&limit=${reqLimit}`;
-  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+  const json = (await fetchJsonWithTimeout(url, 3500)) as {
     data?: string[][];
   };
   const list = json?.data;
@@ -428,7 +430,7 @@ async function fetchKrakenBtcCandles(
 ): Promise<{ candles: RawCandle[]; source: string }> {
   const iv = KRAKEN_INTERVAL[interval];
   const url = `https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=${iv}`;
-  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+  const json = (await fetchJsonWithTimeout(url, 3500)) as {
     result?: Record<string, unknown>;
   };
   const result = json?.result;
@@ -456,7 +458,7 @@ async function fetchBitstampBtcCandles(
   const step = INTERVAL_SECONDS[interval];
   const reqLimit = Math.min(1000, Math.max(120, limit));
   const url = `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=${step}&limit=${reqLimit}`;
-  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+  const json = (await fetchJsonWithTimeout(url, 3500)) as {
     data?: { ohlc?: Array<{ timestamp: string; open: string; high: string; low: string; close: string; volume: string }> };
   };
   const rows = json?.data?.ohlc;
@@ -486,11 +488,11 @@ async function fetchCoinbaseBtcCandles(
   let end = Math.floor(Date.now() / 1000);
   let pages = 0;
 
-  while (collected.length < target && pages < 4) {
+  while (collected.length < target && pages < 3) {
     const chunkBars = Math.min(300, target - collected.length);
     const start = end - gran * chunkBars;
     const url = `https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=${gran}&start=${start}&end=${end}`;
-    const json = await fetchJsonWithTimeout(url, 6000);
+    const json = await fetchJsonWithTimeout(url, 3800);
     if (!Array.isArray(json) || json.length === 0) break;
 
     const batch: RawCandle[] = json.map((row: unknown) => {
@@ -523,14 +525,14 @@ async function fetchCoinbaseBtcCandles(
 async function fetchGoldSpotPrice(): Promise<{ price: number; source: string } | null> {
   const checks: Array<Promise<{ price: number; source: string }>> = [
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://api.gold-api.com/price/XAU', 3500)) as { price?: number };
+      const json = (await fetchJsonWithTimeout('https://api.gold-api.com/price/XAU', 2200)) as { price?: number };
       if (typeof json?.price === 'number' && Number.isFinite(json.price) && json.price > 1000) {
         return { price: json.price, source: 'Gold-API Spot (XAU)' };
       }
       throw new Error('Invalid Gold-API price');
     })(),
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://api.metalcharts.org/v1/gold', 3500)) as {
+      const json = (await fetchJsonWithTimeout('https://api.metalcharts.org/v1/gold', 2200)) as {
         price?: number;
         stale?: boolean;
       };
@@ -540,7 +542,7 @@ async function fetchGoldSpotPrice(): Promise<{ price: number; source: string } |
       throw new Error('Invalid MetalCharts price');
     })(),
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://xaus.com/api/v1/spot', 3500)) as { spot_usd_oz?: number };
+      const json = (await fetchJsonWithTimeout('https://xaus.com/api/v1/spot', 2200)) as { spot_usd_oz?: number };
       if (typeof json?.spot_usd_oz === 'number' && Number.isFinite(json.spot_usd_oz) && json.spot_usd_oz > 1000) {
         return { price: json.spot_usd_oz, source: 'XAUS Spot (XAU)' };
       }
@@ -561,7 +563,7 @@ async function fetchYahooGoldFutures(
 ): Promise<{ candles: RawCandle[]; source: string }> {
   const cfg = YAHOO_CONFIG[interval];
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=${cfg.interval}&range=${cfg.range}&includePrePost=false`;
-  const json = (await fetchJsonWithTimeout(url, 6000, {
+  const json = (await fetchJsonWithTimeout(url, 3800, {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
   })) as {
     chart?: {
@@ -750,157 +752,172 @@ export async function handleCandlesRequest(
 
   const cached = candlesCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return { status: 200, body: cached.data, cacheSeconds: cached.data.isFallback ? 0 : 5 };
+    return { status: 200, body: cached.data, cacheSeconds: cached.data.isFallback ? 0 : 4 };
   }
 
-  try {
-    let payload: CandlesPayload | null = null;
-    let usedTwelveData = false;
+  const existingFlight = inFlightCandles.get(cacheKey);
+  if (existingFlight) return existingFlight;
 
-    if (symbolRaw === 'BTCUSD') {
-      const providers: Array<() => Promise<{ candles: RawCandle[]; source: string }>> = [
-        () => fetchBinanceKlines('BTCUSDT', intervalRaw, limit),
-        ...(tdKey
-          ? [async () => {
-              const tdData = await fetchTwelveDataCandles('BTCUSD', intervalRaw, limit, tdKey);
-              usedTwelveData = true;
-              return tdData;
-            }]
-          : []),
-        () => fetchBybitBtcCandles(intervalRaw, limit),
-        () => fetchKrakenBtcCandles(intervalRaw, limit),
-        () => fetchOkxBtcCandles(intervalRaw, limit),
-        () => fetchBitstampBtcCandles(intervalRaw, limit),
-        () => fetchCoinbaseBtcCandles(intervalRaw, limit),
-      ];
-      let lastErr: unknown = null;
-      for (const load of providers) {
-        try {
-          const resData = await load();
-          const last = resData.candles[resData.candles.length - 1];
-          payload = {
+  const flight = (async () => {
+    try {
+      let payload: CandlesPayload | null = null;
+      let usedTwelveData = false;
+
+      if (symbolRaw === 'BTCUSD') {
+        const makePayload = (candles: RawCandle[], source: string): CandlesPayload => {
+          const last = candles[candles.length - 1];
+          return {
             symbol: 'BTCUSD',
             interval: intervalRaw,
-            candles: resData.candles,
-            source: resData.source,
+            candles,
+            source,
             spotPrice: last?.close ?? null,
             basisCalibrated: false,
             isLive: true,
             isFallback: false,
-            change24hPct: compute24hChange(resData.candles, intervalRaw),
+            change24hPct: compute24hChange(candles, intervalRaw),
             fetchedAt: new Date().toISOString(),
           };
-          break;
-        } catch (err) {
-          lastErr = err;
-        }
-      }
-      if (!payload) {
-        throw lastErr ?? new Error('All BTC feeds unavailable');
-      }
-    } else {
-      // XAUUSD: Prefer Twelve Data real spot OHLC when TWELVEDATA_API_KEY is configured
-      if (tdKey) {
+        };
+
         try {
-          const tdData = await fetchTwelveDataCandles('XAUUSD', intervalRaw, limit, tdKey);
-          const last = tdData.candles[tdData.candles.length - 1];
-          usedTwelveData = true;
-          payload = {
-            symbol: 'XAUUSD',
-            interval: intervalRaw,
-            candles: tdData.candles,
-            source: tdData.source,
-            spotPrice: last?.close ?? null,
-            basisCalibrated: false,
-            isLive: true,
-            isFallback: false,
-            change24hPct: compute24hChange(tdData.candles, intervalRaw),
-            fetchedAt: new Date().toISOString(),
-          };
+          const bin = await fetchBinanceKlines('BTCUSDT', intervalRaw, limit);
+          payload = makePayload(bin.candles, bin.source);
         } catch {
-          // Graceful fallback to Yahoo GC=F / Gold-API Spot if key invalid or rate-limited
-        }
-      }
-
-      if (!payload) {
-        const [spotResult, candleResult] = await Promise.all([
-          fetchGoldSpotPrice(),
-          (async () => {
+          if (tdKey) {
             try {
-              return await fetchYahooGoldFutures(intervalRaw, limit);
+              const tdData = await fetchTwelveDataCandles('BTCUSD', intervalRaw, limit, tdKey);
+              usedTwelveData = true;
+              payload = makePayload(tdData.candles, tdData.source);
             } catch {
-              return await fetchBinanceKlines('PAXGUSDT', intervalRaw, limit);
+              // continue to exchange race
             }
-          })(),
-        ]);
-
-        let finalCandles = candleResult.candles;
-        let basisCalibrated = false;
-        let sourceLabel = candleResult.source;
-
-        if (spotResult) {
-          const calibrated = calibrateCandlesToSpot(finalCandles, spotResult.price);
-          if (calibrated.applied) {
-            finalCandles = calibrated.candles;
-            basisCalibrated = true;
-            sourceLabel = `${candleResult.source} → ${spotResult.source}`;
+          }
+          if (!payload) {
+            try {
+              const fastAlt = await Promise.any([
+                fetchBybitBtcCandles(intervalRaw, limit),
+                fetchOkxBtcCandles(intervalRaw, limit),
+              ]);
+              payload = makePayload(fastAlt.candles, fastAlt.source);
+            } catch {
+              const backupAlt = await Promise.any([
+                fetchKrakenBtcCandles(intervalRaw, limit),
+                fetchBitstampBtcCandles(intervalRaw, limit),
+                fetchCoinbaseBtcCandles(intervalRaw, limit),
+              ]);
+              payload = makePayload(backupAlt.candles, backupAlt.source);
+            }
+          }
+        }
+      } else {
+        // XAUUSD: Prefer Twelve Data real spot OHLC when TWELVEDATA_API_KEY is configured
+        if (tdKey) {
+          try {
+            const tdData = await fetchTwelveDataCandles('XAUUSD', intervalRaw, limit, tdKey);
+            const last = tdData.candles[tdData.candles.length - 1];
+            usedTwelveData = true;
+            payload = {
+              symbol: 'XAUUSD',
+              interval: intervalRaw,
+              candles: tdData.candles,
+              source: tdData.source,
+              spotPrice: last?.close ?? null,
+              basisCalibrated: false,
+              isLive: true,
+              isFallback: false,
+              change24hPct: compute24hChange(tdData.candles, intervalRaw),
+              fetchedAt: new Date().toISOString(),
+            };
+          } catch {
+            // Graceful fallback to Yahoo GC=F / Gold-API Spot if key invalid or rate-limited
           }
         }
 
-        payload = {
-          symbol: 'XAUUSD',
-          interval: intervalRaw,
-          candles: finalCandles,
-          source: sourceLabel,
-          spotPrice: spotResult?.price ?? finalCandles[finalCandles.length - 1]?.close ?? null,
-          basisCalibrated,
-          isLive: true,
-          isFallback: false,
-          change24hPct: compute24hChange(finalCandles, intervalRaw),
-          fetchedAt: new Date().toISOString(),
-        };
-      }
-    }
+        if (!payload) {
+          const [spotResult, candleResult] = await Promise.all([
+            fetchGoldSpotPrice(),
+            (async () => {
+              try {
+                return await fetchYahooGoldFutures(intervalRaw, limit);
+              } catch {
+                return await fetchBinanceKlines('PAXGUSDT', intervalRaw, limit);
+              }
+            })(),
+          ]);
 
-    // Longer cache TTL for Twelve Data responses to conserve API credits
-    const ttlMs = usedTwelveData
-      ? intervalRaw === '1m'
-        ? 30_000
-        : intervalRaw === '5m'
-          ? 45_000
-          : intervalRaw === '15m'
-            ? 60_000
-            : 90_000
-      : intervalRaw === '1m'
-        ? 10_000
-        : intervalRaw === '5m'
-          ? 15_000
-          : intervalRaw === '15m'
-            ? 20_000
-            : 30_000;
-    pruneCache(candlesCache, 60);
-    candlesCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: payload });
-    return { status: 200, body: payload, cacheSeconds: Math.round(ttlMs / 1000) };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Upstream market data unavailable';
-    const fallbackCandles = buildOfflineSnapshot(symbolRaw, intervalRaw, limit);
-    const payload: CandlesPayload = {
-      symbol: symbolRaw,
-      interval: intervalRaw,
-      candles: fallbackCandles,
-      source: 'Offline Reference Snapshot',
-      spotPrice: fallbackCandles[fallbackCandles.length - 1]?.close ?? null,
-      basisCalibrated: false,
-      isLive: false,
-      isFallback: true,
-      change24hPct: compute24hChange(fallbackCandles, intervalRaw),
-      fetchedAt: new Date().toISOString(),
-      warning: `Live feeds unreachable (${message}). Displaying offline reference dataset for analysis & backtest testing.`,
-    };
-    pruneCache(candlesCache, 60);
-    candlesCache.set(cacheKey, { expiresAt: Date.now() + 10_000, data: payload });
-    return { status: 200, body: payload, cacheSeconds: 0 };
-  }
+          let finalCandles = candleResult.candles;
+          let basisCalibrated = false;
+          let sourceLabel = candleResult.source;
+
+          if (spotResult) {
+            const calibrated = calibrateCandlesToSpot(finalCandles, spotResult.price);
+            if (calibrated.applied) {
+              finalCandles = calibrated.candles;
+              basisCalibrated = true;
+              sourceLabel = `${candleResult.source} → ${spotResult.source}`;
+            }
+          }
+
+          payload = {
+            symbol: 'XAUUSD',
+            interval: intervalRaw,
+            candles: finalCandles,
+            source: sourceLabel,
+            spotPrice: spotResult?.price ?? finalCandles[finalCandles.length - 1]?.close ?? null,
+            basisCalibrated,
+            isLive: true,
+            isFallback: false,
+            change24hPct: compute24hChange(finalCandles, intervalRaw),
+            fetchedAt: new Date().toISOString(),
+          };
+        }
+      }
+
+      const ttlMs = usedTwelveData
+        ? intervalRaw === '1m'
+          ? 24_000
+          : intervalRaw === '5m'
+            ? 35_000
+            : intervalRaw === '15m'
+              ? 45_000
+              : 75_000
+        : intervalRaw === '1m'
+          ? 6_000
+          : intervalRaw === '5m'
+            ? 10_000
+            : intervalRaw === '15m'
+              ? 16_000
+              : 24_000;
+      pruneCache(candlesCache, 96);
+      candlesCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: payload });
+      return { status: 200, body: payload, cacheSeconds: Math.round(ttlMs / 1000) };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Upstream market data unavailable';
+      const fallbackCandles = buildOfflineSnapshot(symbolRaw, intervalRaw, limit);
+      const payload: CandlesPayload = {
+        symbol: symbolRaw,
+        interval: intervalRaw,
+        candles: fallbackCandles,
+        source: 'Offline Reference Snapshot',
+        spotPrice: fallbackCandles[fallbackCandles.length - 1]?.close ?? null,
+        basisCalibrated: false,
+        isLive: false,
+        isFallback: true,
+        change24hPct: compute24hChange(fallbackCandles, intervalRaw),
+        fetchedAt: new Date().toISOString(),
+        warning: `Live feeds unreachable (${message}). Displaying offline reference dataset for analysis & backtest testing.`,
+      };
+      pruneCache(candlesCache, 96);
+      candlesCache.set(cacheKey, { expiresAt: Date.now() + 8_000, data: payload });
+      return { status: 200, body: payload, cacheSeconds: 0 };
+    } finally {
+      inFlightCandles.delete(cacheKey);
+    }
+  })();
+
+  inFlightCandles.set(cacheKey, flight);
+  return flight;
 }
 
 export async function handleQuoteRequest(
@@ -915,145 +932,148 @@ export async function handleQuoteRequest(
   const tdKey = normalizeApiKey(apiKeys?.twelveDataApiKey);
   const cached = quoteCache.get(symbolRaw);
   if (cached && cached.expiresAt > Date.now()) {
-    return { status: 200, body: cached.data, cacheSeconds: 2 };
+    return { status: 200, body: cached.data, cacheSeconds: 1 };
   }
 
-  try {
-    let payload: QuotePayload | null = null;
-    let usedTwelveData = false;
+  const existingFlight = inFlightQuotes.get(symbolRaw);
+  if (existingFlight) return existingFlight;
 
-    if (symbolRaw === 'XAUUSD') {
-      if (tdKey) {
+  const flight = (async () => {
+    try {
+      let payload: QuotePayload | null = null;
+      let usedTwelveData = false;
+
+      if (symbolRaw === 'XAUUSD') {
+        if (tdKey) {
+          try {
+            const td = await fetchTwelveDataPrice('XAUUSD', tdKey);
+            usedTwelveData = true;
+            payload = {
+              symbol: 'XAUUSD',
+              price: Number(td.price.toFixed(2)),
+              source: td.source,
+              isLive: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          } catch {
+            // Graceful fallback to Gold-API Spot / PAXGUSDT
+          }
+        }
+
+        if (!payload) {
+          const spot = await fetchGoldSpotPrice();
+          if (spot) {
+            payload = {
+              symbol: 'XAUUSD',
+              price: Number(spot.price.toFixed(2)),
+              source: spot.source,
+              isLive: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          } else {
+            const paxg = (await fetchJsonWithTimeout(
+              'https://data-api.binance.vision/api/v3/ticker/price?symbol=PAXGUSDT',
+              2200,
+            )) as { price?: string };
+            const price = Number(paxg?.price);
+            if (!Number.isFinite(price) || price <= 0) throw new Error('No gold quote available');
+            payload = {
+              symbol: 'XAUUSD',
+              price: Number(price.toFixed(2)),
+              source: 'Binance Vision (PAXGUSDT)',
+              isLive: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          }
+        }
+      } else {
+        const btcQuoteRace: Array<Promise<QuotePayload>> = [
+          (async () => {
+            const ticker = (await fetchJsonWithTimeout(
+              'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT',
+              2000,
+            )) as { price?: string };
+            const price = Number(ticker?.price);
+            if (!Number.isFinite(price) || price <= 0) throw new Error('No BTC quote available');
+            return {
+              symbol: 'BTCUSD',
+              price: Number(price.toFixed(1)),
+              source: 'Binance Vision (BTCUSDT)',
+              isLive: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          })(),
+          (async () => {
+            const ticker = (await fetchJsonWithTimeout(
+              'https://api.exchange.coinbase.com/products/BTC-USD/ticker',
+              2200,
+            )) as { price?: string };
+            const price = Number(ticker?.price);
+            if (!Number.isFinite(price) || price <= 0) throw new Error('No Coinbase BTC quote');
+            return {
+              symbol: 'BTCUSD',
+              price: Number(price.toFixed(1)),
+              source: 'Coinbase (BTC-USD)',
+              isLive: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          })(),
+          (async () => {
+            const json = (await fetchJsonWithTimeout(
+              'https://api.kraken.com/0/public/Ticker?pair=XBTUSD',
+              2200,
+            )) as { result?: Record<string, { c?: string[] }> };
+            const pair = json?.result?.XXBTZUSD ?? json?.result?.XBTUSD;
+            const price = Number(pair?.c?.[0]);
+            if (!Number.isFinite(price) || price <= 0) throw new Error('No Kraken BTC quote');
+            return {
+              symbol: 'BTCUSD',
+              price: Number(price.toFixed(1)),
+              source: 'Kraken (BTC/USD)',
+              isLive: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          })(),
+        ];
+
         try {
-          const td = await fetchTwelveDataPrice('XAUUSD', tdKey);
-          usedTwelveData = true;
-          payload = {
-            symbol: 'XAUUSD',
-            price: Number(td.price.toFixed(2)),
-            source: td.source,
-            isLive: true,
-            fetchedAt: new Date().toISOString(),
-          };
+          payload = await Promise.any(btcQuoteRace);
         } catch {
-          // Graceful fallback to Gold-API Spot / PAXGUSDT
+          if (tdKey) {
+            const td = await fetchTwelveDataPrice('BTCUSD', tdKey);
+            usedTwelveData = true;
+            payload = {
+              symbol: 'BTCUSD',
+              price: Number(td.price.toFixed(1)),
+              source: td.source,
+              isLive: true,
+              fetchedAt: new Date().toISOString(),
+            };
+          } else {
+            throw new Error('No BTC quote available');
+          }
         }
       }
 
-      if (!payload) {
-        const spot = await fetchGoldSpotPrice();
-        if (spot) {
-          payload = {
-            symbol: 'XAUUSD',
-            price: Number(spot.price.toFixed(2)),
-            source: spot.source,
-            isLive: true,
-            fetchedAt: new Date().toISOString(),
-          };
-        } else {
-          const paxg = (await fetchJsonWithTimeout(
-            'https://data-api.binance.vision/api/v3/ticker/price?symbol=PAXGUSDT',
-            3500,
-          )) as { price?: string };
-          const price = Number(paxg?.price);
-          if (!Number.isFinite(price) || price <= 0) throw new Error('No gold quote available');
-          payload = {
-            symbol: 'XAUUSD',
-            price: Number(price.toFixed(2)),
-            source: 'Binance Vision (PAXGUSDT)',
-            isLive: true,
-            fetchedAt: new Date().toISOString(),
-          };
-        }
-      }
-    } else {
-      const btcQuoteProviders: Array<() => Promise<QuotePayload>> = [
-        async () => {
-          const ticker = (await fetchJsonWithTimeout(
-            'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT',
-            3500,
-          )) as { price?: string };
-          const price = Number(ticker?.price);
-          if (!Number.isFinite(price) || price <= 0) throw new Error('No BTC quote available');
-          return {
-            symbol: 'BTCUSD',
-            price: Number(price.toFixed(1)),
-            source: 'Binance Vision (BTCUSDT)',
-            isLive: true,
-            fetchedAt: new Date().toISOString(),
-          };
+      const ttlMs = usedTwelveData ? 6_000 : 1_000;
+      pruneCache(quoteCache, 16);
+      quoteCache.set(symbolRaw, { expiresAt: Date.now() + ttlMs, data: payload });
+      return { status: 200, body: payload, cacheSeconds: Math.max(1, Math.round(ttlMs / 1000)) };
+    } catch {
+      return {
+        status: 503,
+        body: {
+          symbol: symbolRaw,
+          isLive: false,
+          error: 'Live quote temporarily unavailable',
         },
-        async () => {
-          const ticker = (await fetchJsonWithTimeout(
-            'https://api.exchange.coinbase.com/products/BTC-USD/ticker',
-            3500,
-          )) as { price?: string };
-          const price = Number(ticker?.price);
-          if (!Number.isFinite(price) || price <= 0) throw new Error('No Coinbase BTC quote');
-          return {
-            symbol: 'BTCUSD',
-            price: Number(price.toFixed(1)),
-            source: 'Coinbase (BTC-USD)',
-            isLive: true,
-            fetchedAt: new Date().toISOString(),
-          };
-        },
-        async () => {
-          const json = (await fetchJsonWithTimeout(
-            'https://api.kraken.com/0/public/Ticker?pair=XBTUSD',
-            3500,
-          )) as { result?: Record<string, { c?: string[] }> };
-          const pair = json?.result?.XXBTZUSD ?? json?.result?.XBTUSD;
-          const price = Number(pair?.c?.[0]);
-          if (!Number.isFinite(price) || price <= 0) throw new Error('No Kraken BTC quote');
-          return {
-            symbol: 'BTCUSD',
-            price: Number(price.toFixed(1)),
-            source: 'Kraken (BTC/USD)',
-            isLive: true,
-            fetchedAt: new Date().toISOString(),
-          };
-        },
-        ...(tdKey
-          ? [async () => {
-              const td = await fetchTwelveDataPrice('BTCUSD', tdKey);
-              usedTwelveData = true;
-              return {
-                symbol: 'BTCUSD' as const,
-                price: Number(td.price.toFixed(1)),
-                source: td.source,
-                isLive: true,
-                fetchedAt: new Date().toISOString(),
-              };
-            }]
-          : []),
-      ];
-      let quoteErr: unknown = null;
-      for (const loadQuote of btcQuoteProviders) {
-        try {
-          payload = await loadQuote();
-          break;
-        } catch (err) {
-          quoteErr = err;
-        }
-      }
-      if (!payload) {
-        throw quoteErr ?? new Error('No BTC quote available');
-      }
+        cacheSeconds: 0,
+      };
+    } finally {
+      inFlightQuotes.delete(symbolRaw);
     }
+  })();
 
-    const ttlMs = usedTwelveData ? 10_000 : 2_500;
-    pruneCache(quoteCache, 16);
-    quoteCache.set(symbolRaw, { expiresAt: Date.now() + ttlMs, data: payload });
-    return { status: 200, body: payload, cacheSeconds: Math.round(ttlMs / 1000) };
-  } catch {
-    return {
-      status: 503,
-      body: {
-        symbol: symbolRaw,
-        isLive: false,
-        error: 'Live quote temporarily unavailable',
-      },
-      cacheSeconds: 0,
-    };
-  }
+  inFlightQuotes.set(symbolRaw, flight);
+  return flight;
 }
