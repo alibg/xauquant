@@ -890,7 +890,136 @@ export const TradingChart = memo(function TradingChart({
       if (nearestBearFvg) drawFvg(nearestBearFvg);
     }
 
-    // 4. Recent Structure Break Labels (latest 3 only, crisp opaque rounded micro-pills)
+    // 4. Selected Signal Execution Levels FIRST (highest collision priority so S1/B1/SL/TP never hide behind PDH/CHoCH)
+    if (ov.signals && activeSig && !hideStaleActive) {
+      const isShort = activeSig.direction === 'TOP_SHORT';
+      const startXRaw = timeScale.timeToCoordinate(activeSig.time as UTCTimestamp);
+      const startX = startXRaw !== null ? Math.max(0, Math.min(plotRight - 40, startXRaw)) : plotRight * 0.45;
+      let endX = plotRight;
+      let exitVisible = false;
+      if (activeIsClosed && activeTrade) {
+        const exitXRaw = timeScale.timeToCoordinate(activeTrade.exitTime as UTCTimestamp);
+        if (exitXRaw !== null) {
+          if (exitXRaw >= 0 && exitXRaw <= plotRight) exitVisible = true;
+          endX = Math.max(startX + 18, Math.min(plotRight, exitXRaw));
+        } else if (activeExitBarIdx >= 0 && activeExitBarIdx < minIdx) {
+          endX = startX;
+        }
+      }
+      const lineSpanVisible = endX > startX + 2 && (!activeIsClosed || (startXRaw ?? 0) < plotRight);
+      const ifcaMult =
+        engineModeRef.current === 'IFCA' && activeSig.ifca && activeSig.ifca.sizeMultiplier > 0
+          ? activeSig.ifca.sizeMultiplier
+          : 1;
+      const actualRiskUsd = Math.max(1, riskUsdRef.current * ifcaMult);
+      const statusTag = activeIsClosed && activeTrade
+        ? `${getExitStatusTag(activeTrade.exitReason)} · ${formatShortTradeDate(activeSig.time)}`
+        : 'LIVE';
+      const levels = [
+        {
+          price: activeSig.entry,
+          color: '#FFFFFF',
+          bg: activeIsClosed
+            ? isDark ? 'rgba(100, 116, 139, 0.88)' : 'rgba(71, 85, 105, 0.9)'
+            : isShort ? bearColor : bullColor,
+          border: activeIsClosed
+            ? isDark ? 'rgba(148, 163, 184, 0.55)' : 'rgba(71, 85, 105, 0.7)'
+            : isShort ? bearColor : bullColor,
+          label: `${isShort ? '▼ S1' : '▲ B1'}${ifcaMult !== 1 ? ` ${ifcaMult.toFixed(2)}×` : ''} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
+          dash: activeIsClosed ? [4, 3] : ([] as number[]),
+          isEntry: true,
+        },
+        {
+          price: activeSig.stopLoss,
+          color: bearColor,
+          bg: isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(253, 236, 236, 0.92)',
+          border: isDark ? 'rgba(239, 68, 68, 0.35)' : 'rgba(242, 184, 184, 0.85)',
+          label: `SL −$${Math.round(actualRiskUsd)}`,
+          dash: [3, 4],
+          isEntry: false,
+        },
+        {
+          price: activeSig.tp2,
+          color: bullColor,
+          bg: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(232, 246, 240, 0.92)',
+          border: isDark ? 'rgba(16, 185, 129, 0.35)' : 'rgba(167, 222, 201, 0.85)',
+          label: `TP2 +$${Math.round(actualRiskUsd * activeSig.rr2)}`,
+          dash: [3, 4],
+          isEntry: false,
+        },
+        {
+          price: activeSig.tp1,
+          color: bullColor,
+          bg: badgeSurfaceBg,
+          border: isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(167, 222, 201, 0.75)',
+          label: `TP1 +$${Math.round(actualRiskUsd * activeSig.rr1)}`,
+          dash: [2, 4],
+          isEntry: false,
+        },
+      ];
+
+      if (lineSpanVisible) {
+        ctx.font = '700 9.5px "IBM Plex Mono", monospace';
+        for (const lv of levels) {
+          const y = series.priceToCoordinate(lv.price);
+          if (y === null || y < plotTop || y > plotBottom) continue;
+          ctx.strokeStyle = lv.isEntry ? lv.bg : lv.color;
+          ctx.globalAlpha = activeIsClosed ? (lv.isEntry ? 0.55 : 0.28) : (lv.isEntry ? 0.88 : 0.45);
+          ctx.lineWidth = lv.isEntry ? 1.4 : 0.9;
+          ctx.setLineDash(lv.dash);
+          ctx.beginPath();
+          ctx.moveTo(startX, y);
+          ctx.lineTo(endX, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = activeIsClosed ? 0.84 : 1;
+
+          const tw = ctx.measureText(lv.label).width + (lv.isEntry ? 16 : 12);
+          const h = lv.isEntry ? 21 : 16.5;
+          const pillAnchorX = activeIsClosed ? endX - tw - 4 : plotRight - tw - 6;
+          const pillX = Math.max(6, Math.min(plotRight - tw - 6, pillAnchorX));
+          const rect = grid.tryPlaceExact({ x: pillX, y: y - h / 2, w: tw, h });
+          if (rect) {
+            if (lv.isEntry && !activeIsClosed) {
+              ctx.fillStyle = isDark ? 'rgba(0,0,0,0.34)' : 'rgba(15,23,42,0.16)';
+              drawRoundRect(ctx, rect.x, rect.y + 1.5, rect.w, rect.h, 10.5);
+              ctx.fill();
+            }
+            ctx.fillStyle = lv.bg;
+            ctx.strokeStyle = lv.border;
+            ctx.lineWidth = 1;
+            drawRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, lv.isEntry ? 10.5 : 4.5);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = lv.color;
+            ctx.fillText(lv.label, rect.x + (lv.isEntry ? 8 : 6), rect.y + (lv.isEntry ? 13.8 : 11.4));
+            if (lv.isEntry) {
+              nextHitboxes.push({
+                x: rect.x - 6, y: rect.y - 6, w: rect.w + 12, h: rect.h + 12,
+                signal: activeSig,
+              });
+            }
+          }
+          ctx.globalAlpha = 1;
+        }
+
+        // Crisp exit marker dot when closed trade's exit bar is on screen
+        if (activeIsClosed && activeTrade && exitVisible) {
+          const exitY = series.priceToCoordinate(activeTrade.exitPrice);
+          if (exitY !== null && exitY >= plotTop && exitY <= plotBottom) {
+            ctx.fillStyle = activeTrade.netR > 0 ? bullColor : bearColor;
+            ctx.strokeStyle = badgeSurfaceBg;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(endX, exitY, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // 5. Recent Structure Break Labels (latest 3 only, crisp opaque rounded micro-pills)
     if (ov.zones) {
       let drawnBreaks = 0;
       ctx.font = '700 8.5px "IBM Plex Mono", monospace';
@@ -950,7 +1079,7 @@ export const TradingChart = memo(function TradingChart({
         });
       }
 
-      // 4b. Institutional Reference Levels (PDH/PDL & PWH/PWL) — whisper-thin collision-checked lines
+      // 5b. Institutional Reference Levels (PDH/PDL & PWH/PWL) — whisper-thin collision-checked lines
       const kl = snap.keyLevels;
       if (kl) {
         const keyRows: Array<{ label: string; price: number | null; stroke: string; text: string; dash: number[] }> = [
@@ -1041,135 +1170,6 @@ export const TradingChart = memo(function TradingChart({
       }
     }
 
-    // 5. Selected Signal Execution Levels (stopped at exit bar when closed; stale closed auto-hidden)
-    if (ov.signals && activeSig && !hideStaleActive) {
-      const isShort = activeSig.direction === 'TOP_SHORT';
-      const startXRaw = timeScale.timeToCoordinate(activeSig.time as UTCTimestamp);
-      const startX = startXRaw !== null ? Math.max(0, Math.min(plotRight - 40, startXRaw)) : plotRight * 0.45;
-      let endX = plotRight;
-      let exitVisible = false;
-      if (activeIsClosed && activeTrade) {
-        const exitXRaw = timeScale.timeToCoordinate(activeTrade.exitTime as UTCTimestamp);
-        if (exitXRaw !== null) {
-          if (exitXRaw >= 0 && exitXRaw <= plotRight) exitVisible = true;
-          endX = Math.max(startX + 18, Math.min(plotRight, exitXRaw));
-        } else if (activeExitBarIdx >= 0 && activeExitBarIdx < minIdx) {
-          endX = startX;
-        }
-      }
-      const lineSpanVisible = endX > startX + 2 && (!activeIsClosed || (startXRaw ?? 0) < plotRight);
-      const ifcaMult =
-        engineModeRef.current === 'IFCA' && activeSig.ifca && activeSig.ifca.sizeMultiplier > 0
-          ? activeSig.ifca.sizeMultiplier
-          : 1;
-      const actualRiskUsd = Math.max(1, riskUsdRef.current * ifcaMult);
-      const statusTag = activeIsClosed && activeTrade
-        ? `${getExitStatusTag(activeTrade.exitReason)} · ${formatShortTradeDate(activeSig.time)}`
-        : 'LIVE';
-      const levels = [
-        {
-          price: activeSig.tp2,
-          color: bullColor,
-          bg: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(232, 246, 240, 0.92)',
-          border: isDark ? 'rgba(16, 185, 129, 0.35)' : 'rgba(167, 222, 201, 0.85)',
-          label: `TP2 +$${Math.round(actualRiskUsd * activeSig.rr2)}`,
-          dash: [3, 4],
-          isEntry: false,
-        },
-        {
-          price: activeSig.tp1,
-          color: bullColor,
-          bg: badgeSurfaceBg,
-          border: isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(167, 222, 201, 0.75)',
-          label: `TP1 +$${Math.round(actualRiskUsd * activeSig.rr1)}`,
-          dash: [2, 4],
-          isEntry: false,
-        },
-        {
-          price: activeSig.stopLoss,
-          color: bearColor,
-          bg: isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(253, 236, 236, 0.92)',
-          border: isDark ? 'rgba(239, 68, 68, 0.35)' : 'rgba(242, 184, 184, 0.85)',
-          label: `SL −$${Math.round(actualRiskUsd)}`,
-          dash: [3, 4],
-          isEntry: false,
-        },
-        {
-          price: activeSig.entry,
-          color: '#FFFFFF',
-          bg: activeIsClosed
-            ? isDark ? 'rgba(100, 116, 139, 0.88)' : 'rgba(71, 85, 105, 0.9)'
-            : isShort ? bearColor : bullColor,
-          border: activeIsClosed
-            ? isDark ? 'rgba(148, 163, 184, 0.55)' : 'rgba(71, 85, 105, 0.7)'
-            : isShort ? bearColor : bullColor,
-          label: `${isShort ? '▼ S1' : '▲ B1'}${ifcaMult !== 1 ? ` ${ifcaMult.toFixed(2)}×` : ''} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
-          dash: activeIsClosed ? [4, 3] : ([] as number[]),
-          isEntry: true,
-        },
-      ];
-
-      if (lineSpanVisible) {
-        ctx.font = '700 9.5px "IBM Plex Mono", monospace';
-        for (const lv of levels) {
-          const y = series.priceToCoordinate(lv.price);
-          if (y === null || y < plotTop || y > plotBottom) continue;
-          ctx.strokeStyle = lv.isEntry ? lv.bg : lv.color;
-          ctx.globalAlpha = activeIsClosed ? (lv.isEntry ? 0.55 : 0.28) : (lv.isEntry ? 0.88 : 0.45);
-          ctx.lineWidth = lv.isEntry ? 1.4 : 0.9;
-          ctx.setLineDash(lv.dash);
-          ctx.beginPath();
-          ctx.moveTo(startX, y);
-          ctx.lineTo(endX, y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.globalAlpha = activeIsClosed ? 0.84 : 1;
-
-          const tw = ctx.measureText(lv.label).width + (lv.isEntry ? 16 : 12);
-          const h = lv.isEntry ? 21 : 16.5;
-          const pillAnchorX = activeIsClosed ? endX - tw - 4 : plotRight - tw - 6;
-          const pillX = Math.max(6, Math.min(plotRight - tw - 6, pillAnchorX));
-          const rect = grid.tryPlaceExact({ x: pillX, y: y - h / 2, w: tw, h });
-          if (rect) {
-            if (lv.isEntry && !activeIsClosed) {
-              ctx.fillStyle = isDark ? 'rgba(0,0,0,0.34)' : 'rgba(15,23,42,0.16)';
-              drawRoundRect(ctx, rect.x, rect.y + 1.5, rect.w, rect.h, 10.5);
-              ctx.fill();
-            }
-            ctx.fillStyle = lv.bg;
-            ctx.strokeStyle = lv.border;
-            ctx.lineWidth = 1;
-            drawRoundRect(ctx, rect.x, rect.y, rect.w, rect.h, lv.isEntry ? 10.5 : 4.5);
-            ctx.fill();
-            ctx.stroke();
-            ctx.fillStyle = lv.color;
-            ctx.fillText(lv.label, rect.x + (lv.isEntry ? 8 : 6), rect.y + (lv.isEntry ? 13.8 : 11.4));
-            if (lv.isEntry) {
-              nextHitboxes.push({
-                x: rect.x - 6, y: rect.y - 6, w: rect.w + 12, h: rect.h + 12,
-                signal: activeSig,
-              });
-            }
-          }
-          ctx.globalAlpha = 1;
-        }
-
-        // Crisp exit marker dot when closed trade's exit bar is on screen
-        if (activeIsClosed && activeTrade && exitVisible) {
-          const exitY = series.priceToCoordinate(activeTrade.exitPrice);
-          if (exitY !== null && exitY >= plotTop && exitY <= plotBottom) {
-            ctx.fillStyle = activeTrade.netR > 0 ? bullColor : bearColor;
-            ctx.strokeStyle = badgeSurfaceBg;
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.arc(endX, exitY, 4, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-          }
-        }
-      }
-    }
-
     // 6. Signal Icons (prominent jewel-like vector badges with double halo, grade chip & status dot)
     if (ov.signals) {
       const allSorted = sortedSignalsRef.current.length > 0 ? sortedSignalsRef.current : snap.signals;
@@ -1212,6 +1212,20 @@ export const TradingChart = memo(function TradingChart({
 
         ctx.save();
         ctx.globalAlpha = sigIsClosed && !isActive && !isHovered ? 0.84 : 1;
+
+        // Crisp dotted anchor connector when collision avoidance nudged the icon away from its candle wick
+        if (Math.abs(cy - anchorY) > radius + 18) {
+          ctx.beginPath();
+          ctx.setLineDash([2, 3]);
+          ctx.strokeStyle = isShort
+            ? (isDark ? 'rgba(239, 68, 68, 0.45)' : 'rgba(201, 50, 50, 0.40)')
+            : (isDark ? 'rgba(16, 185, 129, 0.45)' : 'rgba(14, 143, 100, 0.40)');
+          ctx.lineWidth = 1;
+          ctx.moveTo(cx, isShort ? placed.y + placed.h + 6 : placed.y - 6);
+          ctx.lineTo(cx, isShort ? anchorY - 4 : anchorY + 4);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
         // Zero-cost soft double outer halo rings (instant visual pop, no CPU-heavy shadowBlur)
         const haloColor = isShort

@@ -29,7 +29,9 @@ export default {
         return Response.json(result.body, {
           status: result.status,
           headers: {
-            'Cache-Control': result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+            'Cache-Control': result.cacheSeconds > 0
+              ? `public, max-age=${result.cacheSeconds}, s-maxage=${result.cacheSeconds}`
+              : 'no-store',
             'X-Content-Type-Options': 'nosniff',
           },
         });
@@ -42,7 +44,9 @@ export default {
         return Response.json(result.body, {
           status: result.status,
           headers: {
-            'Cache-Control': result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+            'Cache-Control': result.cacheSeconds > 0
+              ? `public, max-age=${result.cacheSeconds}, s-maxage=${result.cacheSeconds}`
+              : 'no-store',
             'X-Content-Type-Options': 'nosniff',
           },
         });

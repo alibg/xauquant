@@ -196,12 +196,19 @@ async function fetchJsonWithTimeout(
       },
     });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      const err = new Error(`HTTP ${res.status}`) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
     }
     return await res.json();
   } finally {
     clearTimeout(timer);
   }
+}
+
+function isRateLimitOrBlock(err: unknown): boolean {
+  const status = (err as { status?: number } | null)?.status;
+  return status === 429 || status === 451 || status === 403 || status === 418;
 }
 
 function sanitizeCandles(list: RawCandle[]): RawCandle[] {
@@ -328,9 +335,145 @@ async function fetchBinanceKlines(
       throw new Error('Empty klines payload');
     } catch (err) {
       lastErr = err;
+      if (isRateLimitOrBlock(err)) break;
     }
   }
   throw lastErr ?? new Error('Binance hosts unavailable');
+}
+
+const BYBIT_INTERVAL: Record<IntervalKey, string> = {
+  '1m': '1',
+  '5m': '5',
+  '15m': '15',
+  '1h': '60',
+  '4h': '240',
+  '1d': 'D',
+};
+
+const OKX_BAR: Record<IntervalKey, string> = {
+  '1m': '1m',
+  '5m': '5m',
+  '15m': '15m',
+  '1h': '1H',
+  '4h': '4H',
+  '1d': '1D',
+};
+
+const KRAKEN_INTERVAL: Record<IntervalKey, number> = {
+  '1m': 1,
+  '5m': 5,
+  '15m': 15,
+  '1h': 60,
+  '4h': 240,
+  '1d': 1440,
+};
+
+async function fetchBybitBtcCandles(
+  interval: IntervalKey,
+  limit: number,
+): Promise<{ candles: RawCandle[]; source: string }> {
+  const bybitIv = BYBIT_INTERVAL[interval];
+  const reqLimit = Math.min(1000, Math.max(120, limit));
+  const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=BTCUSDT&interval=${bybitIv}&limit=${reqLimit}`;
+  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+    result?: { list?: string[][] };
+  };
+  const list = json?.result?.list;
+  if (!Array.isArray(list) || list.length < 20) {
+    throw new Error('Bybit candles unavailable');
+  }
+  const parsed: RawCandle[] = list.map((arr) => ({
+    time: Math.floor(Number(arr[0]) / 1000),
+    open: Number(arr[1]),
+    high: Number(arr[2]),
+    low: Number(arr[3]),
+    close: Number(arr[4]),
+    volume: Number(arr[5]),
+  }));
+  const clean = sanitizeCandles(parsed).slice(-limit);
+  if (clean.length < 20) throw new Error('Insufficient Bybit candles');
+  return { candles: clean, source: 'Bybit Spot (BTCUSDT)' };
+}
+
+async function fetchOkxBtcCandles(
+  interval: IntervalKey,
+  limit: number,
+): Promise<{ candles: RawCandle[]; source: string }> {
+  const bar = OKX_BAR[interval];
+  const reqLimit = Math.min(300, Math.max(120, limit));
+  const url = `https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=${encodeURIComponent(bar)}&limit=${reqLimit}`;
+  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+    data?: string[][];
+  };
+  const list = json?.data;
+  if (!Array.isArray(list) || list.length < 20) {
+    throw new Error('OKX candles unavailable');
+  }
+  const parsed: RawCandle[] = list.map((arr) => ({
+    time: Math.floor(Number(arr[0]) / 1000),
+    open: Number(arr[1]),
+    high: Number(arr[2]),
+    low: Number(arr[3]),
+    close: Number(arr[4]),
+    volume: Number(arr[5]),
+  }));
+  const clean = sanitizeCandles(parsed).slice(-limit);
+  if (clean.length < 20) throw new Error('Insufficient OKX candles');
+  return { candles: clean, source: 'OKX Spot (BTC-USDT)' };
+}
+
+async function fetchKrakenBtcCandles(
+  interval: IntervalKey,
+  limit: number,
+): Promise<{ candles: RawCandle[]; source: string }> {
+  const iv = KRAKEN_INTERVAL[interval];
+  const url = `https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=${iv}`;
+  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+    result?: Record<string, unknown>;
+  };
+  const result = json?.result;
+  const rows = (result?.XXBTZUSD ?? result?.XBTUSD) as (string | number)[][] | undefined;
+  if (!Array.isArray(rows) || rows.length < 20) {
+    throw new Error('Kraken candles unavailable');
+  }
+  const parsed: RawCandle[] = rows.map((arr) => ({
+    time: Number(arr[0]),
+    open: Number(arr[1]),
+    high: Number(arr[2]),
+    low: Number(arr[3]),
+    close: Number(arr[4]),
+    volume: Number(arr[6] ?? 0),
+  }));
+  const clean = sanitizeCandles(parsed).slice(-limit);
+  if (clean.length < 20) throw new Error('Insufficient Kraken candles');
+  return { candles: clean, source: 'Kraken Spot (BTC/USD)' };
+}
+
+async function fetchBitstampBtcCandles(
+  interval: IntervalKey,
+  limit: number,
+): Promise<{ candles: RawCandle[]; source: string }> {
+  const step = INTERVAL_SECONDS[interval];
+  const reqLimit = Math.min(1000, Math.max(120, limit));
+  const url = `https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=${step}&limit=${reqLimit}`;
+  const json = (await fetchJsonWithTimeout(url, 5500)) as {
+    data?: { ohlc?: Array<{ timestamp: string; open: string; high: string; low: string; close: string; volume: string }> };
+  };
+  const rows = json?.data?.ohlc;
+  if (!Array.isArray(rows) || rows.length < 20) {
+    throw new Error('Bitstamp candles unavailable');
+  }
+  const parsed: RawCandle[] = rows.map((r) => ({
+    time: Number(r.timestamp),
+    open: Number(r.open),
+    high: Number(r.high),
+    low: Number(r.low),
+    close: Number(r.close),
+    volume: Number(r.volume),
+  }));
+  const clean = sanitizeCandles(parsed).slice(-limit);
+  if (clean.length < 20) throw new Error('Insufficient Bitstamp candles');
+  return { candles: clean, source: 'Bitstamp Spot (BTC/USD)' };
 }
 
 async function fetchCoinbaseBtcCandles(
@@ -615,45 +758,25 @@ export async function handleCandlesRequest(
     let usedTwelveData = false;
 
     if (symbolRaw === 'BTCUSD') {
-      try {
-        const resData = await fetchBinanceKlines('BTCUSDT', intervalRaw, limit);
-        const last = resData.candles[resData.candles.length - 1];
-        payload = {
-          symbol: 'BTCUSD',
-          interval: intervalRaw,
-          candles: resData.candles,
-          source: resData.source,
-          spotPrice: last?.close ?? null,
-          basisCalibrated: false,
-          isLive: true,
-          isFallback: false,
-          change24hPct: compute24hChange(resData.candles, intervalRaw),
-          fetchedAt: new Date().toISOString(),
-        };
-      } catch {
-        if (tdKey) {
-          try {
-            const tdData = await fetchTwelveDataCandles('BTCUSD', intervalRaw, limit, tdKey);
-            const last = tdData.candles[tdData.candles.length - 1];
-            usedTwelveData = true;
-            payload = {
-              symbol: 'BTCUSD',
-              interval: intervalRaw,
-              candles: tdData.candles,
-              source: tdData.source,
-              spotPrice: last?.close ?? null,
-              basisCalibrated: false,
-              isLive: true,
-              isFallback: false,
-              change24hPct: compute24hChange(tdData.candles, intervalRaw),
-              fetchedAt: new Date().toISOString(),
-            };
-          } catch {
-            // Fall through to Coinbase
-          }
-        }
-        if (!payload) {
-          const resData = await fetchCoinbaseBtcCandles(intervalRaw, limit);
+      const providers: Array<() => Promise<{ candles: RawCandle[]; source: string }>> = [
+        () => fetchBinanceKlines('BTCUSDT', intervalRaw, limit),
+        ...(tdKey
+          ? [async () => {
+              const tdData = await fetchTwelveDataCandles('BTCUSD', intervalRaw, limit, tdKey);
+              usedTwelveData = true;
+              return tdData;
+            }]
+          : []),
+        () => fetchBybitBtcCandles(intervalRaw, limit),
+        () => fetchKrakenBtcCandles(intervalRaw, limit),
+        () => fetchOkxBtcCandles(intervalRaw, limit),
+        () => fetchBitstampBtcCandles(intervalRaw, limit),
+        () => fetchCoinbaseBtcCandles(intervalRaw, limit),
+      ];
+      let lastErr: unknown = null;
+      for (const load of providers) {
+        try {
+          const resData = await load();
           const last = resData.candles[resData.candles.length - 1];
           payload = {
             symbol: 'BTCUSD',
@@ -667,7 +790,13 @@ export async function handleCandlesRequest(
             change24hPct: compute24hChange(resData.candles, intervalRaw),
             fetchedAt: new Date().toISOString(),
           };
+          break;
+        } catch (err) {
+          lastErr = err;
         }
+      }
+      if (!payload) {
+        throw lastErr ?? new Error('All BTC feeds unavailable');
       }
     } else {
       // XAUUSD: Prefer Twelve Data real spot OHLC when TWELVEDATA_API_KEY is configured
@@ -743,12 +872,12 @@ export async function handleCandlesRequest(
             ? 60_000
             : 90_000
       : intervalRaw === '1m'
-        ? 5_000
+        ? 10_000
         : intervalRaw === '5m'
-          ? 8_000
+          ? 15_000
           : intervalRaw === '15m'
-            ? 12_000
-            : 20_000;
+            ? 20_000
+            : 30_000;
     pruneCache(candlesCache, 60);
     candlesCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: payload });
     return { status: 200, body: payload, cacheSeconds: Math.round(ttlMs / 1000) };
@@ -837,34 +966,78 @@ export async function handleQuoteRequest(
         }
       }
     } else {
-      try {
-        const ticker = (await fetchJsonWithTimeout(
-          'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT',
-          3500,
-        )) as { price?: string };
-        const price = Number(ticker?.price);
-        if (!Number.isFinite(price) || price <= 0) throw new Error('No BTC quote available');
-        payload = {
-          symbol: 'BTCUSD',
-          price: Number(price.toFixed(1)),
-          source: 'Binance Vision (BTCUSDT)',
-          isLive: true,
-          fetchedAt: new Date().toISOString(),
-        };
-      } catch {
-        if (tdKey) {
-          const td = await fetchTwelveDataPrice('BTCUSD', tdKey);
-          usedTwelveData = true;
-          payload = {
+      const btcQuoteProviders: Array<() => Promise<QuotePayload>> = [
+        async () => {
+          const ticker = (await fetchJsonWithTimeout(
+            'https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT',
+            3500,
+          )) as { price?: string };
+          const price = Number(ticker?.price);
+          if (!Number.isFinite(price) || price <= 0) throw new Error('No BTC quote available');
+          return {
             symbol: 'BTCUSD',
-            price: Number(td.price.toFixed(1)),
-            source: td.source,
+            price: Number(price.toFixed(1)),
+            source: 'Binance Vision (BTCUSDT)',
             isLive: true,
             fetchedAt: new Date().toISOString(),
           };
-        } else {
-          throw new Error('No BTC quote available');
+        },
+        async () => {
+          const ticker = (await fetchJsonWithTimeout(
+            'https://api.exchange.coinbase.com/products/BTC-USD/ticker',
+            3500,
+          )) as { price?: string };
+          const price = Number(ticker?.price);
+          if (!Number.isFinite(price) || price <= 0) throw new Error('No Coinbase BTC quote');
+          return {
+            symbol: 'BTCUSD',
+            price: Number(price.toFixed(1)),
+            source: 'Coinbase (BTC-USD)',
+            isLive: true,
+            fetchedAt: new Date().toISOString(),
+          };
+        },
+        async () => {
+          const json = (await fetchJsonWithTimeout(
+            'https://api.kraken.com/0/public/Ticker?pair=XBTUSD',
+            3500,
+          )) as { result?: Record<string, { c?: string[] }> };
+          const pair = json?.result?.XXBTZUSD ?? json?.result?.XBTUSD;
+          const price = Number(pair?.c?.[0]);
+          if (!Number.isFinite(price) || price <= 0) throw new Error('No Kraken BTC quote');
+          return {
+            symbol: 'BTCUSD',
+            price: Number(price.toFixed(1)),
+            source: 'Kraken (BTC/USD)',
+            isLive: true,
+            fetchedAt: new Date().toISOString(),
+          };
+        },
+        ...(tdKey
+          ? [async () => {
+              const td = await fetchTwelveDataPrice('BTCUSD', tdKey);
+              usedTwelveData = true;
+              return {
+                symbol: 'BTCUSD' as const,
+                price: Number(td.price.toFixed(1)),
+                source: td.source,
+                isLive: true,
+                fetchedAt: new Date().toISOString(),
+              };
+            }]
+          : []),
+      ];
+      let quoteErr: unknown = null;
+      for (const loadQuote of btcQuoteProviders) {
+        try {
+          payload = await loadQuote();
+          break;
+        } catch (err) {
+          quoteErr = err;
         }
+      }
+      if (!payload) {
+        throw quoteErr ?? new Error('No BTC quote available');
       }
     }
 

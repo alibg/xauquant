@@ -80,6 +80,133 @@ function hydrateSettingsMap(
   };
 }
 
+function isPriceCompatible(price: number, refClose: number): boolean {
+  if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(refClose) || refClose <= 0) {
+    return false;
+  }
+  return Math.abs(price - refClose) / refClose <= 0.25;
+}
+
+const BYBIT_CLIENT_IV: Record<Timeframe, string> = {
+  '1m': '1',
+  '5m': '5',
+  '15m': '15',
+  '1h': '60',
+  '4h': '240',
+  '1d': 'D',
+};
+
+function computeClient24hChange(candles: Candle[], interval: Timeframe): number {
+  if (candles.length < 2) return 0;
+  const last = candles[candles.length - 1];
+  const targetTime = last.time - 86400;
+  let ref = candles[0];
+  if (interval === '1d') {
+    ref = candles[Math.max(0, candles.length - 2)];
+  } else {
+    for (let i = candles.length - 1; i >= 0; i--) {
+      if (candles[i].time <= targetTime) {
+        ref = candles[i];
+        break;
+      }
+    }
+  }
+  if (!ref || ref.close <= 0) return 0;
+  return Number((((last.close - ref.close) / ref.close) * 100).toFixed(2));
+}
+
+async function fetchBrowserLiveDataset(
+  symbol: MarketSymbol,
+  interval: Timeframe,
+  limit: number,
+  signal: AbortSignal,
+): Promise<MarketDataset | null> {
+  const pair = symbol === 'BTCUSD' ? 'BTCUSDT' : 'PAXGUSDT';
+  const reqLimit = Math.min(1000, Math.max(120, limit));
+
+  try {
+    const res = await fetch(
+      `https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${interval}&limit=${reqLimit}`,
+      { signal },
+    );
+    if (res.ok) {
+      const rows = (await res.json()) as Array<(string | number)[]>;
+      if (Array.isArray(rows) && rows.length >= 20) {
+        const candles: Candle[] = rows
+          .map((arr) => ({
+            time: Math.floor(Number(arr[0]) / 1000),
+            open: Number(arr[1]),
+            high: Number(arr[2]),
+            low: Number(arr[3]),
+            close: Number(arr[4]),
+            volume: Number(arr[5]),
+          }))
+          .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0);
+        if (candles.length >= 20) {
+          return {
+            symbol,
+            interval,
+            candles,
+            source: `Binance Vision Direct (${pair})`,
+            spotPrice: candles[candles.length - 1].close,
+            basisCalibrated: false,
+            isLive: true,
+            isFallback: false,
+            change24hPct: computeClient24hChange(candles, interval),
+            fetchedAt: new Date().toISOString(),
+          };
+        }
+      }
+    }
+  } catch {
+    if (signal.aborted) return null;
+  }
+
+  if (symbol === 'BTCUSD') {
+    try {
+      const res = await fetch(
+        `https://api.bybit.com/v5/market/kline?category=spot&symbol=BTCUSDT&interval=${BYBIT_CLIENT_IV[interval]}&limit=${reqLimit}`,
+        { signal },
+      );
+      if (res.ok) {
+        const json = (await res.json()) as { result?: { list?: string[][] } };
+        const rows = json?.result?.list;
+        if (Array.isArray(rows) && rows.length >= 20) {
+          const candles: Candle[] = rows
+            .map((arr) => ({
+              time: Math.floor(Number(arr[0]) / 1000),
+              open: Number(arr[1]),
+              high: Number(arr[2]),
+              low: Number(arr[3]),
+              close: Number(arr[4]),
+              volume: Number(arr[5]),
+            }))
+            .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0)
+            .sort((a, b) => a.time - b.time);
+          if (candles.length >= 20) {
+            return {
+              symbol,
+              interval,
+              candles,
+              source: 'Bybit Direct (BTCUSDT)',
+              spotPrice: candles[candles.length - 1].close,
+              basisCalibrated: false,
+              isLive: true,
+              isFallback: false,
+              change24hPct: computeClient24hChange(candles, interval),
+              fetchedAt: new Date().toISOString(),
+            };
+          }
+        }
+      }
+    } catch {
+      if (signal.aborted) return null;
+    }
+  }
+
+  return null;
+}
+
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
     const saved = readJsonStorage<Language>(LS_LANG, 'ar');
@@ -186,6 +313,7 @@ export default function App() {
 
   const [dataset, setDataset] = useState<MarketDataset | null>(null);
   const lastCandleRef = useRef<{ symbol: MarketSymbol; candle: Candle } | null>(null);
+  const datasetIsFallbackRef = useRef<boolean>(false);
   const fetchSeqRef = useRef<number>(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -332,15 +460,28 @@ export default function App() {
       if (!primaryRes.ok) {
         throw new Error(`HTTP ${primaryRes.status}`);
       }
-      const data = (await primaryRes.json()) as MarketDataset;
+      let data = (await primaryRes.json()) as MarketDataset;
       if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
+
+      // If Worker/server IP hit rate limit (HTTP 429) and returned offline fallback,
+      // recover real live candles directly from CORS-enabled public hosts in the browser.
+      if (data.isFallback) {
+        const directLive = await fetchBrowserLiveDataset(sym, iv, limit, controller.signal);
+        if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
+        if (directLive) {
+          data = directLive;
+        }
+      }
+      datasetIsFallbackRef.current = Boolean(data.isFallback);
       setDataset(data);
 
       const htfMap: Partial<Record<Timeframe, Candle[]>> = {};
       const summaries = htfList.map((htf, idx) => {
         const htfData = htfResults[idx];
-        if (htfData?.candles?.length) htfMap[htf] = htfData.candles;
-        return summarizeHigherTimeframe(htf, htfData?.candles ?? []);
+        const useHtf = Boolean(htfData?.candles?.length) && (data.isFallback || !htfData?.isFallback);
+        const htfBars = useHtf && htfData ? htfData.candles : [];
+        if (htfBars.length > 0) htfMap[htf] = htfBars;
+        return summarizeHigherTimeframe(htf, htfBars);
       });
       setHtfCandles(htfMap);
       setMtfContext(buildMTFContext(summaries));
@@ -379,6 +520,9 @@ export default function App() {
       if (closed || !pendingTickRef.current) return;
       const tick = pendingTickRef.current;
       pendingTickRef.current = null;
+      const ref = lastCandleRef.current;
+      if (datasetIsFallbackRef.current) return;
+      if (ref && ref.symbol === 'BTCUSD' && !isPriceCompatible(tick.close, ref.candle.close)) return;
       setLiveTick(tick);
       setLivePriceOverride(tick.close);
     }, 250);
@@ -484,9 +628,10 @@ export default function App() {
 
           if (k.x) {
             setDataset((prev) => {
-              if (!prev || prev.symbol !== 'BTCUSD' || prev.interval !== interval) return prev;
+              if (!prev || prev.isFallback || prev.symbol !== 'BTCUSD' || prev.interval !== interval) return prev;
+              const last = prev.candles[prev.candles.length - 1];
+              if (last && !isPriceCompatible(close, last.close)) return prev;
               const candles = [...prev.candles];
-              const last = candles[candles.length - 1];
               const incoming = { time: tSec, open, high, low, close, volume };
               if (last && last.time === tSec) candles[candles.length - 1] = incoming;
               else if (!last || tSec > last.time) candles.push(incoming);
@@ -521,6 +666,7 @@ export default function App() {
   }, [symbol, interval, tab]);
 
   useEffect(() => {
+    datasetIsFallbackRef.current = Boolean(dataset?.isFallback);
     if (dataset && dataset.candles.length > 0) {
       lastCandleRef.current = {
         symbol: dataset.symbol,
@@ -534,13 +680,15 @@ export default function App() {
   useEffect(() => {
     if (tab !== 'terminal' || wsConnected) return;
     const timer = window.setInterval(async () => {
+      if (datasetIsFallbackRef.current) return;
       try {
         const res = await fetch(`/api/market/quote?symbol=${encodeURIComponent(symbol)}`);
         if (!res.ok) return;
         const q = (await res.json()) as { symbol: MarketSymbol; price: number; isLive: boolean };
         if (!q.isLive || !Number.isFinite(q.price) || q.symbol !== symbol) return;
-        setLivePriceOverride(q.price);
         const ref = lastCandleRef.current;
+        if (ref && ref.symbol === symbol && !isPriceCompatible(q.price, ref.candle.close)) return;
+        setLivePriceOverride(q.price);
         if (ref && ref.symbol === symbol) {
           const last = ref.candle;
           setLiveTick({
@@ -856,10 +1004,15 @@ export default function App() {
     { key: 'journal', label: t.navJournal, icon: BookOpen },
   ];
 
-  const livePrice =
-    livePriceOverride ??
-    dataset?.spotPrice ??
-    (dataset?.candles.length ? dataset.candles[dataset.candles.length - 1].close : null);
+  const datasetLastClose = dataset?.candles.length ? dataset.candles[dataset.candles.length - 1].close : null;
+  const safeLiveOverride =
+    livePriceOverride !== null &&
+    !dataset?.isFallback &&
+    datasetLastClose !== null &&
+    isPriceCompatible(livePriceOverride, datasetLastClose)
+      ? livePriceOverride
+      : null;
+  const livePrice = safeLiveOverride ?? dataset?.spotPrice ?? datasetLastClose;
   const changePct = dataset?.change24hPct ?? 0;
   const sigIsLong = selectedSignal ? selectedSignal.direction === 'BOTTOM_LONG' : true;
   const selectedTrade = useMemo(
