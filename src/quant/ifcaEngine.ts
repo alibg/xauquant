@@ -1,8 +1,10 @@
 import { computeKeyLevels } from './indicators';
 import type {
   AnalysisSnapshot,
+  AnalogSummary,
   BacktestResult,
   BacktestTrade,
+  BtcOrderflowLive,
   IfcaVerdict,
   JournalEntry,
   QuantSignal,
@@ -159,6 +161,7 @@ interface PendingTrial {
   };
   fingerprint: [number, number, number, number, number, number];
   tensionUnit: number;
+  session: TradingSessionKey;
   trialRowRef?: IfcaTrialRow;
 }
 
@@ -571,10 +574,12 @@ interface IfcaVaultContext {
   scarVault: FingerprintRecord[];
   victoryVault: FingerprintRecord[];
   demolitionTimes: number[];
+  sessionPerf: Record<TradingSessionKey, { n: number; wins: number; sumR: number }>;
 }
 
 interface CourtInput {
   barIdx: number;
+  signalTime: number;
   direction: SignalDirection;
   refPrice: number;
   rangePos: number;
@@ -586,6 +591,8 @@ interface CourtInput {
   hasLiquidityTrapFactor: boolean;
   hasDivergenceFactor: boolean;
   hasZoneFactor: boolean;
+  analog: AnalogSummary | null;
+  liveOrderflow?: BtcOrderflowLive | null;
 }
 
 interface CourtEvaluation {
@@ -632,7 +639,13 @@ function createIfcaVaultContext(): IfcaVaultContext {
     surpriseBrake: 0,
     scarVault: [],
     victoryVault: [],
-  demolitionTimes: [],
+    demolitionTimes: [],
+    sessionPerf: {
+      ASIA: { n: 0, wins: 0, sumR: 0 },
+      LONDON: { n: 0, wins: 0, sumR: 0 },
+      NEW_YORK: { n: 0, wins: 0, sumR: 0 },
+      OFF_HOURS: { n: 0, wins: 0, sumR: 0 },
+    },
   };
 }
 
@@ -780,7 +793,15 @@ function buildSessionBreakdown(
 }
 
 function resolveIfcaOutcome(ctx: IfcaVaultContext, entry: PendingTrial): boolean {
-  const { netR, outcome, laws, fingerprint, tensionUnit } = entry;
+  const { netR, outcome, laws, fingerprint, tensionUnit, session } = entry;
+
+  // 0. Update strictly causal Session Edge tracker
+  const sessBucket = ctx.sessionPerf[session];
+  if (sessBucket) {
+    sessBucket.n += 1;
+    if (outcome === 1) sessBucket.wins += 1;
+    sessBucket.sumR += netR;
+  }
 
   // 1. Update Vault A (Mechanics) very slowly — timeless structural truth
   const reward = clamp(netR, -1.5, 2.5);
@@ -912,19 +933,70 @@ function evaluateSignalInCourt(
     ),
   };
 
-  // --- Pillar 3: Adversarial Proof Court ---
+  // --- Pillar 3: Adversarial Proof Court (Unified: Laws + Analogs + Session Edge + Live Orderflow) ---
   const pSweep = 22 * laws.sweepRupture * ctx.mechanics.sweepRupture;
   const pObligation = 32 * laws.obligationEdge * ctx.mechanics.obligationEdge;
   const pAbsorption = 18 * laws.absorption * ctx.mechanics.absorption;
   const pExhaustion = 16 * laws.exhaustion * ctx.mechanics.exhaustion;
   const pVictoryEcho = ctx.victoryVault.length >= 2 && victorySim >= 0.68 ? 12 * victorySim : 0;
-  const prosecutorScore = clamp(pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho, 0, 100);
+
+  const sigSession = classifyTradingSession(input.signalTime);
+  const sessStats = ctx.sessionPerf[sigSession];
+  let pSessionEdge = 0;
+  let dSessionDanger = 0;
+  if (sessStats && sessStats.n >= 4) {
+    const sessWr = sessStats.wins / sessStats.n;
+    const sessAvgR = sessStats.sumR / sessStats.n;
+    if (sessAvgR >= 0.25 && sessWr >= 0.55) {
+      pSessionEdge = clamp(4 + sessAvgR * 4, 4, 7);
+    } else if (sessAvgR <= -0.25 && sessWr < 0.35) {
+      dSessionDanger = clamp(5 + Math.abs(sessAvgR) * 5, 5, 10);
+    }
+  }
+
+  let pAnalogEdge = 0;
+  let dAnalogDanger = 0;
+  if (input.analog && input.analog.count >= 4) {
+    if (input.analog.winRatePct >= 60 && input.analog.avgR >= 0.25) {
+      pAnalogEdge = clamp((input.analog.winRatePct - 55) * 0.35, 3, 9);
+    } else if (input.analog.winRatePct <= 30 && input.analog.avgR <= -0.25) {
+      dAnalogDanger = clamp((35 - input.analog.winRatePct) * 0.4, 4, 11);
+    }
+  }
+
+  let pOrderflow = 0;
+  let dOrderflow = 0;
+  if (
+    snapshot.symbol === 'BTCUSD' &&
+    input.liveOrderflow &&
+    input.liveOrderflow.tradeCount >= 10 &&
+    input.barIdx >= snapshot.candles.length - 2
+  ) {
+    const imb = input.liveOrderflow.bidAskImbalancePct;
+    const buyPct = input.liveOrderflow.liveBuyDeltaPct;
+    if (input.direction === 'BOTTOM_LONG') {
+      if (imb >= 8 && buyPct >= 54) pOrderflow = 7;
+      else if (imb <= -14 && buyPct <= 42) dOrderflow = 8;
+    } else {
+      if (imb <= -8 && buyPct <= 46) pOrderflow = 7;
+      else if (imb >= 14 && buyPct >= 58) dOrderflow = 8;
+    }
+  }
+
+  const prosecutorScore = clamp(
+    pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho + pSessionEdge + pAnalogEdge + pOrderflow,
+    0,
+    100,
+  );
 
   const proofItems = [
     { score: pObligation, ar: 'انحياز إلزام المتداولين المحاصرين', en: 'Trapped-mind obligation edge' },
     { score: pSweep, ar: 'كسر وإغلاق بعد سحب سيولة', en: 'Sweep rupture & reclaim' },
     { score: pAbsorption, ar: 'امتصاص عالٍ مع ضعف كفاءة الإزاحة', en: 'High-tension absorption' },
     { score: pExhaustion, ar: 'تشبع النطاق وتوافق الهيكل', en: 'Structural exhaustion & zone' },
+    { score: pAnalogEdge, ar: 'تطابق أشباه تاريخية رابحة (k-NN)', en: 'Favorable historical k-NN analogs' },
+    { score: pSessionEdge, ar: 'أفضلية الجلسة الموثقة سببياً', en: 'Positive causal session edge' },
+    { score: pOrderflow, ar: 'امتصاص حي في دفتر الأوامر والتدفق', en: 'Live orderbook & tape absorption' },
   ].sort((a, b) => b.score - a.score);
 
   const isFastTf =
@@ -965,7 +1037,10 @@ function evaluateSignalInCourt(
       dStageCaution +
       dSurpriseBrake +
       dFastChopPenalty +
-      dMtfFight,
+      dMtfFight +
+      dSessionDanger +
+      dAnalogDanger +
+      dOrderflow,
     0,
     100,
   );
@@ -974,6 +1049,9 @@ function evaluateSignalInCourt(
     { score: dCounterObl, ar: 'غياب أو انعكاس ضغط المحاصرين', en: 'Weak/counter trapped obligation' },
     { score: dWeakZone, ar: 'موقع السعر خارج منطقة الخصم/العلاوة', en: 'Weak Discount/Premium zone alignment' },
     { score: dScarAmmo, ar: 'تشابه مع ندبة فخ سابقة', en: 'Matches prior trap scar' },
+    { score: dAnalogDanger, ar: 'تشابه مع أنماط خاسرة تاريخياً (k-NN)', en: 'Adverse historical k-NN analogs' },
+    { score: dSessionDanger, ar: 'سجل سلبي في هذه الجلسة', en: 'Adverse causal session edge' },
+    { score: dOrderflow, ar: 'ضغط حي معاكس في دفتر الأوامر', en: 'Opposing live orderbook pressure' },
     { score: dSurpriseBrake, ar: 'تفعيل مكبح المفاجآت بعد خسائر متتالية', en: 'Surprise brake active after misses' },
     { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },
     { score: dMidNoMansLand, ar: 'السعر وسط النطاق بلا حافة', en: 'Mid-range ambiguity' },
@@ -1131,6 +1209,7 @@ export function runIfcaComparison(
     const sig = signalById.get(tr.signalId);
     const ev = evaluateSignalInCourt(snapshot, clock, latestBar, ctx, {
       barIdx: sig?.barIndex ?? 0,
+      signalTime: tr.entryTime,
       direction: tr.direction,
       refPrice: sig?.entry ?? tr.entryPrice,
       rangePos: sig?.rangePositionPct ?? 50,
@@ -1144,6 +1223,7 @@ export function runIfcaComparison(
         sig?.factors.some((f) => (f.key === 'rsiDivergence' || f.key === 'cvdDivergence') && f.active) ?? false,
       hasZoneFactor:
         sig?.factors.some((f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active) ?? false,
+      analog: sig?.analog ?? null,
     });
 
     if (ev.verdict === 'SCAR_VETO') {
@@ -1213,6 +1293,7 @@ export function runIfcaComparison(
       laws: ev.laws,
       fingerprint: ev.fingerprint,
       tensionUnit: ev.tb.tensionUnit,
+      session: classifyTradingSession(tr.entryTime),
       trialRowRef: row,
     });
   }
@@ -1300,6 +1381,7 @@ export function annotateSnapshotWithIfca(
   snapshot: AnalysisSnapshot,
   backtest: BacktestResult | null,
   journalEntries?: JournalEntry[],
+  liveOrderflow?: BtcOrderflowLive | null,
 ): {
   snapshot: AnalysisSnapshot;
   approvedCount: number;
@@ -1363,6 +1445,7 @@ export function annotateSnapshotWithIfca(
 
     const ev = evaluateSignalInCourt(snapshot, clock, fallbackBar, ctx, {
       barIdx: sig.barIndex,
+      signalTime: sig.time,
       direction: sig.direction,
       refPrice: sig.entry,
       rangePos: sig.rangePositionPct,
@@ -1378,6 +1461,8 @@ export function annotateSnapshotWithIfca(
       hasZoneFactor: sig.factors.some(
         (f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active,
       ),
+      analog: sig.analog ?? null,
+      liveOrderflow,
     });
 
     if (ev.verdict === 'SCAR_VETO') {
@@ -1422,6 +1507,7 @@ export function annotateSnapshotWithIfca(
         laws: ev.laws,
         fingerprint: ev.fingerprint,
         tensionUnit: ev.tb.tensionUnit,
+        session: classifyTradingSession(sig.time),
       });
     }
   }

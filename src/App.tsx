@@ -20,9 +20,10 @@ import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { TRANSLATIONS } from './i18n/translations';
 import { runAnalysisAndBacktest } from './quant/engine';
 import { formatPrice, getDefaultSettings, playSniperTone } from './quant/format';
-import { annotateSnapshotWithIfca } from './quant/ifcaEngine';
+import { annotateSnapshotWithIfca, runIfcaComparison } from './quant/ifcaEngine';
 import { buildMTFContext, getHigherTimeframes, summarizeHigherTimeframe } from './quant/mtf';
 import { runInSampleOptimizer } from './quant/optimizer';
+import { evaluateUnifiedBrain } from './quant/unifiedBrain';
 import type {
   ActiveTab,
   BacktestResult,
@@ -550,18 +551,28 @@ export default function App() {
     if (!dataset || dataset.symbol !== symbol || dataset.interval !== interval || dataset.candles.length < 30) {
       return null;
     }
-    return runAnalysisAndBacktest(symbol, interval, dataset.candles, currentSettings, mtfContext, htfCandles);
-  }, [dataset, symbol, interval, currentSettings, mtfContext, htfCandles]);
+    return runAnalysisAndBacktest(symbol, interval, dataset.candles, currentSettings, mtfContext, htfCandles, journal);
+  }, [dataset, symbol, interval, currentSettings, mtfContext, htfCandles, journal]);
 
   const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
 
   const ifcaEvaluated = useMemo(() => {
     if (!rawSnapshot) return null;
-    return annotateSnapshotWithIfca(rawSnapshot, backtest, journal);
-  }, [rawSnapshot, backtest, journal]);
+    return annotateSnapshotWithIfca(
+      rawSnapshot,
+      backtest,
+      journal,
+      symbol === 'BTCUSD' ? btcOrderflow : null,
+    );
+  }, [rawSnapshot, backtest, journal, symbol, btcOrderflow]);
 
   const snapshot = ifcaEvaluated?.snapshot ?? rawSnapshot;
+
+  const ifcaComparison = useMemo(() => {
+    if (!snapshot || !backtest) return null;
+    return runIfcaComparison(snapshot, backtest, journal);
+  }, [snapshot, backtest, journal]);
 
   const displaySnapshot = useMemo(() => {
     if (!snapshot) return null;
@@ -610,14 +621,65 @@ export default function App() {
   const runRadarScan = useCallback(async () => {
     setRadarScanning(true);
     try {
+      // Pre-fetch shared higher timeframes once per symbol so Radar matches Terminal MTF + IFCA identically
+      const htfBySymbol: Record<MarketSymbol, Partial<Record<Timeframe, Candle[]>>> = {
+        XAUUSD: {},
+        BTCUSD: {},
+      };
+      await Promise.allSettled(
+        (['XAUUSD', 'BTCUSD'] as const).flatMap((sym) =>
+          (['1h', '4h', '1d'] as const).map(async (iv) => {
+            const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=600`);
+            if (!res.ok) return;
+            const data = (await res.json()) as MarketDataset;
+            htfBySymbol[sym][iv] = data.candles;
+          }),
+        ),
+      );
+
       const results = await Promise.allSettled(
         RADAR_PAIRS.map(async ({ symbol: sym, interval: iv }) => {
-          const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=420`);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = (await res.json()) as MarketDataset;
+          const symHtf = htfBySymbol[sym];
+          let candles = symHtf[iv];
+          let spotPrice: number | null = null;
+          let source = 'Cached HTF';
+          let isLive = true;
+
+          if (!candles || candles.length < 120) {
+            const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=600`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = (await res.json()) as MarketDataset;
+            candles = data.candles;
+            spotPrice = data.spotPrice;
+            source = data.source;
+            isLive = data.isLive;
+          }
+
           const s = settingsBySymbol[sym];
-          const { snapshot: rawSnap, backtest: bt } = runAnalysisAndBacktest(sym, iv, data.candles, s);
-          const { snapshot: snap } = annotateSnapshotWithIfca(rawSnap, bt);
+          const higherTfs = getHigherTimeframes(iv);
+          const mtfSummaries = higherTfs
+            .map((htf) => {
+              const hc = symHtf[htf];
+              return hc && hc.length >= 40 ? summarizeHigherTimeframe(htf, hc) : null;
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null);
+          const pairMtf = mtfSummaries.length > 0 ? buildMTFContext(mtfSummaries) : null;
+
+          const { snapshot: rawSnap, backtest: bt } = runAnalysisAndBacktest(
+            sym,
+            iv,
+            candles,
+            s,
+            pairMtf,
+            symHtf,
+            journal,
+          );
+          const { snapshot: snap } = annotateSnapshotWithIfca(
+            rawSnap,
+            bt,
+            journal,
+            sym === 'BTCUSD' ? btcOrderflow : null,
+          );
           const lastBar = snap.candles[snap.candles.length - 1];
           const lastAtr = snap.atr[snap.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
           const ifcaApproved = snap.signals.filter((sg) => (sg.ifca?.sizeMultiplier ?? 0) > 0);
@@ -640,7 +702,7 @@ export default function App() {
             id: `rad-${sym}-${iv}-${latestSig.time}`,
             symbol: sym,
             interval: iv,
-            spotPrice: data.spotPrice ?? lastBar.close,
+            spotPrice: spotPrice ?? lastBar.close,
             direction: latestSig.direction,
             patternLabelAr: latestSig.patternLabelAr,
             patternLabelEn: latestSig.patternLabelEn,
@@ -654,8 +716,8 @@ export default function App() {
             status,
             signalTime: latestSig.time,
             regime: snap.markov.currentRegime,
-            source: data.source,
-            isLive: data.isLive,
+            source,
+            isLive,
             ifcaVerdict: latestSig.ifca?.verdict,
             ifcaMargin: latestSig.ifca?.margin,
             ifcaSizeMultiplier: latestSig.ifca?.sizeMultiplier,
@@ -683,7 +745,7 @@ export default function App() {
     } finally {
       setRadarScanning(false);
     }
-  }, [settingsBySymbol, soundAlerts, engineMode]);
+  }, [settingsBySymbol, soundAlerts, engineMode, journal, btcOrderflow]);
 
   const handleRunOptimizer = useCallback(() => {
     if (!dataset || dataset.candles.length < 120) return;
@@ -774,6 +836,32 @@ export default function App() {
   const changePct = dataset?.change24hPct ?? 0;
   const sigIsLong = selectedSignal ? selectedSignal.direction === 'BOTTOM_LONG' : true;
 
+  const unifiedBrain = useMemo(
+    () =>
+      evaluateUnifiedBrain({
+        symbol,
+        snapshot: displaySnapshot,
+        signal: selectedSignal,
+        livePrice,
+        settings: currentSettings,
+        journal,
+        radarItems,
+        sessionRows: ifcaComparison?.sessionBreakdown,
+        btcOrderflow: symbol === 'BTCUSD' ? btcOrderflow : null,
+      }),
+    [
+      symbol,
+      displaySnapshot,
+      selectedSignal,
+      livePrice,
+      currentSettings,
+      journal,
+      radarItems,
+      ifcaComparison,
+      btcOrderflow,
+    ],
+  );
+
   const renderIntelligenceDesk = (isOverlayMode: boolean) => (
     <IntelligenceDesk
       open={deskOpen}
@@ -802,6 +890,7 @@ export default function App() {
       ifcaCounts={ifcaCounts}
       btcOrderflow={symbol === 'BTCUSD' ? btcOrderflow : null}
       ifcaPersonalStats={ifcaPersonalStats}
+      unifiedBrain={unifiedBrain}
       isOverlayMode={isOverlayMode}
       t={t}
       lang={lang}

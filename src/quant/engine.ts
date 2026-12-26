@@ -1,4 +1,6 @@
 import {
+  applyCausalBayesianSeed,
+  buildCausalBayesianSeeds,
   computeMarkovState,
   createInitialBayesianState,
   scoreBayesianPosterior,
@@ -27,6 +29,7 @@ import type {
   Candle,
   EngineSettings,
   FactorKey,
+  JournalEntry,
   MarketSymbol,
   MonteCarloResult,
   MTFContext,
@@ -279,6 +282,7 @@ export function runAnalysisAndBacktest(
   settings: EngineSettings,
   mtf: MTFContext | null = null,
   externalHtfCandles?: Partial<Record<Timeframe, Candle[]>>,
+  journalEntries?: JournalEntry[],
 ): { snapshot: AnalysisSnapshot; backtest: BacktestResult } {
   const mtfResolver = buildCausalMTFResolver(interval, candles, externalHtfCandles);
   const ema21 = computeEMA(candles, 21);
@@ -298,6 +302,8 @@ export function runAnalysisAndBacktest(
   const orderBlocks = detectOrderBlocks(candles, atr);
 
   let bayesian = createInitialBayesianState();
+  const bayesianSeeds = buildCausalBayesianSeeds(journalEntries, symbol);
+  let bayesianSeedCursor = 0;
   const signals: QuantSignal[] = [];
   const trades: BacktestTrade[] = [];
 
@@ -336,6 +342,15 @@ export function runAnalysisAndBacktest(
 
   for (let i = warmup; i < candles.length; i++) {
     const c = candles[i];
+
+    // Strictly causal seeding from closed personal journal trades resolved prior to current bar
+    while (
+      bayesianSeedCursor < bayesianSeeds.length &&
+      bayesianSeeds[bayesianSeedCursor].timeSec <= c.time
+    ) {
+      bayesian = applyCausalBayesianSeed(bayesian, bayesianSeeds[bayesianSeedCursor]);
+      bayesianSeedCursor += 1;
+    }
 
     // 1. Check active trade chronologically FIRST (conservative: SL wins ties!)
     if (activeTrade) {
@@ -659,16 +674,23 @@ export function runAnalysisAndBacktest(
       if (opposingTrendStrong && !recentChoch && !hasCvdDiv && !trap.hasDivergence) continue;
 
       // 5. Institutional Macro-Aligned Pullback OR True Deep Climax Reversal
+      const isSwingTf = interval === '4h' || interval === '1d';
       const extremeBlowoff =
         Math.abs(localZ) >= 1.55 && (isShort ? dealingRange.positionPct >= 90 : dealingRange.positionPct <= 10);
-      const deepClimax =
-        Math.abs(localZ) >= 1.35 &&
-        (isShort ? dealingRange.positionPct >= 75 : dealingRange.positionPct <= 25) &&
-        closeStrength >= 0.6 &&
-        (localAdx < 30 || adxRollingOver || extremeBlowoff) &&
-        (recentChoch || hasCvdDiv || trap.hasDivergence);
+      const deepClimax = isSwingTf
+        ? Math.abs(localZ) >= 1.5 &&
+          (isShort ? dealingRange.positionPct >= 75 : dealingRange.positionPct <= 25) &&
+          closeStrength >= 0.6 &&
+          recentChoch &&
+          (hasCvdDiv || adxRollingOver)
+        : Math.abs(localZ) >= 1.35 &&
+          (isShort ? dealingRange.positionPct >= 75 : dealingRange.positionPct <= 25) &&
+          closeStrength >= 0.6 &&
+          (localAdx < 30 || adxRollingOver || extremeBlowoff) &&
+          (recentChoch || hasCvdDiv || trap.hasDivergence);
       if (!withMacroCross && !deepClimax) continue;
       if (fightingMacro && !deepClimax) continue;
+      if (isSwingTf && activeMtf && mtfScore < 15 && !recentChoch && !adxRollingOver) continue;
 
       // 6. Require real absorption / exhaustion / structure-shift proof alongside the liquidity sweep
       if (!hasCvdDiv && !trap.hasDivergence && !adxRollingOver && !recentChoch) continue;

@@ -32,6 +32,7 @@ import type {
   MarketSymbol,
   QuantSignal,
 } from '../quant/types';
+import type { UnifiedBrainSummary } from '../quant/unifiedBrain';
 import { BrandMark } from './BrandMark';
 import type { ChartOverlays } from './TradingChart';
 
@@ -64,6 +65,7 @@ interface IntelligenceDeskProps {
   ifcaCounts?: { approved: number; total: number } | null;
   btcOrderflow?: BtcOrderflowLive | null;
   ifcaPersonalStats?: { scars: number; wins: number } | null;
+  unifiedBrain?: UnifiedBrainSummary | null;
   isOverlayMode?: boolean;
   t: Translations;
   lang: Language;
@@ -168,6 +170,7 @@ export function IntelligenceDesk({
   ifcaCounts = null,
   btcOrderflow = null,
   ifcaPersonalStats = null,
+  unifiedBrain = null,
   isOverlayMode = false,
   t,
   lang,
@@ -183,7 +186,11 @@ export function IntelligenceDesk({
     engineMode === 'IFCA' && signal?.ifca && signal.ifca.sizeMultiplier > 0
       ? signal.ifca.sizeMultiplier
       : 1;
-  const riskUsd = settings.accountBalance * (settings.riskPerTradePct / 100) * ifcaMult;
+  const effectiveMult =
+    engineMode === 'IFCA' && unifiedBrain && unifiedBrain.unifiedSizeMultiplier > 0
+      ? unifiedBrain.unifiedSizeMultiplier
+      : ifcaMult;
+  const riskUsd = settings.accountBalance * (settings.riskPerTradePct / 100) * effectiveMult;
   const stopDist = signal ? signal.riskAmount : 0;
   const units = stopDist > 0 ? riskUsd / stopDist : 0;
   const goldLots = symbol === 'XAUUSD' && stopDist > 0 ? units / 100 : 0;
@@ -768,6 +775,51 @@ export function IntelligenceDesk({
                         </span>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* Unified Brain: Dynamic Exit Guard & Cross-Asset Risk */}
+                {unifiedBrain && (
+                  <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3 text-[11px] flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--agq-ink)]">
+                        {lang === 'ar' ? 'الحارس الموحد للخروج والمحفظة' : 'Unified Exit & Risk Guard'}
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-[var(--agq-gold)] tabular-nums">
+                        {unifiedBrain.unifiedSizeMultiplier.toFixed(2)}× · {unifiedBrain.riskAdjustedPct.toFixed(2)}%
+                      </span>
+                    </div>
+
+                    {unifiedBrain.exitGuard && (
+                      <div
+                        className={`rounded-lg px-2.5 py-1.5 text-[11px] leading-snug ${
+                          unifiedBrain.exitGuard.status === 'PROTECT_PROFIT'
+                            ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                            : unifiedBrain.exitGuard.status === 'THESIS_THREATENED' || unifiedBrain.exitGuard.status === 'STOPPED_OUT'
+                              ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                              : unifiedBrain.exitGuard.status === 'TARGET_REACHED'
+                                ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                                : 'bg-[var(--agq-card)] text-[var(--agq-ink)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between font-mono text-[10px] font-bold mb-0.5">
+                          <span>{unifiedBrain.exitGuard.status.replace('_', ' ')}</span>
+                          <span>{unifiedBrain.exitGuard.openR >= 0 ? '+' : ''}{unifiedBrain.exitGuard.openR.toFixed(2)}R</span>
+                        </div>
+                        <p>{lang === 'ar' ? unifiedBrain.exitGuard.messageAr : unifiedBrain.exitGuard.messageEn}</p>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-1 text-[10.5px] text-[var(--agq-muted)]">
+                      <div>{lang === 'ar' ? unifiedBrain.crossAssetNoteAr : unifiedBrain.crossAssetNoteEn}</div>
+                      <div>{lang === 'ar' ? unifiedBrain.sessionNoteAr : unifiedBrain.sessionNoteEn}</div>
+                      <div className="flex justify-between font-mono text-[10px] pt-1 border-t border-[var(--agq-border)]">
+                        <span>{lang === 'ar' ? 'حرارة المحفظة المفتوحة' : 'Open Portfolio Heat'}</span>
+                        <strong className={unifiedBrain.openPortfolioHeatPct >= 2.5 ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-ink)]'}>
+                          {unifiedBrain.openPortfolioHeatPct.toFixed(2)}%
+                        </strong>
+                      </div>
+                    </div>
                   </div>
                 )}
 

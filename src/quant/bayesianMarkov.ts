@@ -265,3 +265,67 @@ export function scoreBayesianPosterior(
     contributions,
   };
 }
+
+export interface CausalBayesianSeed {
+  timeSec: number;
+  won: boolean;
+  direction: 'TOP_SHORT' | 'BOTTOM_LONG';
+}
+
+export function buildCausalBayesianSeeds(
+  journalEntries: Array<{
+    createdAt: string;
+    symbol: string;
+    status: string;
+    direction: 'TOP_SHORT' | 'BOTTOM_LONG';
+    realizedR?: number;
+  }> | undefined,
+  symbol: string,
+): CausalBayesianSeed[] {
+  if (!journalEntries || journalEntries.length === 0) return [];
+  const seeds: CausalBayesianSeed[] = [];
+  for (const j of journalEntries) {
+    if (j.symbol !== symbol) continue;
+    if (j.status !== 'WIN' && j.status !== 'LOSS') continue;
+    const ms = Date.parse(j.createdAt);
+    if (!Number.isFinite(ms)) continue;
+    seeds.push({
+      timeSec: Math.floor(ms / 1000),
+      won: j.status === 'WIN' || (j.realizedR ?? 0) > 0,
+      direction: j.direction,
+    });
+  }
+  seeds.sort((a, b) => a.timeSec - b.timeSec);
+  return seeds;
+}
+
+export function applyCausalBayesianSeed(
+  state: BayesianModelState,
+  seed: CausalBayesianSeed,
+): BayesianModelState {
+  const next: BayesianModelState = {
+    ...state,
+    totalResolved: state.totalResolved + 1,
+    wins: state.wins * RECENCY_DECAY + (seed.won ? 1 : 0),
+    losses: state.losses * RECENCY_DECAY + (seed.won ? 0 : 1),
+    factorWins: { ...state.factorWins },
+    factorLosses: { ...state.factorLosses },
+    byDirection: {
+      TOP_SHORT: { ...state.byDirection.TOP_SHORT },
+      BOTTOM_LONG: { ...state.byDirection.BOTTOM_LONG },
+    },
+    byRegime: {
+      BULLISH: { ...state.byRegime.BULLISH },
+      RANGING: { ...state.byRegime.RANGING },
+      BEARISH: { ...state.byRegime.BEARISH },
+    },
+  };
+  const b = next.byDirection[seed.direction];
+  b.wins = b.wins * RECENCY_DECAY + (seed.won ? 1 : 0);
+  b.losses = b.losses * RECENCY_DECAY + (seed.won ? 0 : 1);
+  b.total = b.wins + b.losses;
+  const effectiveTotal = next.wins + next.losses;
+  next.priorWinRate = (19.2 + next.wins) / (40 + effectiveTotal);
+  return next;
+}
+
