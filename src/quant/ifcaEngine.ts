@@ -1002,7 +1002,7 @@ function evaluateSignalInCourt(
   const isFastTf =
     snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m';
 
-  const dInertia = 20;
+  const dInertia = 12;
   const dMomentum =
     input.adx >= 24 && !input.adxRollingOver && input.closeStrength < 0.56
       ? 18 + clamp((input.adx - 24) * 0.7, 0, 14)
@@ -1011,11 +1011,12 @@ function evaluateSignalInCourt(
         : 0;
   const dCounterObl = obl.netBalance < 0.28 ? clamp((0.28 - obl.netBalance) * 34, 4, 34) : 0;
   const isMidRange = input.rangePos > 34 && input.rangePos < 66;
-  const dMidNoMansLand = isMidRange ? (input.mtfScore >= 15 ? 10 : 26) : 0;
+  const midSupport = input.mtfScore >= 10 || obl.netBalance >= 0.35;
+  const dMidNoMansLand = isMidRange ? (midSupport ? 6 : 14) : 0;
   const dWeakZone =
     (input.direction === 'TOP_SHORT' && input.rangePos < 55) ||
     (input.direction === 'BOTTOM_LONG' && input.rangePos > 45)
-      ? (input.mtfScore >= 15 ? 8 : 18)
+      ? (midSupport ? 6 : 15)
       : 0;
   const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
   const dScarAmmo = ctx.scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
@@ -1063,17 +1064,17 @@ function evaluateSignalInCourt(
 
   const margin = prosecutorScore - defenderScore;
   const hostileGate = ctx.surpriseBrake >= 0.3;
-  const conditionalMinMargin = hostileGate ? 10 : 6;
-  const conditionalMinObl = hostileGate ? 0.08 : -0.15;
+  const conditionalMinMargin = hostileGate ? 6 : 0;
+  const conditionalMinObl = hostileGate ? 0.0 : -0.15;
   const rangeEdgeAligned =
-    input.direction === 'TOP_SHORT' ? input.rangePos >= 66 : input.rangePos <= 34;
+    input.direction === 'TOP_SHORT' ? input.rangePos >= 64 : input.rangePos <= 36;
   let verdict: IfcaVerdict;
   let sizeMultiplier = 0;
 
   if (scarBlocked) {
     verdict = 'SCAR_VETO';
     sizeMultiplier = 0;
-  } else if (margin >= 24 && prosecutorScore >= 60 && obl.netBalance >= 0.22 && rangeEdgeAligned) {
+  } else if (margin >= 22 && prosecutorScore >= 58 && obl.netBalance >= 0.18 && rangeEdgeAligned) {
     verdict = 'COLLAPSE_CONVICTION';
     sizeMultiplier =
       ctx.surpriseBrake >= 0.45
@@ -1082,25 +1083,12 @@ function evaluateSignalInCourt(
           ? 1.18
           : 1.05;
   } else if (
-    !isMidRange &&
     margin >= conditionalMinMargin &&
     prosecutorScore >= 48 &&
     obl.netBalance >= conditionalMinObl
   ) {
     verdict = 'CONDITIONAL_STRIKE';
-    sizeMultiplier = ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45 ? 0.52 : 0.78;
-  } else if (
-    isMidRange &&
-    margin >= 18 &&
-    prosecutorScore >= 64 &&
-    obl.netBalance >= 0.4 &&
-    input.hasLiquidityTrapFactor &&
-    input.hasDivergenceFactor &&
-    input.mtfScore >= 15 &&
-    Math.abs(input.zScore) >= 1.3
-  ) {
-    verdict = 'CONDITIONAL_STRIKE';
-    sizeMultiplier = 0.52;
+    sizeMultiplier = ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45 ? 0.56 : isMidRange ? 0.72 : 0.82;
   } else {
     verdict = 'DEFENDER_SURVIVES';
     sizeMultiplier = 0;
