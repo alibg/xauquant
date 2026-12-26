@@ -637,14 +637,14 @@ export function runAnalysisAndBacktest(
     const e21 = ema21[i];
     const e50 = ema50[i];
     const e200 = ema200[i];
-    const macroBear = e50 !== null && e200 !== null ? (e50 < e200 && c.close < e50) : (e21 !== null && e50 !== null ? e21 < e50 && c.close < e21 : false);
-    const macroBull = e50 !== null && e200 !== null ? (e50 > e200 && c.close > e50) : (e21 !== null && e50 !== null ? e21 > e50 && c.close > e21 : false);
-    const withMacroCross =
+    const macroBear =
       e50 !== null && e200 !== null
-        ? (isShort ? e50 <= e200 : e50 >= e200)
-        : e21 !== null && e50 !== null
-          ? (isShort ? e21 <= e50 : e21 >= e50)
-          : false;
+        ? (e50 < e200 && c.close < e50) || (e21 !== null && e21 < e50 && c.close < e21 && c.close < e50 && c.close < e200)
+        : (e21 !== null && e50 !== null ? e21 < e50 && c.close < e21 : false);
+    const macroBull =
+      e50 !== null && e200 !== null
+        ? (e50 > e200 && c.close > e50) || (e21 !== null && e21 > e50 && c.close > e21 && c.close > e50 && c.close > e200)
+        : (e21 !== null && e50 !== null ? e21 > e50 && c.close > e21 : false);
     const fightingMacro = (isShort && macroBull) || (!isShort && macroBear);
 
     // 3-Bar Sweep Anchor Structural Stop Loss buffered by ATR (computed before friction gate)

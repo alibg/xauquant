@@ -107,6 +107,11 @@ class CollisionGrid {
     return rect;
   }
 
+  // Force-reserve high-priority UI (Active Trade Map pills) so secondary SMC labels never overlap them
+  reserve(rect: Rect): void {
+    this.placed.push(rect);
+  }
+
   private collides(a: Rect): boolean {
     const pad = 6;
     for (const b of this.placed) {
@@ -484,6 +489,7 @@ export const TradingChart = memo(function TradingChart({
     const nextHitboxes: SignalHitbox[] = [];
     const nextAnnotationHitboxes: AnnotationHitbox[] = [];
 
+    const isNarrow = plotRight < 420;
     const barToX = (idx: number, fallbackTime?: number): number | null => {
       const clampedIdx = Math.max(0, Math.min(snap.candles.length - 1, idx));
       const t = fallbackTime ?? snap.candles[clampedIdx]?.time;
@@ -494,6 +500,187 @@ export const TradingChart = memo(function TradingChart({
       const lx = timeScale.logicalToCoordinate(idx as unknown as Parameters<typeof timeScale.logicalToCoordinate>[0]);
       return lx;
     };
+
+    // Pre-compute & force-reserve Active Trade Map pills FIRST so SUP/DEM/OB/FVG/BOS/CHoCH NEVER collide with them
+    interface ActiveTradePill {
+      rawY: number;
+      drawY: number;
+      x: number;
+      y: number;
+      h: number;
+      w: number;
+      label: string;
+      color: string;
+      bg: string;
+      border: string;
+      isEntry: boolean;
+      boxRight: number;
+    }
+    const activeTradePills: ActiveTradePill[] = [];
+    let activeMapGeometry: {
+      isShort: boolean;
+      entryIdx: number;
+      exitIdx: number;
+      entryXRaw: number | null;
+      rawEndX: number | null;
+      boxLeft: number;
+      boxRight: number;
+      yEntry: number | null;
+      ySl: number | null;
+      yTp1: number | null;
+      yTp2: number | null;
+      yExit: number | null;
+    } | null = null;
+
+    if (ov.signals && activeSig && activeOutcome && !hideStaleActive) {
+      const isShort = activeSig.direction === 'TOP_SHORT';
+      const entryIdx = Math.max(0, Math.min(snap.candles.length - 1, activeSig.barIndex));
+      const exitIdx = activeIsClosed
+        ? Math.max(entryIdx, Math.min(snap.candles.length - 1, activeOutcome.exitBarIdx))
+        : snap.candles.length - 1;
+      const spanIntersectsView = !activeIsClosed
+        ? entryIdx <= maxIdx + 4
+        : entryIdx <= maxIdx && exitIdx >= minIdx;
+
+      if (spanIntersectsView) {
+        const entryXRaw = barToX(entryIdx, activeSig.time);
+        const rawEndX = activeIsClosed
+          ? barToX(exitIdx, activeOutcome.exitTime)
+          : (() => {
+              const lastX = barToX(snap.candles.length - 1, lastTime);
+              return lastX !== null ? Math.min(plotRight - 4, lastX + 26) : plotRight - 4;
+            })();
+        if (entryXRaw !== null || rawEndX !== null) {
+          const boxLeft = Math.max(0, Math.min(plotRight - 14, entryXRaw ?? 0));
+          const boxRight = activeIsClosed
+            ? Math.max(boxLeft + 14, Math.min(plotRight - 4, rawEndX ?? plotRight - 4))
+            : Math.max(boxLeft + 24, Math.min(plotRight - 4, rawEndX ?? plotRight - 4));
+          const yEntry = series.priceToCoordinate(activeSig.entry);
+          const ySl = series.priceToCoordinate(activeSig.stopLoss);
+          const yTp1 = series.priceToCoordinate(activeSig.tp1);
+          const yTp2 = series.priceToCoordinate(activeSig.tp2);
+          const yExit = series.priceToCoordinate(activeOutcome.exitPrice);
+
+          activeMapGeometry = {
+            isShort, entryIdx, exitIdx, entryXRaw, rawEndX,
+            boxLeft, boxRight, yEntry, ySl, yTp1, yTp2, yExit,
+          };
+
+          const ifcaMult =
+            engineModeRef.current === 'IFCA' && activeSig.ifca && activeSig.ifca.sizeMultiplier > 0
+              ? activeSig.ifca.sizeMultiplier
+              : 1;
+          const actualRiskUsd = Math.max(1, riskUsdRef.current * ifcaMult);
+          const rSign = activeOutcome.netR >= 0 ? '+' : '';
+          const statusTag = activeIsClosed
+            ? isNarrow
+              ? `${activeOutcome.statusTag} ${rSign}${activeOutcome.netR.toFixed(1)}R`
+              : `${activeOutcome.statusTag} ${rSign}${activeOutcome.netR.toFixed(1)}R · ${formatShortTradeDate(activeSig.time)}`
+            : `LIVE ${rSign}${activeOutcome.netR.toFixed(1)}R`;
+          const multTxt = !isNarrow && ifcaMult !== 1 ? ` ${ifcaMult.toFixed(2)}×` : '';
+
+          const rawLevels: Array<{
+            price: number; color: string; bg: string; border: string; label: string; isEntry: boolean;
+          }> = [
+            {
+              price: activeSig.entry,
+              color: '#FFFFFF',
+              bg: activeIsClosed
+                ? activeOutcome.isWin
+                  ? isDark ? 'rgba(5, 150, 105, 0.92)' : 'rgba(14, 143, 100, 0.92)'
+                  : activeOutcome.exitReason === 'BE'
+                    ? isDark ? 'rgba(71, 85, 105, 0.92)' : 'rgba(100, 116, 139, 0.92)'
+                    : isDark ? 'rgba(185, 28, 28, 0.92)' : 'rgba(201, 50, 50, 0.92)'
+                : isShort ? bearColor : bullColor,
+              border: activeIsClosed ? 'rgba(255, 255, 255, 0.35)' : isShort ? bearColor : bullColor,
+              label: `${isShort ? '▼ S1' : '▲ B1'}${multTxt} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
+              isEntry: true,
+            },
+            {
+              price: activeSig.stopLoss,
+              color: bearColor,
+              bg: isDark ? 'rgba(24, 16, 18, 0.94)' : 'rgba(255, 241, 242, 0.96)',
+              border: isDark ? 'rgba(239, 68, 68, 0.48)' : 'rgba(201, 50, 50, 0.42)',
+              label: isNarrow
+                ? `SL ${formatPrice(activeSig.stopLoss, snap.symbol)}`
+                : `SL ${formatPrice(activeSig.stopLoss, snap.symbol)} (−$${Math.round(actualRiskUsd)})`,
+              isEntry: false,
+            },
+            {
+              price: activeSig.tp1,
+              color: bullColor,
+              bg: isDark ? 'rgba(14, 24, 22, 0.94)' : 'rgba(236, 253, 245, 0.96)',
+              border: isDark ? 'rgba(16, 185, 129, 0.38)' : 'rgba(14, 143, 100, 0.34)',
+              label: isNarrow
+                ? `TP1 ${formatPrice(activeSig.tp1, snap.symbol)}`
+                : `TP1 ${formatPrice(activeSig.tp1, snap.symbol)} (+$${Math.round(actualRiskUsd * activeSig.rr1)})`,
+              isEntry: false,
+            },
+            {
+              price: activeSig.tp2,
+              color: bullColor,
+              bg: isDark ? 'rgba(12, 28, 24, 0.95)' : 'rgba(220, 252, 231, 0.96)',
+              border: isDark ? 'rgba(16, 185, 129, 0.52)' : 'rgba(14, 143, 100, 0.46)',
+              label: isNarrow
+                ? `TP2 ${formatPrice(activeSig.tp2, snap.symbol)}`
+                : `TP2 ${formatPrice(activeSig.tp2, snap.symbol)} (+$${Math.round(actualRiskUsd * activeSig.rr2)})`,
+              isEntry: false,
+            },
+          ];
+
+          const maxPillW = Math.max(110, plotRight - 10);
+          for (const lv of rawLevels) {
+            const y = series.priceToCoordinate(lv.price);
+            if (y === null || y < plotTop - 24 || y > plotBottom + 24) continue;
+            const entryFont = isNarrow ? '700 8.5px "IBM Plex Mono", monospace' : '700 9.5px "IBM Plex Mono", monospace';
+            const lvlFont = isNarrow ? '700 8px "IBM Plex Mono", monospace' : '700 8.5px "IBM Plex Mono", monospace';
+            ctx.font = lv.isEntry ? entryFont : lvlFont;
+            const w = Math.min(maxPillW, ctx.measureText(lv.label).width + (lv.isEntry ? 14 : 11));
+            const h = lv.isEntry ? (isNarrow ? 19 : 21) : (isNarrow ? 15 : 16);
+            const clampedY = Math.max(plotTop + h / 2 + 2, Math.min(plotBottom - h / 2 - 2, y));
+            activeTradePills.push({
+              rawY: y,
+              drawY: clampedY,
+              x: 0,
+              y: 0,
+              h,
+              w,
+              label: lv.label,
+              color: lv.color,
+              bg: lv.bg,
+              border: lv.border,
+              isEntry: lv.isEntry,
+              boxRight,
+            });
+          }
+
+          activeTradePills.sort((a, b) => a.drawY - b.drawY);
+          const minGap = 4;
+          for (let k = 1; k < activeTradePills.length; k++) {
+            const prev = activeTradePills[k - 1];
+            const cur = activeTradePills[k];
+            const minAllowed = prev.drawY + prev.h / 2 + minGap + cur.h / 2;
+            if (cur.drawY < minAllowed) cur.drawY = minAllowed;
+          }
+          for (let k = activeTradePills.length - 1; k >= 0; k--) {
+            const cur = activeTradePills[k];
+            const maxAllowed =
+              k === activeTradePills.length - 1
+                ? plotBottom - cur.h / 2 - 2
+                : activeTradePills[k + 1].drawY - activeTradePills[k + 1].h / 2 - minGap - cur.h / 2;
+            if (cur.drawY > maxAllowed) {
+              cur.drawY = Math.max(plotTop + cur.h / 2 + 2, maxAllowed);
+            }
+          }
+          const rightEdge = activeIsClosed ? Math.min(plotRight - 4, boxRight + 2) : plotRight - 6;
+          for (const p of activeTradePills) {
+            p.x = Math.max(4, Math.min(Math.max(4, plotRight - p.w - 4), rightEdge - p.w));
+            p.y = p.drawY - p.h / 2;
+            grid.reserve({ x: p.x - 2, y: p.y - 2, w: p.w + 4, h: p.h + 4 });
+          }
+        }
+      }
+    }
 
     ctx.save();
     ctx.beginPath();
@@ -711,7 +898,7 @@ export const TradingChart = memo(function TradingChart({
         ctx.lineTo(plotRight, top);
         ctx.stroke();
         ctx.setLineDash([]);
-        const lbl = langRef.current === 'ar' ? 'SUP · بيع' : 'SUP';
+        const lbl = !isNarrow && langRef.current === 'ar' ? 'SUP · بيع' : 'SUP';
         ctx.font = '600 8.5px "IBM Plex Mono", monospace';
         const w = ctx.measureText(lbl).width + 10;
         const r = grid.tryPlaceExact({ x: bandStart + 6, y: top + 3, w, h: 14 });
@@ -749,7 +936,7 @@ export const TradingChart = memo(function TradingChart({
         ctx.lineTo(plotRight, top + h);
         ctx.stroke();
         ctx.setLineDash([]);
-        const lbl = langRef.current === 'ar' ? 'DEM · شراء' : 'DEM';
+        const lbl = !isNarrow && langRef.current === 'ar' ? 'DEM · شراء' : 'DEM';
         ctx.font = '600 8.5px "IBM Plex Mono", monospace';
         const w = ctx.measureText(lbl).width + 10;
         const r = grid.tryPlaceExact({ x: bandStart + 6, y: top + h - 17, w, h: 14 });
@@ -1288,336 +1475,183 @@ export const TradingChart = memo(function TradingChart({
       }
     }
 
-    // 4. Active Signal Institutional Trade Map (Risk/Reward Box + Trajectory + Guaranteed Non-Colliding Pills)
-    if (ov.signals && activeSig && activeOutcome && !hideStaleActive) {
-      const isShort = activeSig.direction === 'TOP_SHORT';
-      const entryIdx = Math.max(0, Math.min(snap.candles.length - 1, activeSig.barIndex));
-      const exitIdx = activeIsClosed
-        ? Math.max(entryIdx, Math.min(snap.candles.length - 1, activeOutcome.exitBarIdx))
-        : snap.candles.length - 1;
+    // 4. Active Signal Institutional Trade Map (Risk/Reward Box + Trajectory + Pre-Reserved Non-Colliding Pills)
+    if (ov.signals && activeSig && activeOutcome && !hideStaleActive && activeMapGeometry) {
+      const {
+        isShort, entryXRaw, rawEndX, boxLeft, boxRight,
+        yEntry, ySl, yTp1, yTp2, yExit,
+      } = activeMapGeometry;
 
-      // Only draw if the trade span actually intersects the visible chart window (never teleport off-screen signals to center!)
-      const spanIntersectsView = !activeIsClosed
-        ? entryIdx <= maxIdx + 4
-        : entryIdx <= maxIdx && exitIdx >= minIdx;
+      // 4a. Shaded Risk & Reward Map Boxes (TradingView-grade Position Tool)
+      if (yEntry !== null && yTp2 !== null && boxRight > boxLeft + 4) {
+        const top = Math.max(plotTop, Math.min(yEntry, yTp2));
+        const bot = Math.min(plotBottom, Math.max(yEntry, yTp2));
+        if (bot > top + 2) {
+          ctx.save();
+          ctx.fillStyle = isDark
+            ? activeIsClosed ? 'rgba(16, 185, 129, 0.06)' : 'rgba(16, 185, 129, 0.11)'
+            : activeIsClosed ? 'rgba(14, 143, 100, 0.05)' : 'rgba(14, 143, 100, 0.095)';
+          ctx.strokeStyle = isDark
+            ? activeIsClosed ? 'rgba(16, 185, 129, 0.22)' : 'rgba(16, 185, 129, 0.42)'
+            : activeIsClosed ? 'rgba(14, 143, 100, 0.20)' : 'rgba(14, 143, 100, 0.36)';
+          ctx.lineWidth = 0.85;
+          drawRoundRect(ctx, boxLeft, top, boxRight - boxLeft, bot - top, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
 
-      if (spanIntersectsView) {
-        const entryXRaw = barToX(entryIdx, activeSig.time);
-        const rawEndX = activeIsClosed
-          ? barToX(exitIdx, activeOutcome.exitTime)
-          : (() => {
-              const lastX = barToX(snap.candles.length - 1, lastTime);
-              return lastX !== null ? Math.min(plotRight - 4, lastX + 26) : plotRight - 4;
-            })();
+      if (yEntry !== null && ySl !== null && boxRight > boxLeft + 4) {
+        const top = Math.max(plotTop, Math.min(yEntry, ySl));
+        const bot = Math.min(plotBottom, Math.max(yEntry, ySl));
+        if (bot > top + 2) {
+          ctx.save();
+          ctx.fillStyle = isDark
+            ? activeIsClosed ? 'rgba(239, 68, 68, 0.06)' : 'rgba(239, 68, 68, 0.11)'
+            : activeIsClosed ? 'rgba(201, 50, 50, 0.05)' : 'rgba(201, 50, 50, 0.095)';
+          ctx.strokeStyle = isDark
+            ? activeIsClosed ? 'rgba(239, 68, 68, 0.22)' : 'rgba(239, 68, 68, 0.42)'
+            : activeIsClosed ? 'rgba(201, 50, 50, 0.20)' : 'rgba(201, 50, 50, 0.36)';
+          ctx.lineWidth = 0.85;
+          drawRoundRect(ctx, boxLeft, top, boxRight - boxLeft, bot - top, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
 
-        if (entryXRaw !== null || rawEndX !== null) {
-          const boxLeft = Math.max(0, Math.min(plotRight - 14, entryXRaw ?? 0));
-          const boxRight = activeIsClosed
-            ? Math.max(boxLeft + 14, Math.min(plotRight - 4, rawEndX ?? plotRight - 4))
-            : Math.max(boxLeft + 24, Math.min(plotRight - 4, rawEndX ?? plotRight - 4));
+      // Crisp vertical left spine linking SL ↔ Entry ↔ TP2
+      if (entryXRaw !== null && entryXRaw >= 0 && entryXRaw <= plotRight && ySl !== null && yTp2 !== null) {
+        const sTop = Math.max(plotTop, Math.min(ySl, yTp2));
+        const sBot = Math.min(plotBottom, Math.max(ySl, yTp2));
+        ctx.strokeStyle = activeIsClosed
+          ? activeOutcome.isWin ? bullColor : bearColor
+          : goldColor;
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.68;
+        ctx.beginPath();
+        ctx.moveTo(entryXRaw, sTop);
+        ctx.lineTo(entryXRaw, sBot);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
 
-          const yEntry = series.priceToCoordinate(activeSig.entry);
-          const ySl = series.priceToCoordinate(activeSig.stopLoss);
-          const yTp1 = series.priceToCoordinate(activeSig.tp1);
-          const yTp2 = series.priceToCoordinate(activeSig.tp2);
-          const yExit = series.priceToCoordinate(activeOutcome.exitPrice);
+      // Horizontal reference lines inside the map box
+      const drawHorzLine = (y: number | null, color: string, width: number, alpha: number, dash: number[]) => {
+        if (y === null || y < plotTop || y > plotBottom) return;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = width;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(boxLeft, y);
+        ctx.lineTo(boxRight, y);
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawHorzLine(
+        yEntry,
+        activeIsClosed
+          ? activeOutcome.isWin ? bullColor : bearColor
+          : isShort ? bearColor : bullColor,
+        1.5,
+        activeIsClosed ? 0.72 : 0.94,
+        activeIsClosed ? [4, 3] : [],
+      );
+      drawHorzLine(ySl, bearColor, 1, activeIsClosed ? 0.45 : 0.72, [3, 3]);
+      drawHorzLine(yTp1, bullColor, 0.9, activeIsClosed ? 0.35 : 0.62, [2, 3]);
+      drawHorzLine(yTp2, bullColor, 1, activeIsClosed ? 0.45 : 0.72, [3, 3]);
 
-          const ifcaMult =
-            engineModeRef.current === 'IFCA' && activeSig.ifca && activeSig.ifca.sizeMultiplier > 0
-              ? activeSig.ifca.sizeMultiplier
-              : 1;
-          const actualRiskUsd = Math.max(1, riskUsdRef.current * ifcaMult);
-          const rSign = activeOutcome.netR >= 0 ? '+' : '';
-          const statusTag = activeIsClosed
-            ? `${activeOutcome.statusTag} ${rSign}${activeOutcome.netR.toFixed(1)}R · ${formatShortTradeDate(activeSig.time)}`
-            : `LIVE ${rSign}${activeOutcome.netR.toFixed(1)}R`;
+      // Actual Entry → Exit / Live Trajectory Path Line
+      if (yEntry !== null && yExit !== null && entryXRaw !== null && rawEndX !== null) {
+        const pathX1 = Math.max(0, Math.min(plotRight, entryXRaw));
+        const pathX2 = activeIsClosed
+          ? Math.max(0, Math.min(plotRight, rawEndX))
+          : Math.max(0, Math.min(plotRight, barToX(snap.candles.length - 1, lastTime) ?? boxRight));
+        const pathColor = activeIsClosed
+          ? activeOutcome.netR > 0
+            ? bullColor
+            : activeOutcome.exitReason === 'BE'
+              ? (isDark ? '#94A3B8' : '#64748B')
+              : bearColor
+          : activeOutcome.netR >= 0 ? bullColor : bearColor;
+        ctx.save();
+        ctx.strokeStyle = pathColor;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash(activeIsClosed ? [] : [3, 3]);
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(pathX1, Math.max(plotTop, Math.min(plotBottom, yEntry)));
+        ctx.lineTo(pathX2, Math.max(plotTop, Math.min(plotBottom, yExit)));
+        ctx.stroke();
+        ctx.restore();
 
-          // 4a. Shaded Risk & Reward Map Boxes (TradingView-grade Position Tool)
-          if (yEntry !== null && yTp2 !== null && boxRight > boxLeft + 4) {
-            const top = Math.max(plotTop, Math.min(yEntry, yTp2));
-            const bot = Math.min(plotBottom, Math.max(yEntry, yTp2));
-            if (bot > top + 2) {
-              ctx.save();
-              ctx.fillStyle = isDark
-                ? activeIsClosed ? 'rgba(16, 185, 129, 0.065)' : 'rgba(16, 185, 129, 0.11)'
-                : activeIsClosed ? 'rgba(14, 143, 100, 0.055)' : 'rgba(14, 143, 100, 0.095)';
-              ctx.strokeStyle = isDark
-                ? activeIsClosed ? 'rgba(16, 185, 129, 0.24)' : 'rgba(16, 185, 129, 0.42)'
-                : activeIsClosed ? 'rgba(14, 143, 100, 0.22)' : 'rgba(14, 143, 100, 0.36)';
-              ctx.lineWidth = 0.85;
-              drawRoundRect(ctx, boxLeft, top, boxRight - boxLeft, bot - top, 5);
-              ctx.fill();
-              ctx.stroke();
-              ctx.restore();
-            }
-          }
+        // Entry anchor ring
+        if (entryXRaw >= 0 && entryXRaw <= plotRight && yEntry >= plotTop && yEntry <= plotBottom) {
+          ctx.beginPath();
+          ctx.arc(entryXRaw, yEntry, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = isDark ? '#0B0F17' : '#FFFFFF';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = isShort ? bearColor : bullColor;
+          ctx.stroke();
+        }
 
-          if (yEntry !== null && ySl !== null && boxRight > boxLeft + 4) {
-            const top = Math.max(plotTop, Math.min(yEntry, ySl));
-            const bot = Math.min(plotBottom, Math.max(yEntry, ySl));
-            if (bot > top + 2) {
-              ctx.save();
-              ctx.fillStyle = isDark
-                ? activeIsClosed ? 'rgba(239, 68, 68, 0.065)' : 'rgba(239, 68, 68, 0.11)'
-                : activeIsClosed ? 'rgba(201, 50, 50, 0.055)' : 'rgba(201, 50, 50, 0.095)';
-              ctx.strokeStyle = isDark
-                ? activeIsClosed ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.42)'
-                : activeIsClosed ? 'rgba(201, 50, 50, 0.22)' : 'rgba(201, 50, 50, 0.36)';
-              ctx.lineWidth = 0.85;
-              drawRoundRect(ctx, boxLeft, top, boxRight - boxLeft, bot - top, 5);
-              ctx.fill();
-              ctx.stroke();
-              ctx.restore();
-            }
-          }
+        // Crisp Exit badge directly on the exit candle for closed trades
+        if (activeIsClosed && rawEndX >= 0 && rawEndX <= plotRight && yExit >= plotTop && yExit <= plotBottom) {
+          ctx.beginPath();
+          ctx.arc(rawEndX, yExit, 4.6, 0, Math.PI * 2);
+          ctx.fillStyle = pathColor;
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = isDark ? '#0B0F17' : '#FFFFFF';
+          ctx.stroke();
+        }
+      }
 
-          // Crisp vertical left spine linking SL ↔ Entry ↔ TP2
-          if (entryXRaw !== null && entryXRaw >= 0 && entryXRaw <= plotRight && ySl !== null && yTp2 !== null) {
-            const sTop = Math.max(plotTop, Math.min(ySl, yTp2));
-            const sBot = Math.min(plotBottom, Math.max(ySl, yTp2));
-            ctx.strokeStyle = activeIsClosed
-              ? activeOutcome.isWin ? bullColor : bearColor
-              : goldColor;
-            ctx.lineWidth = 1.8;
-            ctx.globalAlpha = 0.72;
-            ctx.beginPath();
-            ctx.moveTo(entryXRaw, sTop);
-            ctx.lineTo(entryXRaw, sBot);
-            ctx.stroke();
-            ctx.globalAlpha = 1;
-          }
+      // 4b. Paint pre-reserved guaranteed non-overlapping pills cleanly on top
+      for (const p of activeTradePills) {
+        const entryFont = isNarrow ? '700 8.5px "IBM Plex Mono", monospace' : '700 9.5px "IBM Plex Mono", monospace';
+        const lvlFont = isNarrow ? '700 8px "IBM Plex Mono", monospace' : '700 8.5px "IBM Plex Mono", monospace';
+        ctx.font = p.isEntry ? entryFont : lvlFont;
 
-          // Horizontal reference lines inside the map box
-          const drawHorzLine = (y: number | null, color: string, width: number, alpha: number, dash: number[]) => {
-            if (y === null || y < plotTop || y > plotBottom) return;
-            ctx.save();
-            ctx.strokeStyle = color;
-            ctx.globalAlpha = alpha;
-            ctx.lineWidth = width;
-            ctx.setLineDash(dash);
-            ctx.beginPath();
-            ctx.moveTo(boxLeft, y);
-            ctx.lineTo(boxRight, y);
-            ctx.stroke();
-            ctx.restore();
-          };
-          drawHorzLine(
-            yEntry,
-            activeIsClosed
-              ? activeOutcome.isWin ? bullColor : bearColor
-              : isShort ? bearColor : bullColor,
-            1.6,
-            activeIsClosed ? 0.78 : 0.94,
-            activeIsClosed ? [4, 3] : [],
-          );
-          drawHorzLine(ySl, bearColor, 1, activeIsClosed ? 0.45 : 0.72, [3, 3]);
-          drawHorzLine(yTp1, bullColor, 0.9, activeIsClosed ? 0.35 : 0.62, [2, 3]);
-          drawHorzLine(yTp2, bullColor, 1, activeIsClosed ? 0.45 : 0.72, [3, 3]);
+        if (Math.abs(p.drawY - p.rawY) > 4 && p.rawY >= plotTop && p.rawY <= plotBottom) {
+          ctx.save();
+          ctx.strokeStyle = p.isEntry ? p.bg : p.border;
+          ctx.lineWidth = 0.8;
+          ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          ctx.moveTo(p.x + p.w - 2, p.drawY);
+          ctx.lineTo(Math.min(plotRight - 2, p.boxRight), p.rawY);
+          ctx.stroke();
+          ctx.restore();
+        }
 
-          // Actual Entry → Exit / Live Trajectory Path Line
-          if (yEntry !== null && yExit !== null && entryXRaw !== null && rawEndX !== null) {
-            const pathX1 = Math.max(0, Math.min(plotRight, entryXRaw));
-            const pathX2 = activeIsClosed
-              ? Math.max(0, Math.min(plotRight, rawEndX))
-              : Math.max(0, Math.min(plotRight, barToX(snap.candles.length - 1, lastTime) ?? boxRight));
-            const pathColor = activeIsClosed
-              ? activeOutcome.netR > 0
-                ? bullColor
-                : activeOutcome.exitReason === 'BE'
-                  ? (isDark ? '#94A3B8' : '#64748B')
-                  : bearColor
-              : activeOutcome.netR >= 0 ? bullColor : bearColor;
-            ctx.save();
-            ctx.strokeStyle = pathColor;
-            ctx.lineWidth = 1.65;
-            ctx.setLineDash(activeIsClosed ? [] : [3, 3]);
-            ctx.globalAlpha = 0.85;
-            ctx.beginPath();
-            ctx.moveTo(pathX1, Math.max(plotTop, Math.min(plotBottom, yEntry)));
-            ctx.lineTo(pathX2, Math.max(plotTop, Math.min(plotBottom, yExit)));
-            ctx.stroke();
-            ctx.restore();
+        if (p.isEntry) {
+          ctx.fillStyle = isDark ? 'rgba(0,0,0,0.34)' : 'rgba(15,23,42,0.16)';
+          drawRoundRect(ctx, p.x, p.y + 1.5, p.w, p.h, 9.5);
+          ctx.fill();
+        }
+        ctx.fillStyle = p.bg;
+        ctx.strokeStyle = p.border;
+        ctx.lineWidth = 1;
+        drawRoundRect(ctx, p.x, p.y, p.w, p.h, p.isEntry ? 9.5 : 4.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = p.color;
+        ctx.fillText(
+          p.label,
+          p.x + (p.isEntry ? 7 : 5.5),
+          p.y + (p.isEntry ? (isNarrow ? 12.6 : 13.8) : (isNarrow ? 10.6 : 11.2)),
+        );
 
-            // Entry anchor ring
-            if (entryXRaw >= 0 && entryXRaw <= plotRight && yEntry >= plotTop && yEntry <= plotBottom) {
-              ctx.beginPath();
-              ctx.arc(entryXRaw, yEntry, 4.2, 0, Math.PI * 2);
-              ctx.fillStyle = isDark ? '#0B0F17' : '#FFFFFF';
-              ctx.fill();
-              ctx.lineWidth = 2;
-              ctx.strokeStyle = isShort ? bearColor : bullColor;
-              ctx.stroke();
-            }
-
-            // Crisp Exit badge directly on the exit candle for closed trades
-            if (activeIsClosed && rawEndX >= 0 && rawEndX <= plotRight && yExit >= plotTop && yExit <= plotBottom) {
-              ctx.beginPath();
-              ctx.arc(rawEndX, yExit, 4.6, 0, Math.PI * 2);
-              ctx.fillStyle = pathColor;
-              ctx.fill();
-              ctx.lineWidth = 1.6;
-              ctx.strokeStyle = isDark ? '#0B0F17' : '#FFFFFF';
-              ctx.stroke();
-            }
-          }
-
-          // 4b. Guaranteed Non-Colliding Stacked Pills for ALL 4 levels (Entry, SL, TP1, TP2)
-          interface LevelPill {
-            rawY: number;
-            drawY: number;
-            h: number;
-            w: number;
-            label: string;
-            color: string;
-            bg: string;
-            border: string;
-            isEntry: boolean;
-          }
-
-          const rawLevels: Array<{
-            price: number;
-            color: string;
-            bg: string;
-            border: string;
-            label: string;
-            isEntry: boolean;
-          }> = [
-            {
-              price: activeSig.entry,
-              color: '#FFFFFF',
-              bg: activeIsClosed
-                ? activeOutcome.isWin
-                  ? isDark ? 'rgba(5, 150, 105, 0.92)' : 'rgba(14, 143, 100, 0.92)'
-                  : activeOutcome.exitReason === 'BE'
-                    ? isDark ? 'rgba(71, 85, 105, 0.92)' : 'rgba(100, 116, 139, 0.92)'
-                    : isDark ? 'rgba(185, 28, 28, 0.92)' : 'rgba(201, 50, 50, 0.92)'
-                : isShort ? bearColor : bullColor,
-              border: activeIsClosed
-                ? 'rgba(255, 255, 255, 0.35)'
-                : isShort ? bearColor : bullColor,
-              label: `${isShort ? '▼ S1' : '▲ B1'}${ifcaMult !== 1 ? ` ${ifcaMult.toFixed(2)}×` : ''} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
-              isEntry: true,
-            },
-            {
-              price: activeSig.stopLoss,
-              color: bearColor,
-              bg: isDark ? 'rgba(24, 16, 18, 0.94)' : 'rgba(255, 241, 242, 0.96)',
-              border: isDark ? 'rgba(239, 68, 68, 0.48)' : 'rgba(201, 50, 50, 0.42)',
-              label: `SL ${formatPrice(activeSig.stopLoss, snap.symbol)} (−$${Math.round(actualRiskUsd)})`,
-              isEntry: false,
-            },
-            {
-              price: activeSig.tp1,
-              color: bullColor,
-              bg: isDark ? 'rgba(14, 24, 22, 0.94)' : 'rgba(236, 253, 245, 0.96)',
-              border: isDark ? 'rgba(16, 185, 129, 0.38)' : 'rgba(14, 143, 100, 0.34)',
-              label: `TP1 ${formatPrice(activeSig.tp1, snap.symbol)} (+$${Math.round(actualRiskUsd * activeSig.rr1)})`,
-              isEntry: false,
-            },
-            {
-              price: activeSig.tp2,
-              color: bullColor,
-              bg: isDark ? 'rgba(12, 28, 24, 0.95)' : 'rgba(220, 252, 231, 0.96)',
-              border: isDark ? 'rgba(16, 185, 129, 0.52)' : 'rgba(14, 143, 100, 0.46)',
-              label: `TP2 ${formatPrice(activeSig.tp2, snap.symbol)} (+$${Math.round(actualRiskUsd * activeSig.rr2)})`,
-              isEntry: false,
-            },
-          ];
-
-          const pills: LevelPill[] = [];
-          for (const lv of rawLevels) {
-            const y = series.priceToCoordinate(lv.price);
-            if (y === null || y < plotTop - 24 || y > plotBottom + 24) continue;
-            ctx.font = lv.isEntry
-              ? '700 9.5px "IBM Plex Mono", monospace'
-              : '700 8.5px "IBM Plex Mono", monospace';
-            const w = ctx.measureText(lv.label).width + (lv.isEntry ? 16 : 12);
-            const h = lv.isEntry ? 21 : 16;
-            const clampedY = Math.max(plotTop + h / 2 + 2, Math.min(plotBottom - h / 2 - 2, y));
-            pills.push({
-              rawY: y,
-              drawY: clampedY,
-              h,
-              w,
-              label: lv.label,
-              color: lv.color,
-              bg: lv.bg,
-              border: lv.border,
-              isEntry: lv.isEntry,
-            });
-          }
-
-          // Sort top-to-bottom and resolve vertical overlap cleanly so ALL 4 pills stay visible
-          pills.sort((a, b) => a.drawY - b.drawY);
-          const minGap = 3.5;
-          for (let k = 1; k < pills.length; k++) {
-            const prev = pills[k - 1];
-            const cur = pills[k];
-            const minAllowed = prev.drawY + prev.h / 2 + minGap + cur.h / 2;
-            if (cur.drawY < minAllowed) {
-              cur.drawY = minAllowed;
-            }
-          }
-          // Push back up if bottom overflowed plotBottom
-          for (let k = pills.length - 1; k >= 0; k--) {
-            const cur = pills[k];
-            const maxAllowed =
-              k === pills.length - 1
-                ? plotBottom - cur.h / 2 - 2
-                : pills[k + 1].drawY - pills[k + 1].h / 2 - minGap - cur.h / 2;
-            if (cur.drawY > maxAllowed) {
-              cur.drawY = Math.max(plotTop + cur.h / 2 + 2, maxAllowed);
-            }
-          }
-
-          const rightEdge = activeIsClosed ? Math.min(plotRight - 4, boxRight + 2) : plotRight - 6;
-          for (const p of pills) {
-            ctx.font = p.isEntry
-              ? '700 9.5px "IBM Plex Mono", monospace'
-              : '700 8.5px "IBM Plex Mono", monospace';
-            const pillX = Math.max(6, Math.min(plotRight - p.w - 6, rightEdge - p.w));
-            const pillY = p.drawY - p.h / 2;
-
-            // Gentle pointer tick if stacking nudged this pill away from its exact price line
-            if (Math.abs(p.drawY - p.rawY) > 4 && p.rawY >= plotTop && p.rawY <= plotBottom) {
-              ctx.save();
-              ctx.strokeStyle = p.isEntry ? p.bg : p.border;
-              ctx.lineWidth = 0.8;
-              ctx.setLineDash([2, 2]);
-              ctx.beginPath();
-              ctx.moveTo(pillX + p.w - 2, p.drawY);
-              ctx.lineTo(Math.min(plotRight - 2, boxRight), p.rawY);
-              ctx.stroke();
-              ctx.restore();
-            }
-
-            if (p.isEntry) {
-              ctx.fillStyle = isDark ? 'rgba(0,0,0,0.34)' : 'rgba(15,23,42,0.16)';
-              drawRoundRect(ctx, pillX, pillY + 1.5, p.w, p.h, 10.5);
-              ctx.fill();
-            }
-            ctx.fillStyle = p.bg;
-            ctx.strokeStyle = p.border;
-            ctx.lineWidth = 1;
-            drawRoundRect(ctx, pillX, pillY, p.w, p.h, p.isEntry ? 10.5 : 4.5);
-            ctx.fill();
-            ctx.stroke();
-            ctx.fillStyle = p.color;
-            ctx.fillText(
-              p.label,
-              pillX + (p.isEntry ? 8 : 6),
-              pillY + (p.isEntry ? 13.8 : 11.2),
-            );
-
-            // Reserve space in CollisionGrid so OB/CHoCH/PDH never overlap trade map pills
-            grid.tryPlaceExact({ x: pillX, y: pillY, w: p.w, h: p.h });
-            if (p.isEntry) {
-              nextHitboxes.push({
-                x: pillX - 6, y: pillY - 6, w: p.w + 12, h: p.h + 12,
-                signal: activeSig,
-              });
-            }
-          }
+        if (p.isEntry) {
+          nextHitboxes.push({
+            x: p.x - 6, y: p.y - 6, w: p.w + 12, h: p.h + 12,
+            signal: activeSig,
+          });
         }
       }
     }
@@ -1672,7 +1706,7 @@ export const TradingChart = memo(function TradingChart({
     // 5. Recent Structure Break Labels (up to 5 in SMC full mode, 3 in clean mode)
     if (ov.zones) {
       let drawnBreaks = 0;
-      const breakCap = ov.smcFull ? 5 : 3;
+      const breakCap = isNarrow ? (ov.smcFull ? 3 : 2) : (ov.smcFull ? 5 : 3);
       ctx.font = '700 8.5px "IBM Plex Mono", monospace';
       for (let i = snap.breaks.length - 1; i >= 0 && drawnBreaks < breakCap; i--) {
         const br = snap.breaks[i];
@@ -1683,7 +1717,8 @@ export const TradingChart = memo(function TradingChart({
         const isBull = br.direction === 'BULLISH';
         const lbl = br.kind === 'CHoCH' ? (isBull ? '↗ CHoCH' : '↘ CHoCH') : (isBull ? '↑ BOS' : '↓ BOS');
         const tw = ctx.measureText(lbl).width + 10;
-        const placed = grid.tryPlaceExact({ x: x - tw / 2, y: y - 7.5, w: tw, h: 15 });
+        const bx = Math.max(4, Math.min(Math.max(4, plotRight - tw - 4), x - tw / 2));
+        const placed = grid.tryPlaceExact({ x: bx, y: y - 7.5, w: tw, h: 15 });
         if (!placed) continue;
         drawnBreaks++;
         ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(253, 252, 250, 0.92)';
@@ -1926,12 +1961,15 @@ export const TradingChart = memo(function TradingChart({
           ctx.stroke();
         }
 
-        // Main vivid circular jewel body
+        // Main circular jewel body (muted slate tint for closed losing trades so it never looks like an active buy/sell)
+        const isClosedLoss = Boolean(sigIsClosed && sigOutcome && sigOutcome.exitReason !== 'BE' && sigOutcome.netR <= 0);
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.fillStyle = isShort
-          ? (isDark ? '#DC2626' : '#C93232')
-          : (isDark ? '#059669' : '#0B8F63');
+        ctx.fillStyle = isClosedLoss
+          ? (isDark ? '#475569' : '#64748B')
+          : isShort
+            ? (isDark ? '#DC2626' : '#C93232')
+            : (isDark ? '#059669' : '#0B8F63');
         ctx.fill();
 
         // Subtle lower depth crescent for glass-jewel dimension (zero allocation)
