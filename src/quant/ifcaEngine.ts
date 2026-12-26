@@ -887,9 +887,10 @@ function evaluateSignalInCourt(
   const scarSim = queryVaultSimilarity(ctx.scarVault, fingerprint);
   const victorySim = queryVaultSimilarity(ctx.victoryVault, fingerprint);
   const scarBlocked =
-    ctx.scarVault.length >= 2 &&
-    scarSim >= 0.78 &&
-    scarSim - victorySim >= 0.18;
+    ctx.scarVault.length >= 3 &&
+    scarSim >= 0.89 &&
+    scarSim - victorySim >= 0.25 &&
+    victorySim < 0.65;
 
   const laws = {
     sweepRupture: Math.max(sweepRupture, input.hasLiquidityTrapFactor ? 0.72 : 0),
@@ -938,6 +939,11 @@ function evaluateSignalInCourt(
         : 0;
   const dCounterObl = obl.netBalance < 0.28 ? clamp((0.28 - obl.netBalance) * 34, 4, 34) : 0;
   const dMidNoMansLand = input.rangePos > 34 && input.rangePos < 66 ? 16 : 0;
+  const dWeakZone =
+    (input.direction === 'TOP_SHORT' && input.rangePos < 55) ||
+    (input.direction === 'BOTTOM_LONG' && input.rangePos > 45)
+      ? 18
+      : 0;
   const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
   const dScarAmmo = ctx.scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
   const dStageCaution = ctx.postDemolitionCaution > 0 ? 12 : 0;
@@ -946,13 +952,14 @@ function evaluateSignalInCourt(
     isFastTf && ctx.surpriseBrake >= 0.25 && (tb.compression < 1.02 || (input.adx >= 26 && !input.adxRollingOver))
       ? 8
       : 0;
-  const dMtfFight = input.mtfScore < -18 ? 10 : 0;
+  const dMtfFight = input.mtfScore < 0 ? clamp(Math.abs(input.mtfScore) * 0.45, 6, 18) : 0;
 
   const defenderScore = clamp(
     dInertia +
       dMomentum +
       dCounterObl +
       dMidNoMansLand +
+      dWeakZone +
       dDeadAir +
       dScarAmmo +
       dStageCaution +
@@ -965,6 +972,7 @@ function evaluateSignalInCourt(
 
   const defenseItems = [
     { score: dCounterObl, ar: 'غياب أو انعكاس ضغط المحاصرين', en: 'Weak/counter trapped obligation' },
+    { score: dWeakZone, ar: 'موقع السعر خارج منطقة الخصم/العلاوة', en: 'Weak Discount/Premium zone alignment' },
     { score: dScarAmmo, ar: 'تشابه مع ندبة فخ سابقة', en: 'Matches prior trap scar' },
     { score: dSurpriseBrake, ar: 'تفعيل مكبح المفاجآت بعد خسائر متتالية', en: 'Surprise brake active after misses' },
     { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },

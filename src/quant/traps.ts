@@ -1,3 +1,4 @@
+import { computeKeyLevels } from './indicators';
 import type { Candle, SignalDirection, SwingPoint, Timeframe, TrapPattern } from './types';
 
 export interface DetectedTrap {
@@ -16,10 +17,10 @@ const PATTERN_LABELS: Record<TrapPattern, { ar: string; en: string }> = {
   WYCKOFF_UTAD: { ar: 'فخ وايكوف (UTAD)', en: 'Wyckoff UTAD' },
   TURTLE_SOUP_LONG: { ar: 'حساء السلاحف (شراء)', en: 'Turtle Soup Long' },
   TURTLE_SOUP_SHORT: { ar: 'حساء السلاحف (بيع)', en: 'Turtle Soup Short' },
-  STOP_HUNT_LONG: { ar: 'صيد ستوبات + اندفاع صاعد', en: 'Stop Hunt + Displacement' },
-  STOP_HUNT_SHORT: { ar: 'صيد ستوبات + اندفاع هابط', en: 'Stop Hunt + Displacement' },
-  JUDAS_SWING_LONG: { ar: 'حركة يهوذا (شراء الجلسة)', en: 'Judas Swing Long' },
-  JUDAS_SWING_SHORT: { ar: 'حركة يهوذا (بيع الجلسة)', en: 'Judas Swing Short' },
+  STOP_HUNT_LONG: { ar: 'صيد ستوبات مؤسساتي + اندفاع صاعد', en: 'Institutional Stop Hunt + Displacement' },
+  STOP_HUNT_SHORT: { ar: 'صيد ستوبات مؤسساتي + اندفاع هابط', en: 'Institutional Stop Hunt + Displacement' },
+  JUDAS_SWING_LONG: { ar: 'حركة يهوذا المؤسساتية (شراء الجلسة)', en: 'Institutional Judas Swing Long' },
+  JUDAS_SWING_SHORT: { ar: 'حركة يهوذا المؤسساتية (بيع الجلسة)', en: 'Institutional Judas Swing Short' },
   RSI_DIVERGENCE_LONG: { ar: 'دايفرجنس قاع RSI', en: 'RSI Bullish Divergence' },
   RSI_DIVERGENCE_SHORT: { ar: 'دايفرجنس قمة RSI', en: 'RSI Bearish Divergence' },
 };
@@ -65,6 +66,33 @@ function detectRsiDivergence(
   return { bull, bear };
 }
 
+/**
+ * Finds prior resting retail Equal Highs / Equal Lows liquidity pools (EQH/EQL)
+ * strictly from confirmed structural swings prior to `barIndex` that institutions
+ * target for stop-hunts & inducement.
+ */
+function findEqualLiquidityLevel(
+  confirmedSwings: SwingPoint[],
+  barIndex: number,
+  atrValue: number,
+  side: 'HIGH' | 'LOW',
+): number | null {
+  const tol = atrValue * 0.28;
+  const swings = confirmedSwings.filter(
+    (s) => s.type === side && s.confirmIndex <= barIndex && barIndex - s.index <= 120,
+  );
+  for (let i = swings.length - 1; i >= 1; i--) {
+    const p1 = swings[i].price;
+    for (let j = i - 1; j >= 0; j--) {
+      const p2 = swings[j].price;
+      if (Math.abs(p1 - p2) <= tol) {
+        return side === 'HIGH' ? Math.max(p1, p2) : Math.min(p1, p2);
+      }
+    }
+  }
+  return null;
+}
+
 export function detectReversalTrapAtBar(
   candles: Candle[],
   barIndex: number,
@@ -98,51 +126,77 @@ export function detectReversalTrapAtBar(
   const keyHigh = recentHighs.length > 0 ? recentHighs[recentHighs.length - 1].price : prior20High;
   const keyLow = recentLows.length > 0 ? recentLows[recentLows.length - 1].price : prior20Low;
 
+  // Institutional liquidity pools: Confirmed Swing Equal Highs/Lows + Prior Day/Week highs/lows
+  const eqHigh = findEqualLiquidityLevel(confirmedSwings, barIndex, atrValue, 'HIGH');
+  const eqLow = findEqualLiquidityLevel(confirmedSwings, barIndex, atrValue, 'LOW');
+  const keyLvls = computeKeyLevels(candles, barIndex);
+
   const div = detectRsiDivergence(confirmedSwings, barIndex, rsiValue, c.low, c.high);
   const isIntraday = interval === '1m' || interval === '5m' || interval === '15m' || interval === '1h';
   const session = isIntraday ? isKillzoneUtc(c.time) : null;
 
-  // --- TOP / BEARISH REVERSAL PATTERNS ---
+  // --- TOP / BEARISH INSTITUTIONAL MANIPULATION PATTERNS ---
   const sweptKeyHigh = c.high > keyHigh && c.close < keyHigh;
   const swept20High = c.high > prior20High && c.close < prior20High;
   const prevSweptHigh = prev.high > prior20High && c.close < prior20High && c.close < c.open;
+  const sweptInstHigh =
+    (eqHigh !== null && c.high > eqHigh && c.close < eqHigh) ||
+    (keyLvls.pdh !== null && c.high > keyLvls.pdh && c.close < keyLvls.pdh) ||
+    (keyLvls.pwh !== null && c.high > keyLvls.pwh && c.close < keyLvls.pwh);
 
-  if (session && (sweptKeyHigh || swept20High) && (upperWickRatio >= 0.36 || c.close < c.open)) {
+  if (
+    session &&
+    c.close < c.open &&
+    (sweptKeyHigh || swept20High || sweptInstHigh) &&
+    (upperWickRatio >= 0.34 || body >= 0.45 * atrValue)
+  ) {
     const p: TrapPattern = 'JUDAS_SWING_SHORT';
     return {
       direction: 'TOP_SHORT',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.9,
-      summaryAr: `سحب سيولة فوق القمة خلال افتتاح جلسة ${session === 'LONDON' ? 'لندن' : 'نيويورك'} ثم إغلاق هابط داخل النطاق.`,
-      summaryEn: `Liquidity sweep above prior high during ${session} open followed by rejection close back inside range.`,
+      strength: sweptInstHigh ? 0.94 : 0.9,
+      summaryAr: `خدعة سيولة مؤسساتية فوق القمة خلال افتتاح جلسة ${session === 'LONDON' ? 'لندن' : 'نيويورك'} ثم إغلاق هابط داخل النطاق.`,
+      summaryEn: `Institutional liquidity sweep above prior high during ${session} open followed by rejection close back inside range.`,
       hasDivergence: div.bear,
     };
   }
 
-  if (sweptKeyHigh && (upperWickRatio >= 0.44 || volRatio >= 1.25)) {
+  if (
+    c.close < c.open &&
+    (sweptKeyHigh || sweptInstHigh) &&
+    (upperWickRatio >= 0.38 || (volRatio >= 1.25 && upperWickRatio >= 0.28))
+  ) {
     const p: TrapPattern = 'WYCKOFF_UTAD';
     return {
       direction: 'TOP_SHORT',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.88,
-      summaryAr: `اختراق كاذب أعلى قمة هيكلية مؤكدة مع ذيل رفض ${(upperWickRatio * 100).toFixed(0)}% وإغلاق داخل النطاق.`,
-      summaryEn: `False breakout above confirmed swing high with ${(upperWickRatio * 100).toFixed(0)}% rejection wick and close back inside.`,
+      strength: sweptInstHigh ? 0.92 : 0.88,
+      summaryAr: sweptInstHigh
+        ? `تلاعب مؤسساتي أعلى سيولة قمم متساوية/يومية مع ذيل رفض ${(upperWickRatio * 100).toFixed(0)}% وإغلاق بيعي داخل النطاق.`
+        : `اختراق كاذب أعلى قمة هيكلية مؤكدة مع ذيل رفض ${(upperWickRatio * 100).toFixed(0)}% وإغلاق بيعي داخل النطاق.`,
+      summaryEn: sweptInstHigh
+        ? `Institutional stop-run above equal/daily liquidity with ${(upperWickRatio * 100).toFixed(0)}% rejection wick and bearish reclaim.`
+        : `False breakout above confirmed swing high with ${(upperWickRatio * 100).toFixed(0)}% rejection wick and bearish close inside.`,
       hasDivergence: div.bear,
     };
   }
 
-  if ((swept20High || prevSweptHigh) && c.close < c.open) {
+  if (
+    (swept20High || prevSweptHigh) &&
+    c.close < c.open &&
+    (upperWickRatio >= 0.32 || body >= 0.45 * atrValue)
+  ) {
     const p: TrapPattern = 'TURTLE_SOUP_SHORT';
     return {
       direction: 'TOP_SHORT',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.82,
+      strength: 0.84,
       summaryAr: 'كسر قمة 20 شمعة ثم فشل فوري وإغلاق بيعي أسفل المستوى.',
       summaryEn: '20-bar breakout high swept and immediately rejected back below structure.',
       hasDivergence: div.bear,
@@ -156,54 +210,75 @@ export function detectReversalTrapAtBar(
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.84,
+      strength: 0.86,
       summaryAr: 'ضرب ستوبات المشترين أعلى القمة السابقة تبعه شمعة اندفاع بيعية قوية.',
       summaryEn: 'Sweep above swing high followed by strong bearish displacement engulfing candle.',
       hasDivergence: div.bear,
     };
   }
 
-  // --- BOTTOM / BULLISH REVERSAL PATTERNS ---
+  // --- BOTTOM / BULLISH INSTITUTIONAL MANIPULATION PATTERNS ---
   const sweptKeyLow = c.low < keyLow && c.close > keyLow;
   const swept20Low = c.low < prior20Low && c.close > prior20Low;
   const prevSweptLow = prev.low < prior20Low && c.close > prior20Low && c.close > c.open;
+  const sweptInstLow =
+    (eqLow !== null && c.low < eqLow && c.close > eqLow) ||
+    (keyLvls.pdl !== null && c.low < keyLvls.pdl && c.close > keyLvls.pdl) ||
+    (keyLvls.pwl !== null && c.low < keyLvls.pwl && c.close > keyLvls.pwl);
 
-  if (session && (sweptKeyLow || swept20Low) && (lowerWickRatio >= 0.36 || c.close > c.open)) {
+  if (
+    session &&
+    c.close > c.open &&
+    (sweptKeyLow || swept20Low || sweptInstLow) &&
+    (lowerWickRatio >= 0.34 || body >= 0.45 * atrValue)
+  ) {
     const p: TrapPattern = 'JUDAS_SWING_LONG';
     return {
       direction: 'BOTTOM_LONG',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.9,
-      summaryAr: `سحب سيولة أسفل القاع خلال افتتاح جلسة ${session === 'LONDON' ? 'لندن' : 'نيويورك'} ثم ارتداد صاعد داخل النطاق.`,
-      summaryEn: `Liquidity sweep below prior low during ${session} open followed by bullish reclaim inside range.`,
+      strength: sweptInstLow ? 0.94 : 0.9,
+      summaryAr: `خدعة سيولة مؤسساتية أسفل القاع خلال افتتاح جلسة ${session === 'LONDON' ? 'لندن' : 'نيويورك'} ثم ارتداد صاعد داخل النطاق.`,
+      summaryEn: `Institutional liquidity sweep below prior low during ${session} open followed by bullish reclaim inside range.`,
       hasDivergence: div.bull,
     };
   }
 
-  if (sweptKeyLow && (lowerWickRatio >= 0.44 || volRatio >= 1.25)) {
+  if (
+    c.close > c.open &&
+    (sweptKeyLow || sweptInstLow) &&
+    (lowerWickRatio >= 0.38 || (volRatio >= 1.25 && lowerWickRatio >= 0.28))
+  ) {
     const p: TrapPattern = 'WYCKOFF_SPRING';
     return {
       direction: 'BOTTOM_LONG',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.88,
-      summaryAr: `كسر كاذب أسفل قاع هيكلي مؤكد مع ذيل رفض ${(lowerWickRatio * 100).toFixed(0)}% واستعادة سريعة للنطاق.`,
-      summaryEn: `False breakdown below confirmed swing low with ${(lowerWickRatio * 100).toFixed(0)}% rejection wick and reclaim.`,
+      strength: sweptInstLow ? 0.92 : 0.88,
+      summaryAr: sweptInstLow
+        ? `تلاعب مؤسساتي أسفل سيولة قيعان متساوية/يومية مع ذيل رفض ${(lowerWickRatio * 100).toFixed(0)}% واستعادة شرائية.`
+        : `كسر كاذب أسفل قاع هيكلي مؤكد مع ذيل رفض ${(lowerWickRatio * 100).toFixed(0)}% واستعادة شرائية للنطاق.`,
+      summaryEn: sweptInstLow
+        ? `Institutional stop-run below equal/daily liquidity with ${(lowerWickRatio * 100).toFixed(0)}% rejection wick and bullish reclaim.`
+        : `False breakdown below confirmed swing low with ${(lowerWickRatio * 100).toFixed(0)}% rejection wick and bullish reclaim.`,
       hasDivergence: div.bull,
     };
   }
 
-  if ((swept20Low || prevSweptLow) && c.close > c.open) {
+  if (
+    (swept20Low || prevSweptLow) &&
+    c.close > c.open &&
+    (lowerWickRatio >= 0.32 || body >= 0.45 * atrValue)
+  ) {
     const p: TrapPattern = 'TURTLE_SOUP_LONG';
     return {
       direction: 'BOTTOM_LONG',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.82,
+      strength: 0.84,
       summaryAr: 'كسر قاع 20 شمعة ثم فشل فوري وإغلاق شرائي أعلى المستوى.',
       summaryEn: '20-bar breakdown low swept and immediately reclaimed above structure.',
       hasDivergence: div.bull,
@@ -217,7 +292,7 @@ export function detectReversalTrapAtBar(
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.84,
+      strength: 0.86,
       summaryAr: 'ضرب ستوبات البائعين أسفل القاع السابق تبعه شمعة اندفاع شرائية قوية.',
       summaryEn: 'Sweep below swing low followed by strong bullish displacement candle.',
       hasDivergence: div.bull,

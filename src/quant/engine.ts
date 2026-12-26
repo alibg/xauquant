@@ -618,43 +618,60 @@ export function runAnalysisAndBacktest(
       ? pdi > mdi && localAdx >= 32 && localAdx >= prevAdx
       : mdi > pdi && localAdx >= 32 && localAdx >= prevAdx;
 
-    // Symmetric macro-trend awareness (never catch falling knives in bear trends or short runaway bull trends without proof)
+    // Symmetric macro-trend awareness (never catch falling knives in bear trends or short runaway bull trends without climax proof)
+    const e21 = ema21[i];
     const e50 = ema50[i];
     const e200 = ema200[i];
-    const macroBear = e50 !== null && e200 !== null && e50 < e200 && c.close < e50;
-    const macroBull = e50 !== null && e200 !== null && e50 > e200 && c.close > e50;
+    const macroBear = e50 !== null && e200 !== null ? (e50 < e200 && c.close < e50) : (e21 !== null && e50 !== null ? e21 < e50 && c.close < e21 : false);
+    const macroBull = e50 !== null && e200 !== null ? (e50 > e200 && c.close > e50) : (e21 !== null && e50 !== null ? e21 > e50 && c.close > e21 : false);
+    const withMacroCross =
+      e50 !== null && e200 !== null
+        ? (isShort ? e50 <= e200 : e50 >= e200)
+        : e21 !== null && e50 !== null
+          ? (isShort ? e21 <= e50 : e21 >= e50)
+          : false;
     const fightingMacro = (isShort && macroBull) || (!isShort && macroBear);
 
     // Require minimum Bayesian posterior AND quality gates
     if (scored.posterior < settings.minPosterior || confluenceCount < 3 || localAtrPct < 12) continue;
     if (settings.highPrecisionOnly) {
-      // Veto weak rejection closes (doji/indecision) and require sharper rejection in muted volatility
-      if (closeStrength < 0.48) continue;
-      if (localAtrPct < 22 && closeStrength < 0.55) continue;
-      // Avoid triggering reversals dead-center in equilibrium chop without clear structural shift + divergence
-      const inDeadEquilibrium = dealingRange.positionPct > 46 && dealingRange.positionPct < 54;
-      if (inDeadEquilibrium && !(recentChoch && (hasCvdDiv || trap.hasDivergence))) continue;
-      // Respect strong closed higher-timeframe headwinds unless structural CHoCH or divergence + stretch confirms
-      if (activeMtf && mtfScore <= -30 && !(recentChoch || (hasCvdDiv && hasZExhaustion)) && closeStrength < 0.58) {
-        continue;
+      // 1. Veto non-directional or weak rejection closes (never enter on wrong-color candle or doji)
+      const directionalCandle = isShort ? c.close < c.open : c.close > c.open;
+      if (!directionalCandle) continue;
+      if (closeStrength < 0.5) continue;
+      if (localAtrPct < 22 && closeStrength < 0.56) continue;
+
+      // 2. Strict Top/Bottom Dealing-Range & Statistical Stretch Discipline (never buy Tops or short Bottoms)
+      const zoneAligned = isShort
+        ? dealingRange.positionPct >= 62 && localZ >= 0.35
+        : dealingRange.positionPct <= 38 && localZ <= -0.35;
+      if (!zoneAligned) continue;
+
+      // 3. Respect Higher-Timeframe Orderflow (block counter-HTF knives unless major CHoCH + CVD + Z exhaustion)
+      if (activeMtf && mtfScore < 0) {
+        const majorHtfPivot =
+          recentChoch && hasCvdDiv && hasZExhaustion && closeStrength >= 0.65;
+        if (!majorHtfPivot) continue;
       }
-      // Veto catching a runaway accelerating trend unless confirmed by CHoCH or CVD/RSI divergence
+
+      // 4. Filter out dead chop (ADX < 20) and runaway accelerating trends without CHoCH/divergence
+      if (localAdx < 20) continue;
       if (opposingTrendStrong && !recentChoch && !hasCvdDiv && !trap.hasDivergence) continue;
-      // Symmetric macro counter-trend exhaustion gate (still allows deep extreme + HTF aligned or 5+ confluence reversals)
-      if (fightingMacro) {
-        const deepExtreme = isShort ? dealingRange.positionPct >= 70 : dealingRange.positionPct <= 30;
-        const mtfExtremeProof = deepExtreme && hasMtfAlignment && closeStrength >= 0.55;
-        const strongProof =
-          recentChoch ||
-          (hasCvdDiv && hasZExhaustion) ||
-          (trap.hasDivergence && hasZExhaustion) ||
-          mtfExtremeProof ||
-          (confluenceCount >= 5 && closeStrength >= 0.54 && inOptimalZone);
-        if (!strongProof) continue;
-        if (!hasCvdDiv && !trap.hasDivergence && !recentChoch && !adxRollingOver && !mtfExtremeProof) continue;
-      }
-      // Require strong alignment OR real exhaustion
-      if (confluenceCount < 4 && !hasCvdDiv && !adxRollingOver) continue;
+
+      // 5. Institutional Macro-Aligned Pullback OR True Deep Climax Reversal
+      const extremeBlowoff =
+        Math.abs(localZ) >= 1.55 && (isShort ? dealingRange.positionPct >= 90 : dealingRange.positionPct <= 10);
+      const deepClimax =
+        Math.abs(localZ) >= 1.35 &&
+        (isShort ? dealingRange.positionPct >= 75 : dealingRange.positionPct <= 25) &&
+        closeStrength >= 0.6 &&
+        (localAdx < 30 || adxRollingOver || extremeBlowoff) &&
+        (recentChoch || hasCvdDiv || trap.hasDivergence);
+      if (!withMacroCross && !deepClimax) continue;
+      if (fightingMacro && !deepClimax) continue;
+
+      // 6. Require real absorption / exhaustion / structure-shift proof alongside the liquidity sweep
+      if (!hasCvdDiv && !trap.hasDivergence && !adxRollingOver && !recentChoch) continue;
     }
 
     // 3-Bar Sweep Anchor Structural Stop Loss buffered by ATR
