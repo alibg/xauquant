@@ -28,7 +28,6 @@ import type {
   ActiveTab,
   AnalysisSnapshot,
   BacktestResult,
-  BtcOrderflowLive,
   EngineMode,
   EngineSettings,
   Language,
@@ -67,7 +66,6 @@ interface IntelligenceDeskProps {
   engineMode?: EngineMode;
   onToggleEngineMode?: () => void;
   ifcaCounts?: { approved: number; total: number } | null;
-  btcOrderflow?: BtcOrderflowLive | null;
   ifcaPersonalStats?: { scars: number; wins: number } | null;
   unifiedBrain?: UnifiedBrainSummary | null;
   isOverlayMode?: boolean;
@@ -172,7 +170,6 @@ export function IntelligenceDesk({
   engineMode = 'IFCA',
   onToggleEngineMode,
   ifcaCounts = null,
-  btcOrderflow = null,
   ifcaPersonalStats = null,
   unifiedBrain = null,
   isOverlayMode = false,
@@ -197,8 +194,8 @@ export function IntelligenceDesk({
   const riskUsd = settings.accountBalance * (settings.riskPerTradePct / 100) * effectiveMult;
   const stopDist = signal ? signal.riskAmount : 0;
   const units = stopDist > 0 ? riskUsd / stopDist : 0;
-  const goldLots = symbol === 'XAUUSD' && stopDist > 0 ? units / 100 : 0;
-  const lotDisplay = symbol === 'XAUUSD' ? goldLots.toFixed(2) : units.toFixed(3);
+  const goldLots = stopDist > 0 ? units / 100 : 0;
+  const lotDisplay = goldLots.toFixed(2);
 
   const isLong = signal ? signal.direction === 'BOTTOM_LONG' : true;
   const regime = snapshot?.markov.currentRegime ?? 'RANGING';
@@ -611,50 +608,6 @@ export function IntelligenceDesk({
                   {lang === 'ar' ? metrics.sessionAr : metrics.sessionEn}
                 </span>
               </div>
-
-              {symbol === 'BTCUSD' && btcOrderflow && (
-                <div className="mt-1 rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)]/45 p-2.5 text-[10.5px]">
-                  <div className="flex items-center justify-between font-semibold text-[var(--agq-ink)]">
-                    <span>{lang === 'ar' ? 'دفتر أوامر BTC وتدفق السوق الحي' : 'Live BTC Orderbook & Trade Delta'}</span>
-                    <span
-                      className={`font-mono font-bold tabular-nums ${
-                        btcOrderflow.bidAskImbalancePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
-                      }`}
-                    >
-                      {btcOrderflow.bidAskImbalancePct >= 0 ? '+' : ''}
-                      {btcOrderflow.bidAskImbalancePct.toFixed(1)}%
-                    </span>
-                  </div>
-                  <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-border)]">
-                    <div
-                      className="h-full bg-[var(--agq-bull)] transition-all"
-                      style={{ width: `${btcOrderflow.liveBuyDeltaPct}%` }}
-                    />
-                    <div
-                      className="h-full bg-[var(--agq-bear)] transition-all"
-                      style={{ width: `${100 - btcOrderflow.liveBuyDeltaPct}%` }}
-                    />
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-3 gap-1 text-center font-mono tabular-nums text-[var(--agq-muted)]">
-                    <div>
-                      <span className="block text-[9px]">{lang === 'ar' ? 'شراء فوري' : 'Mkt Buy'}</span>
-                      <strong className="text-[var(--agq-bull)]">{btcOrderflow.liveBuyDeltaPct}%</strong>
-                    </div>
-                    <div>
-                      <span className="block text-[9px]">{lang === 'ar' ? 'صافي 60ث' : 'Net 60s'}</span>
-                      <strong className={btcOrderflow.netDeltaUsd >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}>
-                        {btcOrderflow.netDeltaUsd >= 0 ? '+' : '-'}${Math.abs(Math.round(btcOrderflow.netDeltaUsd / 1000))}k
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="block text-[9px]">{lang === 'ar' ? 'عمق 20 مستوى' : 'Depth B/A'}</span>
-                      <strong className="text-[var(--agq-ink)]">
-                        ${Math.round(btcOrderflow.topBidUsd / 1000)}k/${Math.round(btcOrderflow.topAskUsd / 1000)}k
-                      </strong>
-                    </div>
-                  </div>
-                </div>
-              )}
 
               {snapshot?.keyLevels && (snapshot.keyLevels.pdh || snapshot.keyLevels.pdl || snapshot.keyLevels.pwh || snapshot.keyLevels.pwl) && (
                 <div className="mt-1 grid grid-cols-4 gap-1.5 font-mono text-[10px] tabular-nums">
@@ -1206,9 +1159,9 @@ export function IntelligenceDesk({
               <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.riskUsd}</span><strong className="font-mono text-[var(--agq-ink)]">{formatUsd(riskUsd)}</strong></div>
               <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.stopDistance}</span><strong className="font-mono text-[var(--agq-ink)]">{stopDist > 0 ? formatPrice(stopDist, symbol) : '—'}</strong></div>
               <div className="flex justify-between border-t border-[var(--agq-border)] pt-2">
-                <span className="text-[var(--agq-muted)]">{symbol === 'XAUUSD' ? t.goldLots : t.positionUnits}</span>
+                <span className="text-[var(--agq-muted)]">{t.goldLots}</span>
                 <strong className="font-mono text-sm text-[var(--agq-gold)]">
-                  {stopDist > 0 ? (symbol === 'XAUUSD' ? `${goldLots.toFixed(2)} lot (${units.toFixed(1)} oz)` : `${units.toFixed(4)} BTC`) : '—'}
+                  {stopDist > 0 ? `${goldLots.toFixed(2)} lot (${units.toFixed(1)} oz)` : '—'}
                 </strong>
               </div>
             </div>

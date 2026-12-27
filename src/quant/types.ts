@@ -1,4 +1,4 @@
-export type MarketSymbol = 'XAUUSD' | 'BTCUSD';
+export type MarketSymbol = 'XAUUSD';
 export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 export type Language = 'ar' | 'en';
 export type ActiveTab = 'terminal' | 'backtest' | 'journal';
@@ -259,7 +259,7 @@ export interface EngineSettings {
   pivotRight: number;
   minPosterior: number; // 40..85
   atrStopBuffer: number; // 0.3..1.5
-  spreadCost: number; // in price units (e.g., 0.35 for XAUUSD, 18 for BTCUSD)
+  spreadCost: number; // in price units (e.g., 0.35 for XAUUSD)
   commissionPct: number; // round-trip %
   riskPerTradePct: number; // 0.25..5
   accountBalance: number;
@@ -300,16 +300,6 @@ export interface KeyLevels {
   pdl: number | null;
   pwh: number | null;
   pwl: number | null;
-}
-
-export interface BtcOrderflowLive {
-  bidAskImbalancePct: number;
-  topBidUsd: number;
-  topAskUsd: number;
-  liveBuyDeltaPct: number;
-  netDeltaUsd: number;
-  tradeCount: number;
-  updatedAt: number;
 }
 
 export type TradingSessionKey = 'ASIA' | 'LONDON' | 'NEW_YORK' | 'OFF_HOURS';

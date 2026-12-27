@@ -1143,7 +1143,6 @@ export function BacktestView({
             className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           >
             <option value="XAUUSD">XAUUSD</option>
-            <option value="BTCUSD">BTCUSD</option>
           </select>
         </label>
         <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
@@ -1202,7 +1201,7 @@ export function BacktestView({
           <input
             type="number"
             min={0}
-            step={symbol === 'XAUUSD' ? 0.05 : 1}
+            step={0.05}
             value={settings.spreadCost}
             onChange={(e) => onUpdateSettings({ spreadCost: Math.max(0, Number(e.target.value) || 0) })}
             className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"

@@ -1,13 +1,13 @@
 import type { BacktestTrade, EngineSettings, MarketSymbol } from './types';
 
-export function getDefaultSettings(symbol: MarketSymbol): EngineSettings {
+export function getDefaultSettings(_symbol: MarketSymbol = 'XAUUSD'): EngineSettings {
   return {
     pivotLeft: 4,
     pivotRight: 3,
     minPosterior: 50,
     atrStopBuffer: 1.0,
-    spreadCost: symbol === 'XAUUSD' ? 0.35 : 18,
-    commissionPct: symbol === 'XAUUSD' ? 0.01 : 0.08,
+    spreadCost: 0.35,
+    commissionPct: 0.01,
     riskPerTradePct: 1.0,
     accountBalance: 10000,
     targetTp: 'TP2',
@@ -17,11 +17,11 @@ export function getDefaultSettings(symbol: MarketSymbol): EngineSettings {
   };
 }
 
-export function formatPrice(price: number | null | undefined, symbol: MarketSymbol): string {
+export function formatPrice(price: number | null | undefined, _symbol: MarketSymbol = 'XAUUSD'): string {
   if (price === null || price === undefined || !Number.isFinite(price)) return '—';
   return price.toLocaleString('en-US', {
-    minimumFractionDigits: symbol === 'XAUUSD' ? 2 : 1,
-    maximumFractionDigits: symbol === 'XAUUSD' ? 2 : 1,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   });
 }
 

@@ -9,7 +9,6 @@ export interface Translations {
   langSwitch: string;
 
   goldLabel: string;
-  btcLabel: string;
   liveFeed: string;
   offlineSnapshot: string;
   basisCalibrated: string;
@@ -185,7 +184,6 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     langSwitch: 'EN',
 
     goldLabel: 'الذهب XAUUSD',
-    btcLabel: 'بيتكوين BTCUSD',
     liveFeed: 'بيانات حية',
     offlineSnapshot: 'بيانات مرجعية غير متصلة',
     basisCalibrated: 'معاير مع السبوت',
@@ -261,7 +259,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     applyWinner: 'تطبيق',
 
     radarTitle: 'رادار فرص الانعكاس اللحظي',
-    radarSubtitle: 'يمسح الذهب والبيتكوين عبر الفريمات (15m · 1h · 4h) لتحديد القرب من القمم والقيعان وربط كل فرصة بالشارت.',
+    radarSubtitle: 'يمسح الذهب عبر الفريمات (15m · 1h · 4h) لتحديد القرب من القمم والقيعان وربط كل فرصة بالشارت.',
     scanNow: 'مسح الآن',
     scanning: 'جارٍ المسح...',
     soundAlerts: 'تنبيه صوتي',
@@ -359,7 +357,6 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     langSwitch: 'عربي',
 
     goldLabel: 'Gold XAUUSD',
-    btcLabel: 'Bitcoin BTCUSD',
     liveFeed: 'Live Feed',
     offlineSnapshot: 'Offline Snapshot',
     basisCalibrated: 'Spot Calibrated',
@@ -435,7 +432,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     applyWinner: 'Apply',
 
     radarTitle: 'Real-Time Reversal Scanner',
-    radarSubtitle: 'Scans Gold & Bitcoin across 15m · 1h · 4h to map proximity to major tops & bottoms and jump straight to the chart.',
+    radarSubtitle: 'Scans Gold across 15m · 1h · 4h to map proximity to major tops & bottoms and jump straight to the chart.',
     scanNow: 'Scan Now',
     scanning: 'Scanning...',
     soundAlerts: 'Audio Alert',

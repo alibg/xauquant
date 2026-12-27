@@ -33,6 +33,5 @@ export function hydrateSettingsMap(
 ): Record<MarketSymbol, EngineSettings> {
   return {
     XAUUSD: { ...getDefaultSettings('XAUUSD'), ...(raw?.XAUUSD ?? {}) },
-    BTCUSD: { ...getDefaultSettings('BTCUSD'), ...(raw?.BTCUSD ?? {}) },
   };
 }

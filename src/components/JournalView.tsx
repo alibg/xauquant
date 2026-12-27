@@ -132,7 +132,7 @@ export function JournalView({
       try {
         const parsed: unknown = JSON.parse(String(reader.result));
         if (!Array.isArray(parsed)) return;
-        const validSymbols = new Set(['XAUUSD', 'BTCUSD']);
+        const validSymbols = new Set(['XAUUSD']);
         const validIntervals = new Set(['1m', '5m', '15m', '1h', '4h', '1d']);
         const validDirs = new Set(['TOP_SHORT', 'BOTTOM_LONG']);
         const validStatuses = new Set(['PLANNED', 'OPEN', 'WIN', 'LOSS', 'BREAKEVEN']);
@@ -276,7 +276,6 @@ export function JournalView({
               className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)]"
             >
               <option value="XAUUSD">XAUUSD</option>
-              <option value="BTCUSD">BTCUSD</option>
             </select>
           </label>
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">

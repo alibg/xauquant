@@ -26,7 +26,6 @@ interface AppHeaderProps {
   tab: ActiveTab;
   onChangeTab: (tab: ActiveTab) => void;
   symbol: MarketSymbol;
-  onChangeSymbol: (symbol: MarketSymbol) => void;
   interval: Timeframe;
   onChangeInterval: (interval: Timeframe) => void;
   livePrice: number | null;
@@ -52,7 +51,6 @@ export function AppHeader({
   tab,
   onChangeTab,
   symbol,
-  onChangeSymbol,
   interval,
   onChangeInterval,
   livePrice,
@@ -163,7 +161,7 @@ export function AppHeader({
           })}
         </nav>
 
-        {/* Right Action Controls: Compact TF Selector + XAU|BTC + Setup Chip + Theme + Desk + Menu */}
+        {/* Right Action Controls: Compact TF Selector + Setup Chip + Theme + Fullscreen + Desk */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {tab === 'terminal' && (
             <>
@@ -277,23 +275,6 @@ export function AppHeader({
               )}
             </>
           )}
-
-          <div className="flex items-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-surface)] p-0.5" dir="ltr">
-            {(['XAUUSD', 'BTCUSD'] as MarketSymbol[]).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => onChangeSymbol(s)}
-                className={`rounded-md sm:rounded-lg px-1.5 py-1 sm:px-2.5 sm:py-1.5 font-mono text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                  symbol === s
-                    ? 'bg-[var(--agq-gold)] text-white shadow-sm'
-                    : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-                }`}
-              >
-                {s === 'XAUUSD' ? 'XAU' : 'BTC'}
-              </button>
-            ))}
-          </div>
 
           {/* Dark / Light Theme Toggle at the top of the chart */}
           <button

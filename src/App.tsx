@@ -112,16 +112,12 @@ export default function App() {
     wsConnected,
     liveTick,
     livePriceOverride,
-    btcOrderflow,
     resetLiveTick,
     setDatasetIsFallback,
   } = useLiveMarketFeed({
     tab,
     symbol,
-    interval,
     dataset,
-    setDataset,
-    clientMarketCacheRef,
   });
 
   const t = TRANSLATIONS[lang];
@@ -312,23 +308,6 @@ export default function App() {
         setDatasetIsFallback(Boolean(data.isFallback));
         setDataset(data);
         applyHtfFromCacheOrFetch(data, htfResponses);
-
-        // Silently warm-prefetch opposite asset so XAU <-> BTC toggle is instant
-        const otherSym: MarketSymbol = sym === 'XAUUSD' ? 'BTCUSD' : 'XAUUSD';
-        const otherKey = `${otherSym}:${iv}:${limit}`;
-        if (!clientMarketCacheRef.current.has(otherKey)) {
-          window.setTimeout(() => {
-            if (controller.signal.aborted || clientMarketCacheRef.current.has(otherKey)) return;
-            void fetch(`/api/market/candles?symbol=${otherSym}&interval=${iv}&limit=${limit}`)
-              .then((r) => (r.ok ? (r.json() as Promise<MarketDataset>) : null))
-              .then((warmData) => {
-                if (warmData && !warmData.isFallback && warmData.candles?.length) {
-                  clientMarketCacheRef.current.set(otherKey, { dataset: warmData, cachedAt: Date.now() });
-                }
-              })
-              .catch(() => {});
-          }, 650);
-        }
       } catch (err) {
         if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
         if (!hasInstantCache) {
@@ -358,18 +337,10 @@ export default function App() {
   const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
 
-  const hasRecentSignal = useMemo(() => {
-    if (!rawSnapshot || rawSnapshot.signals.length === 0) return false;
-    const lastSig = rawSnapshot.signals[rawSnapshot.signals.length - 1];
-    return lastSig.barIndex >= rawSnapshot.candles.length - 2;
-  }, [rawSnapshot]);
-
-  const liveOrderflowForIfca = symbol === 'BTCUSD' && hasRecentSignal ? btcOrderflow : null;
-
   const ifcaEvaluated = useMemo(() => {
     if (!rawSnapshot) return null;
-    return annotateSnapshotWithIfca(rawSnapshot, backtest, journal, liveOrderflowForIfca);
-  }, [rawSnapshot, backtest, journal, liveOrderflowForIfca]);
+    return annotateSnapshotWithIfca(rawSnapshot, backtest, journal);
+  }, [rawSnapshot, backtest, journal]);
 
   const snapshot = ifcaEvaluated?.snapshot ?? rawSnapshot;
 
@@ -422,12 +393,6 @@ export default function App() {
     [],
   );
 
-  const handleChangeSymbol = useCallback((nextSym: MarketSymbol) => {
-    setSymbol(nextSym);
-    setSelectedSignalId(null);
-    setFocusSignalTime(null);
-  }, []);
-
   const handleChangeInterval = useCallback((nextIv: Timeframe) => {
     setInterval(nextIv);
     setSelectedSignalId(null);
@@ -439,11 +404,10 @@ export default function App() {
     try {
       const htfBySymbol: Record<MarketSymbol, Partial<Record<Timeframe, Candle[]>>> = {
         XAUUSD: {},
-        BTCUSD: {},
       };
       const nowRadar = Date.now();
       await Promise.allSettled(
-        (['XAUUSD', 'BTCUSD'] as const).flatMap((sym) =>
+        (['XAUUSD'] as const).flatMap((sym) =>
           (['1h', '4h', '1d'] as const).map(async (iv) => {
             const cached = clientHtfCacheRef.current.get(`${sym}:${iv}`);
             if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
@@ -508,7 +472,6 @@ export default function App() {
             rawSnap,
             bt,
             journal,
-            sym === 'BTCUSD' ? btcOrderflow : null,
           );
           const lastBar = snap.candles[snap.candles.length - 1];
           const lastAtr = snap.atr[snap.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
@@ -574,7 +537,7 @@ export default function App() {
     } finally {
       setRadarScanning(false);
     }
-  }, [settingsBySymbol, soundAlerts, engineMode, journal, btcOrderflow]);
+  }, [settingsBySymbol, soundAlerts, engineMode, journal]);
 
   useEffect(() => {
     void runRadarScan();
@@ -693,7 +656,6 @@ export default function App() {
         journal,
         radarItems,
         sessionRows: ifcaComparison?.sessionBreakdown,
-        btcOrderflow: symbol === 'BTCUSD' ? btcOrderflow : null,
       }),
     [
       symbol,
@@ -704,7 +666,6 @@ export default function App() {
       journal,
       radarItems,
       ifcaComparison,
-      btcOrderflow,
     ],
   );
 
@@ -734,7 +695,6 @@ export default function App() {
       engineMode={engineMode}
       onToggleEngineMode={handleToggleEngineMode}
       ifcaCounts={ifcaCounts}
-      btcOrderflow={symbol === 'BTCUSD' ? btcOrderflow : null}
       ifcaPersonalStats={ifcaPersonalStats}
       unifiedBrain={unifiedBrain}
       isOverlayMode={isOverlayMode}
@@ -755,7 +715,6 @@ export default function App() {
           tab={tab}
           onChangeTab={setTab}
           symbol={symbol}
-          onChangeSymbol={handleChangeSymbol}
           interval={interval}
           onChangeInterval={handleChangeInterval}
           livePrice={livePrice}

@@ -1,7 +1,6 @@
 import { detectReversalTrapAtBar } from './traps';
 import type {
   AnalysisSnapshot,
-  BtcOrderflowLive,
   EngineSettings,
   JournalEntry,
   MarketSymbol,
@@ -173,8 +172,8 @@ export function evaluateLiveExitGuard(
 }
 
 /**
- * Unifies IFCA sizing, Cross-Asset USD Sync, Open Journal Portfolio Heat,
- * Causal Session Edge, and Live BTC Orderflow into one cohesive risk verdict.
+ * Unifies IFCA sizing, Open Journal Portfolio Heat, and Causal Session Edge
+ * into one cohesive risk verdict for XAUUSD.
  */
 export function evaluateUnifiedBrain(params: {
   symbol: MarketSymbol;
@@ -185,10 +184,8 @@ export function evaluateUnifiedBrain(params: {
   journal: JournalEntry[];
   radarItems: RadarOpportunity[];
   sessionRows?: SessionEdgeRow[];
-  btcOrderflow?: BtcOrderflowLive | null;
 }): UnifiedBrainSummary {
-  const { symbol, snapshot, signal, livePrice, settings, journal, radarItems, sessionRows, btcOrderflow } =
-    params;
+  const { snapshot, signal, livePrice, settings, journal, sessionRows } = params;
 
   // 1. Portfolio Heat from OPEN or active PLANNED journal positions
   const activeEntries = journal.filter((j) => j.status === 'OPEN' || j.status === 'PLANNED');
@@ -198,32 +195,10 @@ export function evaluateUnifiedBrain(params: {
       ? Number(((openRiskUsd / settings.accountBalance) * 100).toFixed(2))
       : 0;
 
-  const peerSymbol: MarketSymbol = symbol === 'XAUUSD' ? 'BTCUSD' : 'XAUUSD';
-  const sameDirectionExposed = Boolean(
-    signal &&
-      activeEntries.some((j) => j.symbol === peerSymbol && j.direction === signal.direction),
-  );
-
-  // 2. Cross-Asset Correlation Guard via latest peer asset Radar reading
-  let crossAssetSync: UnifiedBrainSummary['crossAssetSync'] = 'NEUTRAL';
-  let crossAssetNoteAr = 'لا يوجد تعارض مكشوف مع الأصل المقابل.';
-  let crossAssetNoteEn = 'No active cross-asset correlation conflict.';
-
-  const peerRadar = radarItems.find((r) => r.symbol === peerSymbol);
-  if (signal && peerRadar) {
-    if (peerRadar.direction === signal.direction) {
-      crossAssetSync = 'ALIGNED';
-      crossAssetNoteAr =
-        symbol === 'XAUUSD'
-          ? 'البيتكوين يلتقط نفس اتجاه السيولة ضد الدولار (تأكيد موجة سيولة شاملة).'
-          : 'الذهب يتحرك بنفس اتجاه السيولة ضد الدولار (تأكيد مؤسساتي مشترك).';
-      crossAssetNoteEn = `${peerSymbol} shows aligned USD liquidity reversal (${peerRadar.interval}).`;
-    } else {
-      crossAssetSync = 'DIVERGENT';
-      crossAssetNoteAr = `${peerSymbol} يعطي إشارة معاكسة حالياً — تعامل كحركة أصل فردية بحجم متزن.`;
-      crossAssetNoteEn = `${peerSymbol} currently signals opposite flow — isolated asset setup.`;
-    }
-  }
+  const sameDirectionExposed = false;
+  const crossAssetSync: UnifiedBrainSummary['crossAssetSync'] = 'NEUTRAL';
+  const crossAssetNoteAr = 'تركيز أحادي على الذهب (XAUUSD) دون تداخل أصول أخرى.';
+  const crossAssetNoteEn = 'Focused single-asset execution on Gold (XAUUSD).';
 
   // 3. Causal Session Edge check for active signal timestamp (or current clock)
   const refTime = signal?.time ?? Math.floor(Date.now() / 1000);
@@ -249,23 +224,9 @@ export function evaluateUnifiedBrain(params: {
   let mult = signal?.ifca?.sizeMultiplier ?? 1.0;
   mult *= sessionScale;
 
-  if (sameDirectionExposed) {
-    mult *= 0.65; // Cross-asset USD correlation cap
-    crossAssetNoteAr = `تعرّض مفتوح على ${peerSymbol} بنفس الاتجاه — تم تقليص الحجم لحماية المحفظة.`;
-    crossAssetNoteEn = `Open correlated exposure on ${peerSymbol} — size scaled to 0.65×.`;
-  }
-
   // Cap single trade if total portfolio heat already >= 2.5%
   if (openPortfolioHeatPct >= 2.5) {
     mult *= 0.55;
-  }
-
-  if (symbol === 'BTCUSD' && btcOrderflow && btcOrderflow.tradeCount >= 12 && signal) {
-    const isLong = signal.direction === 'BOTTOM_LONG';
-    const aligned = isLong
-      ? btcOrderflow.bidAskImbalancePct >= 10 && btcOrderflow.liveBuyDeltaPct >= 54
-      : btcOrderflow.bidAskImbalancePct <= -10 && btcOrderflow.liveBuyDeltaPct <= 46;
-    if (aligned) mult *= 1.06;
   }
 
   const unifiedSizeMultiplier =

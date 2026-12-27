@@ -4,7 +4,6 @@ import type {
   AnalogSummary,
   BacktestResult,
   BacktestTrade,
-  BtcOrderflowLive,
   IfcaVerdict,
   JournalEntry,
   QuantSignal,
@@ -592,7 +591,6 @@ interface CourtInput {
   hasDivergenceFactor: boolean;
   hasZoneFactor: boolean;
   analog: AnalogSummary | null;
-  liveOrderflow?: BtcOrderflowLive | null;
 }
 
 interface CourtEvaluation {
@@ -933,7 +931,7 @@ function evaluateSignalInCourt(
     ),
   };
 
-  // --- Pillar 3: Adversarial Proof Court (Unified: Laws + Analogs + Session Edge + Live Orderflow) ---
+  // --- Pillar 3: Adversarial Proof Court (Unified: Laws + Analogs + Session Edge) ---
   const pSweep = 22 * laws.sweepRupture * ctx.mechanics.sweepRupture;
   const pObligation = 32 * laws.obligationEdge * ctx.mechanics.obligationEdge;
   const pAbsorption = 18 * laws.absorption * ctx.mechanics.absorption;
@@ -964,27 +962,8 @@ function evaluateSignalInCourt(
     }
   }
 
-  let pOrderflow = 0;
-  let dOrderflow = 0;
-  if (
-    snapshot.symbol === 'BTCUSD' &&
-    input.liveOrderflow &&
-    input.liveOrderflow.tradeCount >= 10 &&
-    input.barIdx >= snapshot.candles.length - 2
-  ) {
-    const imb = input.liveOrderflow.bidAskImbalancePct;
-    const buyPct = input.liveOrderflow.liveBuyDeltaPct;
-    if (input.direction === 'BOTTOM_LONG') {
-      if (imb >= 8 && buyPct >= 54) pOrderflow = 7;
-      else if (imb <= -14 && buyPct <= 42) dOrderflow = 8;
-    } else {
-      if (imb <= -8 && buyPct <= 46) pOrderflow = 7;
-      else if (imb >= 14 && buyPct >= 58) dOrderflow = 8;
-    }
-  }
-
   const prosecutorScore = clamp(
-    pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho + pSessionEdge + pAnalogEdge + pOrderflow,
+    pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho + pSessionEdge + pAnalogEdge,
     0,
     100,
   );
@@ -996,7 +975,6 @@ function evaluateSignalInCourt(
     { score: pExhaustion, ar: 'تشبع النطاق وتوافق الهيكل', en: 'Structural exhaustion & zone' },
     { score: pAnalogEdge, ar: 'تطابق أشباه تاريخية رابحة (k-NN)', en: 'Favorable historical k-NN analogs' },
     { score: pSessionEdge, ar: 'أفضلية الجلسة الموثقة سببياً', en: 'Positive causal session edge' },
-    { score: pOrderflow, ar: 'امتصاص حي في دفتر الأوامر والتدفق', en: 'Live orderbook & tape absorption' },
   ].sort((a, b) => b.score - a.score);
 
   const isFastTf =
@@ -1041,8 +1019,7 @@ function evaluateSignalInCourt(
       dFastChopPenalty +
       dMtfFight +
       dSessionDanger +
-      dAnalogDanger +
-      dOrderflow,
+      dAnalogDanger,
     0,
     100,
   );
@@ -1053,7 +1030,6 @@ function evaluateSignalInCourt(
     { score: dScarAmmo, ar: 'تشابه مع ندبة فخ سابقة', en: 'Matches prior trap scar' },
     { score: dAnalogDanger, ar: 'تشابه مع أنماط خاسرة تاريخياً (k-NN)', en: 'Adverse historical k-NN analogs' },
     { score: dSessionDanger, ar: 'سجل سلبي في هذه الجلسة', en: 'Adverse causal session edge' },
-    { score: dOrderflow, ar: 'ضغط حي معاكس في دفتر الأوامر', en: 'Opposing live orderbook pressure' },
     { score: dSurpriseBrake, ar: 'تفعيل مكبح المفاجآت بعد خسائر متتالية', en: 'Surprise brake active after misses' },
     { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },
     { score: dMidNoMansLand, ar: 'السعر وسط النطاق بلا حافة', en: 'Mid-range ambiguity' },
@@ -1396,7 +1372,6 @@ export function annotateSnapshotWithIfca(
   snapshot: AnalysisSnapshot,
   backtest: BacktestResult | null,
   journalEntries?: JournalEntry[],
-  liveOrderflow?: BtcOrderflowLive | null,
 ): {
   snapshot: AnalysisSnapshot;
   approvedCount: number;
@@ -1477,7 +1452,6 @@ export function annotateSnapshotWithIfca(
         (f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active,
       ),
       analog: sig.analog ?? null,
-      liveOrderflow,
     });
 
     if (ev.verdict === 'SCAR_VETO') {

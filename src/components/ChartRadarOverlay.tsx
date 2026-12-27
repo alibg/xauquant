@@ -305,7 +305,7 @@ export function ChartRadarOverlay({
                         }`}
                       />
                       <span className="font-mono text-[10.5px] font-bold text-[var(--agq-ink)]">
-                        {opp.symbol === 'XAUUSD' ? 'XAU' : 'BTC'}
+                        XAU
                       </span>
                       <span className="rounded bg-[var(--agq-bg)] px-1 font-mono text-[8.5px] font-bold text-[var(--agq-muted)]">
                         {opp.interval.toUpperCase()}

@@ -40,8 +40,8 @@ import type {
   TrapPattern,
 } from './types';
 
-function roundPrice(value: number, symbol: MarketSymbol): number {
-  return Number(value.toFixed(symbol === 'XAUUSD' ? 2 : 1));
+function roundPrice(value: number, _symbol: MarketSymbol = 'XAUUSD'): number {
+  return Number(value.toFixed(2));
 }
 
 function makeEmptyMetrics(): BacktestMetrics {
@@ -728,7 +728,7 @@ export function runAnalysisAndBacktest(
     // Require minimum Bayesian posterior AND quality gates
     if (scored.posterior < settings.minPosterior || confluenceCount < 3 || localAtrPct < 12) continue;
     if (settings.highPrecisionOnly) {
-      // 0. Hard Friction-to-Risk Gate: reject fee-bleed micro setups (e.g. BTC 1m/5m noise where spread+fees > 16% of risk)
+      // 0. Hard Friction-to-Risk Gate: reject fee-bleed micro setups (where spread+fees > 16% of risk)
       const frictionPrice = settings.spreadCost + entry * (settings.commissionPct / 100);
       const estFrictionR = riskAmount > 0 ? frictionPrice / riskAmount : 1;
       if (estFrictionR > 0.16) continue;

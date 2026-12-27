@@ -2418,12 +2418,12 @@ export const TradingChart = memo(function TradingChart({
       }
       candleTimeToIdxRef.current = timeMap;
 
-      const precision = snapshot.symbol === 'XAUUSD' ? 2 : 1;
+      const precision = 2;
       series.applyOptions({
         priceFormat: {
           type: 'price',
           precision,
-          minMove: snapshot.symbol === 'XAUUSD' ? 0.01 : 0.1,
+          minMove: 0.01,
         },
       });
       series.setData(data);
