@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -65,10 +66,15 @@ app.get('/api/market/depth', async (req: Request, res: Response) => {
 });
 
 async function startServer(): Promise<void> {
+  const httpServer = http.createServer(app);
+
   if (!IS_PROD) {
     const { createServer } = await import('vite');
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -85,7 +91,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ALI GOLD QUANT server running on http://localhost:${PORT}`);
   });
 }
