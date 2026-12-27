@@ -209,18 +209,27 @@ export function JournalView({
     return 'text-[var(--agq-muted)]';
   };
 
+  const statusLabel = (s: JournalEntry['status']) => {
+    if (lang !== 'ar') return s;
+    if (s === 'WIN') return 'رابحة';
+    if (s === 'LOSS') return 'خاسرة';
+    if (s === 'OPEN') return 'مفتوحة';
+    if (s === 'BREAKEVEN') return 'تعادل';
+    return 'مخططة';
+  };
+
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-4 md:p-6">
+    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 p-4 md:p-6">
       <div className="flex flex-col gap-3 border-b border-[var(--agq-border)] pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-[var(--agq-ink)]">{t.journalTitle}</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--agq-ink)]">{t.journalTitle}</h1>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--agq-muted)]">{t.journalSubtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowAdd((v) => !v)}
-            className="flex items-center gap-1.5 rounded-md bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 whitespace-nowrap cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{t.addManualTrade}</span>
@@ -228,7 +237,7 @@ export function JournalView({
           <button
             type="button"
             onClick={handleExportJson}
-            className="flex items-center gap-1.5 rounded-md border border-[var(--agq-border-strong)] px-3 py-2 text-xs font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] whitespace-nowrap cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{t.exportJson}</span>
@@ -236,7 +245,7 @@ export function JournalView({
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-md border border-[var(--agq-border-strong)] px-3 py-2 text-xs font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] whitespace-nowrap cursor-pointer"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>{t.importJson}</span>
@@ -246,7 +255,7 @@ export function JournalView({
       </div>
 
       {/* Summary KPIs */}
-      <div className="grid grid-cols-2 gap-px border border-[var(--agq-border)] bg-[var(--agq-border)] sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-border)] sm:grid-cols-4">
         <div className="bg-[var(--agq-card)] px-4 py-3">
           <div className="text-[11px] text-[var(--agq-muted)]">{t.loggedCount}</div>
           <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--agq-ink)]">{entries.length}</div>
@@ -269,7 +278,7 @@ export function JournalView({
 
       {/* Manual Entry Form */}
       {showAdd && (
-        <div className="grid grid-cols-2 gap-3 border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 sm:grid-cols-4">
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
             <span>{lang === 'ar' ? 'الأصل' : 'Asset'}</span>
             <select
@@ -370,7 +379,7 @@ export function JournalView({
 
       {/* Filter & Search Bar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1 rounded-md bg-[var(--agq-card-soft)] p-1">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)] p-1">
           {([
             ['ALL', t.filterAll],
             ['PLANNED', t.filterPlanned],
@@ -382,8 +391,8 @@ export function JournalView({
               key={val}
               type="button"
               onClick={() => setFilter(val)}
-              className={`rounded px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                filter === val ? 'bg-[var(--agq-surface)] text-[var(--agq-ink)]' : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                filter === val ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs' : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
               }`}
             >
               {lbl}
@@ -395,35 +404,64 @@ export function JournalView({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t.searchPlaceholder}
-          className="w-full rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-3 py-1.5 text-xs text-[var(--agq-ink)] placeholder:text-[var(--agq-subtle)] sm:w-72 focus:border-[var(--agq-gold)] focus:outline-none"
+          className="w-full rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs text-[var(--agq-ink)] placeholder:text-[var(--agq-subtle)] sm:w-72 focus:border-[var(--agq-gold)] focus:outline-none"
         />
       </div>
 
       {/* Table */}
-      <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden">
+      <div className="overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
         {filtered.length === 0 ? (
-          <div className="px-4 py-12 text-center text-xs text-[var(--agq-muted)]">{t.journalEmpty}</div>
+          <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
+            <div className="text-xs font-medium text-[var(--agq-muted)]">
+              {entries.length === 0
+                ? t.journalEmpty
+                : lang === 'ar'
+                  ? 'لا توجد صفقات مطابقة للبحث أو الفلتر المحدد.'
+                  : 'No trades match the current filter or search query.'}
+            </div>
+            {entries.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowAdd(true)}
+                className="flex items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{t.addManualTrade}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter('ALL');
+                  setQuery('');
+                }}
+                className="rounded-lg border border-[var(--agq-border-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+              >
+                {lang === 'ar' ? 'إعادة ضبط الفلتر' : 'Reset Filters'}
+              </button>
+            )}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[780px] border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[var(--agq-border)] text-[11px] text-[var(--agq-subtle)]">
-                  <th className="px-4 py-2.5 text-start">Asset</th>
-                  <th className="px-3 py-2.5 text-start">{t.colDirection}</th>
-                  <th className="px-3 py-2.5 text-start">{t.colPattern}</th>
-                  <th className="px-3 py-2.5 text-start">{t.statusLabel}</th>
-                  <th className="px-3 py-2.5 text-end">{t.entry}</th>
-                  <th className="px-3 py-2.5 text-end">{t.stopLoss}</th>
-                  <th className="px-3 py-2.5 text-end">{t.realizedR}</th>
-                  <th className="px-3 py-2.5 text-end">{t.realizedPnl}</th>
-                  <th className="px-4 py-2.5 text-end" />
+                <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 text-[11px] text-[var(--agq-subtle)]">
+                  <th className="px-4 py-2.5 text-start font-medium">{lang === 'ar' ? 'الأصل' : 'Asset'}</th>
+                  <th className="px-3 py-2.5 text-start font-medium">{t.colDirection}</th>
+                  <th className="px-3 py-2.5 text-start font-medium">{t.colPattern}</th>
+                  <th className="px-3 py-2.5 text-start font-medium">{t.statusLabel}</th>
+                  <th className="px-3 py-2.5 text-end font-medium">{t.entry}</th>
+                  <th className="px-3 py-2.5 text-end font-medium">{t.stopLoss}</th>
+                  <th className="px-3 py-2.5 text-end font-medium">{t.realizedR}</th>
+                  <th className="px-3 py-2.5 text-end font-medium">{t.realizedPnl}</th>
+                  <th className="px-4 py-2.5 text-end font-medium" />
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((entry) => {
                   const isEditing = editingId === entry.id;
                   return (
-                    <tr key={entry.id} className="border-b border-[var(--agq-border)] align-top">
+                    <tr key={entry.id} className="border-b border-[var(--agq-border)] last:border-b-0 align-top transition-colors hover:bg-[var(--agq-card-soft)]/60">
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         <div className="font-mono font-semibold text-[var(--agq-ink)]">
                           {entry.symbol} · {entry.interval.toUpperCase()}
@@ -453,21 +491,21 @@ export function JournalView({
                           )
                         )}
                       </td>
-                      <td className={`px-3 py-2.5 font-medium whitespace-nowrap ${statusTone(entry.status)}`}>
+                      <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(entry.status)}`}>
                         {isEditing ? (
                           <select
                             value={editDraft.status}
                             onChange={(e) => setEditDraft({ ...editDraft, status: e.target.value as JournalEntry['status'] })}
                             className="rounded border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2 py-1 text-[11px] text-[var(--agq-ink)]"
                           >
-                            <option value="PLANNED">PLANNED</option>
-                            <option value="OPEN">OPEN</option>
-                            <option value="WIN">WIN</option>
-                            <option value="LOSS">LOSS</option>
-                            <option value="BREAKEVEN">BREAKEVEN</option>
+                            <option value="PLANNED">{statusLabel('PLANNED')}</option>
+                            <option value="OPEN">{statusLabel('OPEN')}</option>
+                            <option value="WIN">{statusLabel('WIN')}</option>
+                            <option value="LOSS">{statusLabel('LOSS')}</option>
+                            <option value="BREAKEVEN">{statusLabel('BREAKEVEN')}</option>
                           </select>
                         ) : (
-                          entry.status
+                          statusLabel(entry.status)
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-gold)]">

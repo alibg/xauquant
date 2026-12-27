@@ -228,7 +228,7 @@ export function ChartRadarOverlay({
       {boxOpen && (
       <div
         dir={lang === 'ar' ? 'rtl' : 'ltr'}
-        className="pointer-events-auto flex w-[228px] sm:w-[264px] max-h-[192px] sm:max-h-[222px] flex-col rounded-2xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/94 shadow-2xl backdrop-blur-md overflow-hidden"
+        className="pointer-events-auto flex w-[min(232px,calc(100vw-134px))] sm:w-[264px] max-h-[186px] sm:max-h-[222px] flex-col rounded-2xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/94 shadow-2xl backdrop-blur-md overflow-hidden"
         style={{
           boxShadow: '0 10px 30px rgba(0,0,0,0.34)',
         }}

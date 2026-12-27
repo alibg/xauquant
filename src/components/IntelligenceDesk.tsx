@@ -5,6 +5,7 @@ import {
   BookOpen,
   Calculator,
   Check,
+  ChevronDown,
   Clock,
   Crosshair,
   Eye,
@@ -55,6 +56,7 @@ interface IntelligenceDeskProps {
   onUpdateSettings: (patch: Partial<EngineSettings>) => void;
   overlays: ChartOverlays;
   onToggleOverlay: (key: keyof ChartOverlays) => void;
+  onApplyOverlayPreset?: (next: ChartOverlays) => void;
   onAutoFit: () => void;
   onJumpLatest: () => void;
   onRefresh: () => void;
@@ -159,6 +161,7 @@ export function IntelligenceDesk({
   onUpdateSettings,
   overlays,
   onToggleOverlay,
+  onApplyOverlayPreset,
   onAutoFit,
   onJumpLatest,
   onRefresh,
@@ -179,6 +182,11 @@ export function IntelligenceDesk({
 }: IntelligenceDeskProps) {
   const [deskTab, setDeskTab] = useState<DeskTab>('overview');
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [intelOpen, setIntelOpen] = useState<{ factors: boolean; regime: boolean; log: boolean }>({
+    factors: false,
+    regime: false,
+    log: false,
+  });
 
   const metrics = useMemo(() => computeRealSessionMetrics(snapshot), [snapshot]);
 
@@ -873,127 +881,175 @@ export function IntelligenceDesk({
                   </div>
                 )}
 
-                {/* Bayesian Factor Breakdown */}
-                <div className="flex flex-col gap-1.5">
-                  <div className="font-semibold text-[var(--agq-ink)]">{t.factorBreakdown}</div>
-                  {signal.factors.map((f) => {
-                    const pos = f.logOddsDelta >= 0;
-                    const pct = Math.min(100, Math.round((Math.abs(f.logOddsDelta) / 0.55) * 100));
-                    return (
-                      <div key={f.key} className="flex flex-col gap-0.5 text-[11px]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={f.active ? 'text-[var(--agq-ink)]' : 'text-[var(--agq-subtle)]'}>
-                            {lang === 'ar' ? f.detailAr : f.detailEn}
-                          </span>
-                          <span className={`font-mono tabular-nums ${pos ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                            {pos ? '+' : ''}{f.logOddsDelta.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="h-1 w-full rounded-full bg-[var(--agq-surface)]">
-                          <div
-                            className={`h-full rounded-full ${pos ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'}`}
-                            style={{ width: `${Math.max(5, pct)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                {/* Collapsible: Bayesian Factor Breakdown */}
+                <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIntelOpen((p) => ({ ...p, factors: !p.factors }))}
+                    aria-expanded={intelOpen.factors}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-start text-[11.5px] font-semibold text-[var(--agq-ink)] hover:bg-[var(--agq-card-soft)] transition-colors cursor-pointer"
+                  >
+                    <span>{t.factorBreakdown}</span>
+                    <span className="flex items-center gap-2 text-[10.5px] font-mono tabular-nums text-[var(--agq-muted)]">
+                      <span>{signal.factors.filter((f) => f.active).length}/{signal.factors.length}</span>
+                      <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${intelOpen.factors ? 'rotate-180' : ''}`} />
+                    </span>
+                  </button>
+                  {intelOpen.factors && (
+                    <div className="flex flex-col gap-1.5 border-t border-[var(--agq-border)] px-3 py-2.5">
+                      {signal.factors.map((f) => {
+                        const pos = f.logOddsDelta >= 0;
+                        const pct = Math.min(100, Math.round((Math.abs(f.logOddsDelta) / 0.55) * 100));
+                        return (
+                          <div key={f.key} className="flex flex-col gap-0.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={f.active ? 'text-[var(--agq-ink)]' : 'text-[var(--agq-subtle)]'}>
+                                {lang === 'ar' ? f.detailAr : f.detailEn}
+                              </span>
+                              <span className={`font-mono tabular-nums ${pos ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                                {pos ? '+' : ''}{f.logOddsDelta.toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="h-1 w-full rounded-full bg-[var(--agq-surface)]">
+                              <div
+                                className={`h-full rounded-full ${pos ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'}`}
+                                style={{ width: `${Math.max(5, pct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
-                {/* Historical Analogs (k-NN) */}
-                {signal.analog && (
-                  <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3 text-[11px]">
-                    <div className="flex items-baseline justify-between">
-                      <span className="font-semibold text-[var(--agq-ink)]">{t.analogTitle}</span>
-                      <span className="font-mono text-[var(--agq-muted)]">n={signal.analog.count} · {signal.analog.avgSimilarityPct}%</span>
-                    </div>
-                    <div className="mt-1.5 grid grid-cols-3 gap-2 font-mono tabular-nums">
-                      <div><span className="text-[var(--agq-subtle)]">WR</span><div className="font-bold text-[var(--agq-ink)]">{signal.analog.winRatePct.toFixed(0)}%</div></div>
-                      <div><span className="text-[var(--agq-subtle)]">Avg R</span><div className={signal.analog.avgR >= 0 ? 'font-bold text-[var(--agq-bull)]' : 'font-bold text-[var(--agq-bear)]'}>{signal.analog.avgR >= 0 ? '+' : ''}{signal.analog.avgR.toFixed(2)}R</div></div>
-                      <div><span className="text-[var(--agq-subtle)]">Range</span><div className="text-[var(--agq-muted)]">{signal.analog.worstR.toFixed(1)}/+{signal.analog.bestR.toFixed(1)}</div></div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Markov Matrix */}
-                {snapshot?.markov && (
-                  <div className="border-t border-[var(--agq-border)] pt-3">
-                    <div className="flex items-baseline justify-between mb-1.5">
-                      <span className="font-semibold text-[var(--agq-ink)]">{t.markovTitle}</span>
-                      <span className="font-mono text-[11px] text-[var(--agq-gold)]">
-                        {(snapshot.markov.reversalProbability * 100).toFixed(0)}%
+                {/* Collapsible: Historical Analogs (k-NN) & Markov Regime Matrix */}
+                {(signal.analog || snapshot?.markov) && (
+                  <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setIntelOpen((p) => ({ ...p, regime: !p.regime }))}
+                      aria-expanded={intelOpen.regime}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-start text-[11.5px] font-semibold text-[var(--agq-ink)] hover:bg-[var(--agq-card-soft)] transition-colors cursor-pointer"
+                    >
+                      <span>{lang === 'ar' ? 'الذاكرة التاريخية ومصفوفة ماركوف' : 'Analogs (k-NN) & Markov'}</span>
+                      <span className="flex items-center gap-2 text-[10.5px] font-mono tabular-nums text-[var(--agq-gold)]">
+                        {signal.analog ? `WR ${signal.analog.winRatePct.toFixed(0)}%` : ''}
+                        {signal.analog && snapshot?.markov ? ' · ' : ''}
+                        {snapshot?.markov ? `${(snapshot.markov.reversalProbability * 100).toFixed(0)}%` : ''}
+                        <ChevronDown className={`h-3.5 w-3.5 text-[var(--agq-muted)] transition-transform duration-200 ${intelOpen.regime ? 'rotate-180' : ''}`} />
                       </span>
-                    </div>
-                    <table className="w-full text-[11px] font-mono tabular-nums">
-                      <thead>
-                        <tr className="border-b border-[var(--agq-border)] text-[var(--agq-subtle)]">
-                          <th className="py-1 text-start font-medium">{t.fromTo}</th>
-                          {REGIME_KEYS.map((col) => <th key={col} className="py-1 text-end font-medium">{regimeLabel(col)}</th>)}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {REGIME_KEYS.map((row) => (
-                          <tr key={row} className={snapshot.markov.currentRegime === row ? 'bg-[var(--agq-gold-soft)]' : ''}>
-                            <td className="py-1 font-sans text-[var(--agq-ink)]">{regimeLabel(row)}</td>
-                            {REGIME_KEYS.map((col) => (
-                              <td key={col} className="py-1 text-end text-[var(--agq-muted)]">
-                                {Math.round(snapshot.markov.matrix[row][col] * 100)}%
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    </button>
+                    {intelOpen.regime && (
+                      <div className="flex flex-col gap-3 border-t border-[var(--agq-border)] px-3 py-2.5">
+                        {signal.analog && (
+                          <div className="text-[11px]">
+                            <div className="flex items-baseline justify-between">
+                              <span className="font-semibold text-[var(--agq-ink)]">{t.analogTitle}</span>
+                              <span className="font-mono text-[var(--agq-muted)]">n={signal.analog.count} · {signal.analog.avgSimilarityPct}%</span>
+                            </div>
+                            <div className="mt-1.5 grid grid-cols-3 gap-2 font-mono tabular-nums">
+                              <div><span className="text-[var(--agq-subtle)]">WR</span><div className="font-bold text-[var(--agq-ink)]">{signal.analog.winRatePct.toFixed(0)}%</div></div>
+                              <div><span className="text-[var(--agq-subtle)]">Avg R</span><div className={signal.analog.avgR >= 0 ? 'font-bold text-[var(--agq-bull)]' : 'font-bold text-[var(--agq-bear)]'}>{signal.analog.avgR >= 0 ? '+' : ''}{signal.analog.avgR.toFixed(2)}R</div></div>
+                              <div><span className="text-[var(--agq-subtle)]">Range</span><div className="text-[var(--agq-muted)]">{signal.analog.worstR.toFixed(1)}/+{signal.analog.bestR.toFixed(1)}</div></div>
+                            </div>
+                          </div>
+                        )}
+                        {snapshot?.markov && (
+                          <div className={signal.analog ? 'border-t border-[var(--agq-border)] pt-2.5' : ''}>
+                            <div className="flex items-baseline justify-between mb-1.5">
+                              <span className="font-semibold text-[var(--agq-ink)]">{t.markovTitle}</span>
+                              <span className="font-mono text-[11px] text-[var(--agq-gold)]">
+                                {(snapshot.markov.reversalProbability * 100).toFixed(0)}%
+                              </span>
+                            </div>
+                            <table className="w-full text-[11px] font-mono tabular-nums">
+                              <thead>
+                                <tr className="border-b border-[var(--agq-border)] text-[var(--agq-subtle)]">
+                                  <th className="py-1 text-start font-medium">{t.fromTo}</th>
+                                  {REGIME_KEYS.map((col) => <th key={col} className="py-1 text-end font-medium">{regimeLabel(col)}</th>)}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {REGIME_KEYS.map((row) => (
+                                  <tr key={row} className={snapshot.markov.currentRegime === row ? 'bg-[var(--agq-gold-soft)]' : ''}>
+                                    <td className="py-1 font-sans text-[var(--agq-ink)]">{regimeLabel(row)}</td>
+                                    {REGIME_KEYS.map((col) => (
+                                      <td key={col} className="py-1 text-end text-[var(--agq-muted)]">
+                                        {Math.round(snapshot.markov.matrix[row][col] * 100)}%
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </>
             )}
 
-            {/* Quick Recent Signals List */}
+            {/* Collapsible: Quick Recent Signals List */}
             {snapshot && snapshot.signals.length > 0 && (
-              <div className="border-t border-[var(--agq-border)] pt-3">
-                <div className="mb-1.5 font-semibold text-[var(--agq-ink)]">{t.signalLogTitle}</div>
-                <div className="flex flex-col divide-y divide-[var(--agq-border)]">
-                  {[...snapshot.signals].reverse().slice(0, 20).map((sg) => (
-                    <button
-                      key={sg.id}
-                      type="button"
-                      onClick={() => onSelectSignal(sg)}
-                      className={`flex items-center justify-between gap-2 py-2 text-start text-[11px] cursor-pointer ${
-                        signal?.id === sg.id ? 'bg-[var(--agq-gold-soft)] px-2 rounded-lg' : ''
-                      }`}
-                    >
-                      <span className={`font-semibold ${sg.direction === 'BOTTOM_LONG' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                        {sg.direction === 'BOTTOM_LONG' ? '▲ B' : '▼ S'} · {sg.grade}
-                      </span>
-                      <span className="truncate text-[var(--agq-muted)]">
-                        {formatTimestamp(sg.time, sg.interval, lang)}
-                      </span>
-                      {sg.ifca && (
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
-                            sg.ifca.verdict === 'COLLAPSE_CONVICTION'
-                              ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                              : sg.ifca.verdict === 'CONDITIONAL_STRIKE'
-                                ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                                : sg.ifca.verdict === 'SCAR_VETO'
-                                  ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
-                                  : 'bg-[var(--agq-surface)] text-[var(--agq-muted)]'
-                          }`}
-                        >
-                          {sg.ifca.sizeMultiplier > 0
-                            ? `${sg.ifca.sizeMultiplier.toFixed(1)}×`
-                            : sg.ifca.verdict === 'SCAR_VETO'
-                              ? '✕'
-                              : '—'}
+              <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIntelOpen((p) => ({ ...p, log: !p.log }))}
+                  aria-expanded={intelOpen.log}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-start text-[11.5px] font-semibold text-[var(--agq-ink)] hover:bg-[var(--agq-card-soft)] transition-colors cursor-pointer"
+                >
+                  <span>{t.signalLogTitle}</span>
+                  <span className="flex items-center gap-2 text-[10.5px] font-mono tabular-nums text-[var(--agq-muted)]">
+                    <span>{Math.min(20, snapshot.signals.length)}</span>
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${intelOpen.log ? 'rotate-180' : ''}`} />
+                  </span>
+                </button>
+                {intelOpen.log && (
+                  <div className="flex flex-col divide-y divide-[var(--agq-border)] border-t border-[var(--agq-border)] px-3 py-1">
+                    {[...snapshot.signals].reverse().slice(0, 20).map((sg) => (
+                      <button
+                        key={sg.id}
+                        type="button"
+                        onClick={() => onSelectSignal(sg)}
+                        className={`flex items-center justify-between gap-2 py-2 text-start text-[11px] cursor-pointer ${
+                          signal?.id === sg.id ? 'bg-[var(--agq-gold-soft)] px-2 rounded-lg' : ''
+                        }`}
+                      >
+                        <span className={`font-semibold ${sg.direction === 'BOTTOM_LONG' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                          {sg.direction === 'BOTTOM_LONG' ? '▲ B' : '▼ S'} · {sg.grade}
                         </span>
-                      )}
-                      <span className="font-mono font-bold tabular-nums text-[var(--agq-ink)]">
-                        {sg.posterior.toFixed(0)}%
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                        <span className="truncate text-[var(--agq-muted)]">
+                          {formatTimestamp(sg.time, sg.interval, lang)}
+                        </span>
+                        {sg.ifca && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
+                              sg.ifca.verdict === 'COLLAPSE_CONVICTION'
+                                ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                                : sg.ifca.verdict === 'CONDITIONAL_STRIKE'
+                                  ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                                  : sg.ifca.verdict === 'SCAR_VETO'
+                                    ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                                    : 'bg-[var(--agq-surface)] text-[var(--agq-muted)]'
+                            }`}
+                          >
+                            {sg.ifca.sizeMultiplier > 0
+                              ? `${sg.ifca.sizeMultiplier.toFixed(1)}×`
+                              : sg.ifca.verdict === 'SCAR_VETO'
+                                ? '✕'
+                                : '—'}
+                          </span>
+                        )}
+                        <span className="font-mono font-bold tabular-nums text-[var(--agq-ink)]">
+                          {sg.posterior.toFixed(0)}%
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1055,17 +1111,89 @@ export function IntelligenceDesk({
           </div>
         )}
 
-        {/* TAB 4: CHART LAYERS — Executive Icon-Backed Interactive Cards */}
+        {/* TAB 4: CHART LAYERS — Executive Icon-Backed Interactive Cards + Instant Presets */}
         {deskTab === 'layers' && (
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-between px-0.5">
               <span className="text-[11px] font-bold text-[var(--agq-muted)]">
                 {lang === 'ar' ? 'طبقات الشارت الاحترافية' : 'Chart Visual Layers'}
               </span>
-              <span className="rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[var(--agq-gold)]">
+              <span className="font-mono text-[10.5px] font-bold tabular-nums text-[var(--agq-gold)]">
                 {activeOverlayCount}/{overlayRows.length} {lang === 'ar' ? 'مفعّلة' : 'ON'}
               </span>
             </div>
+
+            {onApplyOverlayPreset && (
+              <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)] p-1">
+                {(
+                  [
+                    {
+                      id: 'core',
+                      label: lang === 'ar' ? 'نظيف (أساسي)' : 'Clean Core',
+                      preset: {
+                        zones: true,
+                        smcFull: false,
+                        ote: false,
+                        signals: true,
+                        ema: true,
+                        sessions: false,
+                        cvd: false,
+                        volumeProfile: false,
+                        radarArcs: false,
+                      },
+                    },
+                    {
+                      id: 'smc',
+                      label: lang === 'ar' ? 'هيكلي SMC' : 'SMC Focus',
+                      preset: {
+                        zones: true,
+                        smcFull: true,
+                        ote: true,
+                        signals: true,
+                        ema: false,
+                        sessions: true,
+                        cvd: false,
+                        volumeProfile: true,
+                        radarArcs: false,
+                      },
+                    },
+                    {
+                      id: 'full',
+                      label: lang === 'ar' ? 'الكل (9)' : 'Full Suite',
+                      preset: {
+                        zones: true,
+                        smcFull: true,
+                        ote: true,
+                        signals: true,
+                        ema: true,
+                        sessions: true,
+                        cvd: true,
+                        volumeProfile: true,
+                        radarArcs: true,
+                      },
+                    },
+                  ] as Array<{ id: string; label: string; preset: ChartOverlays }>
+                ).map((p) => {
+                  const isMatch = (Object.keys(p.preset) as Array<keyof ChartOverlays>).every(
+                    (k) => overlays[k] === p.preset[k],
+                  );
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => onApplyOverlayPreset(p.preset)}
+                      className={`rounded-lg px-2 py-1.5 text-[10.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                        isMatch
+                          ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs'
+                          : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="flex flex-col gap-2">
               {overlayRows.map((row) => {

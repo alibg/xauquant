@@ -348,7 +348,7 @@ function SrpcBenchmarkSection({ cmp, startBalance, lang }: { cmp: SrpcComparison
   ];
 
   return (
-    <div className="flex flex-col gap-4 border border-[var(--agq-gold-border)] bg-[var(--agq-card)] p-4">
+    <div className="flex flex-col gap-4 rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)] p-4 md:p-5">
       <div className="flex flex-col gap-2 border-b border-[var(--agq-border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-2.5">
           <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]">
@@ -636,7 +636,7 @@ function IfcaArchitectureSection({
   const oblPct = Math.round(((ifca.latestObligation.netBalance + 1) / 2) * 100);
 
   return (
-    <div className="flex flex-col gap-4 border border-[var(--agq-gold-border)] bg-[var(--agq-card)] p-4">
+    <div className="flex flex-col gap-4 rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)] p-4 md:p-5">
       {/* Header */}
       <div className="flex flex-col gap-2 border-b border-[var(--agq-border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-2.5">
@@ -1063,6 +1063,7 @@ export function BacktestView({
   lang,
 }: BacktestViewProps) {
   const [savedNotice, setSavedNotice] = useState(false);
+  const [labTab, setLabTab] = useState<'overview' | 'engines' | 'monte' | 'ledger'>('overview');
 
   const handleSave = () => {
     if (!result) return;
@@ -1085,12 +1086,27 @@ export function BacktestView({
       ? result.inSample.winRatePct - result.outOfSample.winRatePct
       : 0;
 
+  const labTabs: Array<{ key: 'overview' | 'engines' | 'monte' | 'ledger'; label: string; meta?: string }> = [
+    { key: 'overview', label: lang === 'ar' ? 'المنحنى والأنماط' : 'Overview & Equity' },
+    { key: 'engines', label: lang === 'ar' ? 'مختبر IFCA و SR-PC' : 'IFCA & SR-PC Lab' },
+    {
+      key: 'monte',
+      label: lang === 'ar' ? 'مونت كارلو والمحسّن' : 'Monte Carlo & Optimizer',
+      meta: optimizerResults.length > 0 ? `${optimizerResults.length}` : undefined,
+    },
+    {
+      key: 'ledger',
+      label: lang === 'ar' ? 'سجل المحاكاة' : 'Trades Ledger',
+      meta: result ? `${result.trades.length}` : undefined,
+    },
+  ];
+
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-4 md:p-6">
+    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 p-4 md:p-6">
       {/* Header */}
       <div className="flex flex-col gap-3 border-b border-[var(--agq-border)] pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-[var(--agq-ink)]">{t.backtestTitle}</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--agq-ink)]">{t.backtestTitle}</h1>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--agq-muted)]">{t.backtestSubtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1098,16 +1114,19 @@ export function BacktestView({
             type="button"
             onClick={onRunRefresh}
             disabled={loading}
-            className="flex items-center gap-1.5 rounded-md bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 whitespace-nowrap cursor-pointer"
           >
             <Play className="h-3.5 w-3.5" />
             <span>{t.runBacktest}</span>
           </button>
           <button
             type="button"
-            onClick={onRunOptimizer}
+            onClick={() => {
+              setLabTab('monte');
+              onRunOptimizer();
+            }}
             disabled={loading || optimizing || !result}
-            className="flex items-center gap-1.5 rounded-md border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-3 py-2 text-xs font-semibold text-[var(--agq-gold)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--agq-gold)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>{optimizing ? t.optimizingBtn : t.optimizeBtn}</span>
@@ -1116,7 +1135,7 @@ export function BacktestView({
             type="button"
             onClick={handleSave}
             disabled={!result}
-            className="flex items-center gap-1.5 rounded-md border border-[var(--agq-border-strong)] px-3 py-2 text-xs font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <Save className="h-3.5 w-3.5" />
             <span>{savedNotice ? t.savedToast : t.saveReport}</span>
@@ -1125,7 +1144,7 @@ export function BacktestView({
             type="button"
             onClick={() => result && exportTradesCsv(result.trades, result.symbol, result.interval)}
             disabled={!result || result.trades.length === 0}
-            className="flex items-center gap-1.5 rounded-md border border-[var(--agq-border-strong)] px-3 py-2 text-xs font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
             <span>{t.exportCsv}</span>
@@ -1134,13 +1153,13 @@ export function BacktestView({
       </div>
 
       {/* Parameters Panel */}
-      <div className="grid grid-cols-2 gap-3 border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 sm:grid-cols-4 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 sm:grid-cols-4 lg:grid-cols-7">
         <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
           <span>{lang === 'ar' ? 'الأصل' : 'Asset'}</span>
           <select
             value={symbol}
             onChange={(e) => onChangeSymbol(e.target.value as MarketSymbol)}
-            className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+            className="rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           >
             <option value="XAUUSD">XAUUSD</option>
           </select>
@@ -1150,7 +1169,7 @@ export function BacktestView({
           <select
             value={interval}
             onChange={(e) => onChangeInterval(e.target.value as Timeframe)}
-            className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+            className="rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           >
             {INTERVALS.map((iv) => (
               <option key={iv} value={iv}>
@@ -1164,7 +1183,7 @@ export function BacktestView({
           <select
             value={lookbackBars}
             onChange={(e) => onChangeLookback(Number(e.target.value))}
-            className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+            className="rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           >
             {LOOKBACK_OPTIONS.map((n) => (
               <option key={n} value={n}>
@@ -1181,7 +1200,7 @@ export function BacktestView({
             max={85}
             value={settings.minPosterior}
             onChange={(e) => onUpdateSettings({ minPosterior: Math.max(35, Math.min(85, Number(e.target.value) || 56)) })}
-            className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+            className="rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           />
         </label>
         <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
@@ -1193,7 +1212,7 @@ export function BacktestView({
             step={0.05}
             value={settings.atrStopBuffer}
             onChange={(e) => onUpdateSettings({ atrStopBuffer: Math.max(0.1, Math.min(2, Number(e.target.value) || 0.45)) })}
-            className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+            className="rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           />
         </label>
         <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
@@ -1204,7 +1223,7 @@ export function BacktestView({
             step={0.05}
             value={settings.spreadCost}
             onChange={(e) => onUpdateSettings({ spreadCost: Math.max(0, Number(e.target.value) || 0) })}
-            className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+            className="rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           />
         </label>
         <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
@@ -1212,7 +1231,7 @@ export function BacktestView({
           <select
             value={settings.targetTp}
             onChange={(e) => onUpdateSettings({ targetTp: e.target.value as 'TP1' | 'TP2' | 'TP3' })}
-            className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+            className="rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
           >
             <option value="TP1">TP1 (Eq ~1.5R)</option>
             <option value="TP2">TP2 (2.5R)</option>
@@ -1225,7 +1244,7 @@ export function BacktestView({
           <button
             type="button"
             onClick={() => onUpdateSettings({ highPrecisionOnly: !settings.highPrecisionOnly })}
-            className={`rounded-md border px-3 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`rounded-lg border px-3 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
               settings.highPrecisionOnly
                 ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
                 : 'border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
@@ -1236,7 +1255,7 @@ export function BacktestView({
           <button
             type="button"
             onClick={() => onUpdateSettings({ usePartialTp: !settings.usePartialTp })}
-            className={`rounded-md border px-3 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`rounded-lg border px-3 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
               settings.usePartialTp
                 ? 'border-[var(--agq-info)] bg-[var(--agq-info-soft)] text-[var(--agq-info)]'
                 : 'border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
@@ -1247,7 +1266,7 @@ export function BacktestView({
           <button
             type="button"
             onClick={() => onUpdateSettings({ useBreakeven: !settings.useBreakeven })}
-            className={`rounded-md border px-3 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            className={`rounded-lg border px-3 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
               settings.useBreakeven
                 ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
                 : 'border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
@@ -1258,9 +1277,24 @@ export function BacktestView({
         </div>
       </div>
 
+      {/* Loading Skeleton State */}
+      {loading && !result && (
+        <div className="flex flex-col gap-5 animate-pulse">
+          <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-border)] sm:grid-cols-4 lg:grid-cols-8">
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div key={idx} className="bg-[var(--agq-card)] px-3.5 py-3">
+                <div className="h-3 w-16 rounded bg-[var(--agq-surface)]" />
+                <div className="mt-2 h-5 w-14 rounded bg-[var(--agq-card-soft)]" />
+              </div>
+            ))}
+          </div>
+          <div className="h-64 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]" />
+        </div>
+      )}
+
       {/* KPI Row */}
       {m && (
-        <div className="grid grid-cols-2 gap-px border border-[var(--agq-border)] bg-[var(--agq-border)] sm:grid-cols-4 lg:grid-cols-8">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-border)] sm:grid-cols-4 lg:grid-cols-8">
           {[
             { label: t.metricProfitFactor, value: m.profitFactor.toFixed(2), tone: m.profitFactor >= 1.2 ? 'text-[var(--agq-bull)]' : m.profitFactor < 1 ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-ink)]' },
             { label: t.metricSharpe, value: m.sharpeRatio.toFixed(2), tone: m.sharpeRatio >= 1 ? 'text-[var(--agq-bull)]' : m.sharpeRatio < 0 ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-ink)]' },
@@ -1269,7 +1303,7 @@ export function BacktestView({
             { label: t.metricMaxDd, value: `-${m.maxDrawdownPct.toFixed(2)}%`, tone: 'text-[var(--agq-bear)]' },
             { label: t.metricNetReturn, value: `${m.totalReturnPct >= 0 ? '+' : ''}${m.totalReturnPct.toFixed(2)}%`, tone: m.totalReturnPct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]' },
             { label: t.metricTotalTrades, value: `${m.totalTrades}`, tone: 'text-[var(--agq-ink)]' },
-            { label: t.metricAvgR, value: `${m.avgBarsHeld.toFixed(0)} bars`, tone: 'text-[var(--agq-muted)]' },
+            { label: t.metricAvgR, value: `${m.avgBarsHeld.toFixed(0)} ${lang === 'ar' ? 'شمعة' : 'bars'}`, tone: 'text-[var(--agq-muted)]' },
           ].map((item) => (
             <div key={item.label} className="bg-[var(--agq-card)] px-3.5 py-3">
               <div className="text-[11px] text-[var(--agq-muted)] truncate">{item.label}</div>
@@ -1281,295 +1315,376 @@ export function BacktestView({
         </div>
       )}
 
-      {/* Equity Curve + Walk-Forward Split */}
+      {/* Institutional Lab Sub-Navigation */}
       {result && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_340px]">
-          <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] p-4">
-            <div className="mb-3 flex items-baseline justify-between">
-              <h2 className="text-sm font-semibold text-[var(--agq-ink)]">{t.equityCurveTitle}</h2>
-              <span className="font-mono text-xs tabular-nums text-[var(--agq-muted)]">
-                {result.symbol} · {result.interval.toUpperCase()} · {result.candleCount} bars
-              </span>
-            </div>
-            <EquityChart curve={result.equityCurve} startBalance={result.settings.accountBalance} />
-          </div>
+        <div className="agq-no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)] p-1">
+          {labTabs.map((item) => {
+            const active = labTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setLabTab(item.key)}
+                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs'
+                    : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                }`}
+              >
+                <span>{item.label}</span>
+                {item.meta && (
+                  <span className="font-mono text-[10.5px] tabular-nums opacity-75">· {item.meta}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-          <div className="flex flex-col gap-3 border border-[var(--agq-border)] bg-[var(--agq-card)] p-4">
-            <h2 className="text-sm font-semibold text-[var(--agq-ink)]">Walk-Forward Split</h2>
-            {[
-              { label: t.inSampleLabel, data: result.inSample },
-              { label: t.outOfSampleLabel, data: result.outOfSample },
-            ].map((seg) => (
-              <div key={seg.label} className="border-t border-[var(--agq-border)] pt-3">
-                <div className="flex items-center justify-between text-xs font-medium text-[var(--agq-ink)]">
-                  <span>{seg.label}</span>
-                  <span className="font-mono tabular-nums text-[var(--agq-muted)]">{seg.data.totalTrades} trades</span>
-                </div>
-                <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
-                  <div>
-                    <div className="text-[var(--agq-subtle)]">WR</div>
-                    <div className="text-[var(--agq-ink)] font-semibold">{seg.data.winRatePct.toFixed(1)}%</div>
+      {/* TAB 1: Equity Curve + Walk-Forward + Pattern Stats + Saved Reports */}
+      {result && labTab === 'overview' && (
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_340px]">
+            <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 md:p-5">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--agq-ink)]">{t.equityCurveTitle}</h2>
+                <span className="font-mono text-xs tabular-nums text-[var(--agq-muted)]">
+                  {result.symbol} · {result.interval.toUpperCase()} · {result.candleCount} {lang === 'ar' ? 'شمعة' : 'bars'}
+                </span>
+              </div>
+              <EquityChart curve={result.equityCurve} startBalance={result.settings.accountBalance} />
+            </div>
+
+            <div className="flex flex-col gap-3 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 md:p-5">
+              <h2 className="text-sm font-semibold text-[var(--agq-ink)]">
+                {lang === 'ar' ? 'التقسيم الزمني (Walk-Forward)' : 'Walk-Forward Split'}
+              </h2>
+              {[
+                { label: t.inSampleLabel, data: result.inSample },
+                { label: t.outOfSampleLabel, data: result.outOfSample },
+              ].map((seg) => (
+                <div key={seg.label} className="border-t border-[var(--agq-border)] pt-3">
+                  <div className="flex items-center justify-between text-xs font-medium text-[var(--agq-ink)]">
+                    <span>{seg.label}</span>
+                    <span className="font-mono tabular-nums text-[var(--agq-muted)]">
+                      {seg.data.totalTrades} {lang === 'ar' ? 'صفقة' : 'trades'}
+                    </span>
                   </div>
-                  <div>
-                    <div className="text-[var(--agq-subtle)]">PF</div>
-                    <div className="text-[var(--agq-ink)] font-semibold">{seg.data.profitFactor.toFixed(2)}</div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--agq-subtle)]">Exp</div>
-                    <div className={seg.data.expectancyR >= 0 ? 'text-[var(--agq-bull)] font-semibold' : 'text-[var(--agq-bear)] font-semibold'}>
-                      {seg.data.expectancyR >= 0 ? '+' : ''}{seg.data.expectancyR.toFixed(2)}R
+                  <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums">
+                    <div>
+                      <div className="text-[var(--agq-subtle)]">WR</div>
+                      <div className="text-[var(--agq-ink)] font-semibold">{seg.data.winRatePct.toFixed(1)}%</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--agq-subtle)]">PF</div>
+                      <div className="text-[var(--agq-ink)] font-semibold">{seg.data.profitFactor.toFixed(2)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--agq-subtle)]">Exp</div>
+                      <div className={seg.data.expectancyR >= 0 ? 'text-[var(--agq-bull)] font-semibold' : 'text-[var(--agq-bear)] font-semibold'}>
+                        {seg.data.expectancyR >= 0 ? '+' : ''}{seg.data.expectancyR.toFixed(2)}R
+                      </div>
                     </div>
                   </div>
                 </div>
+              ))}
+              <p className={`mt-auto border-t border-[var(--agq-border)] pt-3 text-[11px] leading-relaxed ${overfitGap > 18 ? 'text-[var(--agq-gold)]' : 'text-[var(--agq-muted)]'}`}>
+                {overfitGap > 18 ? t.overfitNote : t.overfitOk}
+              </p>
+            </div>
+          </div>
+
+          {/* Pattern Stats + Saved Reports */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <div className="overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
+              <div className="border-b border-[var(--agq-border)] px-4 py-3 text-sm font-semibold text-[var(--agq-ink)]">
+                {t.patternStatsTitle}
               </div>
-            ))}
-            <p className={`mt-auto border-t border-[var(--agq-border)] pt-3 text-[11px] leading-relaxed ${overfitGap > 18 ? 'text-[var(--agq-gold)]' : 'text-[var(--agq-muted)]'}`}>
-              {overfitGap > 18 ? t.overfitNote : t.overfitOk}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {/* IFCA Intent-Field Contradiction Architecture (3-Way Lab) */}
-      {ifcaComparison && result && (
-        <IfcaArchitectureSection
-          ifca={ifcaComparison}
-          srpc={srpcComparison}
-          startBalance={result.settings.accountBalance}
-          lang={lang}
-        />
-      )}
-
-      {/* SR-PC Fast-Learning Architecture Head-to-Head Comparison */}
-      {srpcComparison && result && (
-        <SrpcBenchmarkSection cmp={srpcComparison} startBalance={result.settings.accountBalance} lang={lang} />
-      )}
-
-      {/* Monte Carlo Simulation Fan Chart */}
-      {result && result.monteCarlo.iterations > 0 && (
-        <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] p-4">
-          <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--agq-ink)]">{t.monteCarloTitle}</h2>
-              <p className="mt-0.5 text-[11px] text-[var(--agq-muted)]">{t.monteCarloSub}</p>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 text-[11px] text-[var(--agq-subtle)]">
+                      <th className="px-4 py-2.5 text-start font-medium">{t.colPattern}</th>
+                      <th className="px-3 py-2.5 text-end font-medium">N</th>
+                      <th className="px-3 py-2.5 text-end font-medium">{t.metricWinRate}</th>
+                      <th className="px-4 py-2.5 text-end font-medium">{lang === 'ar' ? 'صافي R' : 'Net R'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.patternStats.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-4 py-8 text-center text-xs text-[var(--agq-muted)]">
+                          {lang === 'ar' ? 'لا توجد أنماط كافية ضمن النطاق الزمني الحالي.' : 'Not enough patterns in the selected window.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      result.patternStats.map((ps) => (
+                        <tr key={ps.pattern} className="border-b border-[var(--agq-border)] last:border-b-0 transition-colors hover:bg-[var(--agq-card-soft)]/60">
+                          <td className="px-4 py-2.5 text-[var(--agq-ink)]">{lang === 'ar' ? ps.labelAr : ps.labelEn}</td>
+                          <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-muted)]">{ps.trades}</td>
+                          <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">{ps.winRatePct.toFixed(1)}%</td>
+                          <td className={`px-4 py-2.5 text-end font-mono font-semibold tabular-nums ${ps.netR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                            {ps.netR >= 0 ? '+' : ''}{ps.netR.toFixed(2)}R
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums">
-              <span className="text-[var(--agq-bear)]">
-                {t.mcP5}: {formatUsd(result.monteCarlo.p5Equity)}
-              </span>
-              <span className="text-[var(--agq-gold)] font-semibold">
-                {t.mcMedian}: {formatUsd(result.monteCarlo.p50Equity)}
-              </span>
-              <span className="text-[var(--agq-bull)]">
-                {t.mcP95}: {formatUsd(result.monteCarlo.p95Equity)}
-              </span>
-              <span className="text-[var(--agq-muted)]">
-                {t.mcDd95}: -{result.monteCarlo.p95MaxDdPct.toFixed(1)}%
-              </span>
-              <span className={result.monteCarlo.drawdown20ProbPct > 15 ? 'text-[var(--agq-gold)]' : 'text-[var(--agq-muted)]'}>
-                {t.mcRuin20}: {result.monteCarlo.drawdown20ProbPct.toFixed(1)}%
-              </span>
-            </div>
-          </div>
-          <MonteCarloChart mc={result.monteCarlo} startBalance={result.settings.accountBalance} />
-        </div>
-      )}
 
-      {/* Walk-Forward In-Sample Auto-Optimizer Leaderboard */}
-      {optimizerResults.length > 0 && (
-        <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden">
-          <div className="border-b border-[var(--agq-border)] px-4 py-3">
-            <h2 className="text-sm font-semibold text-[var(--agq-ink)]">{t.optimizerTitle}</h2>
-            <p className="mt-0.5 text-[11px] text-[var(--agq-muted)]">{t.optimizerSub}</p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[740px] border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[var(--agq-border)] text-[11px] text-[var(--agq-subtle)]">
-                  <th className="px-4 py-2 text-start font-medium">Params</th>
-                  <th className="px-3 py-2 text-end font-medium">IS N</th>
-                  <th className="px-3 py-2 text-end font-medium">IS WR</th>
-                  <th className="px-3 py-2 text-end font-medium">IS PF</th>
-                  <th className="px-3 py-2 text-end font-medium">IS Exp</th>
-                  <th className="px-3 py-2 text-end font-medium">OOS N</th>
-                  <th className="px-3 py-2 text-end font-medium">OOS PF</th>
-                  <th className="px-3 py-2 text-end font-medium">OOS Exp</th>
-                  <th className="px-4 py-2 text-end font-medium" />
-                </tr>
-              </thead>
-              <tbody>
-                {optimizerResults.map((c, idx) => (
-                  <tr
-                    key={c.id}
-                    className={`border-b border-[var(--agq-border)] ${idx === 0 ? 'bg-[var(--agq-gold-soft)]' : ''}`}
+            <div className="overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
+              <div className="border-b border-[var(--agq-border)] px-4 py-3 text-sm font-semibold text-[var(--agq-ink)]">
+                {t.savedReportsTitle}
+              </div>
+              {savedReports.length === 0 ? (
+                <div className="flex flex-col items-center gap-2.5 px-4 py-8 text-center text-xs text-[var(--agq-muted)]">
+                  <span>{t.noReportsYet}</span>
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    className="rounded-lg border border-[var(--agq-border-strong)] px-3 py-1.5 text-[11px] font-semibold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
                   >
-                    <td className="px-4 py-2.5 font-mono text-[var(--agq-ink)] whitespace-nowrap">
-                      ≥{c.minPosterior}% · {c.atrStopBuffer}×ATR · {c.targetTp}
-                    </td>
-                    <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-muted)]">
-                      {c.inSample.totalTrades}
-                    </td>
-                    <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
-                      {c.inSample.winRatePct.toFixed(1)}%
-                    </td>
-                    <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
-                      {c.inSample.profitFactor.toFixed(2)}
-                    </td>
-                    <td className={`px-3 py-2.5 text-end font-mono tabular-nums ${c.inSample.expectancyR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                      {c.inSample.expectancyR >= 0 ? '+' : ''}{c.inSample.expectancyR.toFixed(2)}R
-                    </td>
-                    <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-muted)]">
-                      {c.outOfSample.totalTrades}
-                    </td>
-                    <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
-                      {c.outOfSample.profitFactor.toFixed(2)}
-                    </td>
-                    <td className={`px-3 py-2.5 text-end font-mono font-semibold tabular-nums ${c.outOfSample.expectancyR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                      {c.outOfSample.expectancyR >= 0 ? '+' : ''}{c.outOfSample.expectancyR.toFixed(2)}R
-                    </td>
-                    <td className="px-4 py-2.5 text-end whitespace-nowrap">
+                    {t.saveReport}
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--agq-border)]">
+                  {savedReports.slice(0, 6).map((rep) => (
+                    <div key={rep.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs transition-colors hover:bg-[var(--agq-card-soft)]/50">
+                      <div>
+                        <div className="font-mono font-medium text-[var(--agq-ink)]">
+                          {rep.symbol} · {rep.interval.toUpperCase()} · {rep.settings.targetTp}
+                        </div>
+                        <div className="text-[11px] font-mono tabular-nums text-[var(--agq-muted)]">
+                          WR {rep.metrics.winRatePct}% · PF {rep.metrics.profitFactor} · {rep.metrics.totalTrades} {lang === 'ar' ? 'صفقة' : 'trades'}
+                        </div>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onApplyCandidate(c)}
-                        className="rounded border border-[var(--agq-border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
+                        onClick={() => onDeleteReport(rep.id)}
+                        className="rounded-lg p-1.5 text-[var(--agq-subtle)] hover:text-[var(--agq-bear)] cursor-pointer"
+                        aria-label={t.deleteBtn}
                       >
-                        {t.applyWinner}
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Pattern Stats + Saved Reports */}
-      {result && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden">
-            <div className="border-b border-[var(--agq-border)] px-4 py-3 text-sm font-semibold text-[var(--agq-ink)]">
-              {t.patternStatsTitle}
+      {/* TAB 2: IFCA + SR-PC Benchmark Engines */}
+      {result && labTab === 'engines' && (
+        <div className="flex flex-col gap-5">
+          {ifcaComparison ? (
+            <IfcaArchitectureSection
+              ifca={ifcaComparison}
+              srpc={srpcComparison}
+              startBalance={result.settings.accountBalance}
+              lang={lang}
+            />
+          ) : (
+            <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-4 py-10 text-center text-xs text-[var(--agq-muted)]">
+              {lang === 'ar' ? 'يتطلب المختبر 3 صفقات على الأقل لإجراء المقارنة السببية.' : 'Requires at least 3 trades to run causal engine comparison.'}
+            </div>
+          )}
+
+          {srpcComparison && (
+            <SrpcBenchmarkSection cmp={srpcComparison} startBalance={result.settings.accountBalance} lang={lang} />
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Monte Carlo + Walk-Forward Optimizer */}
+      {result && labTab === 'monte' && (
+        <div className="flex flex-col gap-5">
+          {result.monteCarlo.iterations > 0 ? (
+            <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 md:p-5">
+              <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--agq-ink)]">{t.monteCarloTitle}</h2>
+                  <p className="mt-0.5 text-[11px] text-[var(--agq-muted)]">{t.monteCarloSub}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums">
+                  <span className="text-[var(--agq-bear)]">
+                    {t.mcP5}: {formatUsd(result.monteCarlo.p5Equity)}
+                  </span>
+                  <span className="text-[var(--agq-gold)] font-semibold">
+                    {t.mcMedian}: {formatUsd(result.monteCarlo.p50Equity)}
+                  </span>
+                  <span className="text-[var(--agq-bull)]">
+                    {t.mcP95}: {formatUsd(result.monteCarlo.p95Equity)}
+                  </span>
+                  <span className="text-[var(--agq-muted)]">
+                    {t.mcDd95}: -{result.monteCarlo.p95MaxDdPct.toFixed(1)}%
+                  </span>
+                  <span className={result.monteCarlo.drawdown20ProbPct > 15 ? 'text-[var(--agq-gold)]' : 'text-[var(--agq-muted)]'}>
+                    {t.mcRuin20}: {result.monteCarlo.drawdown20ProbPct.toFixed(1)}%
+                  </span>
+                </div>
+              </div>
+              <MonteCarloChart mc={result.monteCarlo} startBalance={result.settings.accountBalance} />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-4 py-8 text-center text-xs text-[var(--agq-muted)]">
+              {lang === 'ar' ? 'عدد الصفقات غير كافٍ لتشغيل محاكاة مونت كارلو.' : 'Insufficient trades for Monte Carlo simulation.'}
+            </div>
+          )}
+
+          {optimizerResults.length > 0 ? (
+            <div className="overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
+              <div className="border-b border-[var(--agq-border)] px-4 py-3">
+                <h2 className="text-sm font-semibold text-[var(--agq-ink)]">{t.optimizerTitle}</h2>
+                <p className="mt-0.5 text-[11px] text-[var(--agq-muted)]">{t.optimizerSub}</p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[740px] border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 text-[11px] text-[var(--agq-subtle)]">
+                      <th className="px-4 py-2.5 text-start font-medium">{lang === 'ar' ? 'الإعدادات' : 'Params'}</th>
+                      <th className="px-3 py-2.5 text-end font-medium">IS N</th>
+                      <th className="px-3 py-2.5 text-end font-medium">IS WR</th>
+                      <th className="px-3 py-2.5 text-end font-medium">IS PF</th>
+                      <th className="px-3 py-2.5 text-end font-medium">IS Exp</th>
+                      <th className="px-3 py-2.5 text-end font-medium">OOS N</th>
+                      <th className="px-3 py-2.5 text-end font-medium">OOS PF</th>
+                      <th className="px-3 py-2.5 text-end font-medium">OOS Exp</th>
+                      <th className="px-4 py-2.5 text-end font-medium" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {optimizerResults.map((c, idx) => (
+                      <tr
+                        key={c.id}
+                        className={`border-b border-[var(--agq-border)] last:border-b-0 transition-colors hover:bg-[var(--agq-card-soft)]/70 ${idx === 0 ? 'bg-[var(--agq-gold-soft)]/60' : ''}`}
+                      >
+                        <td className="px-4 py-2.5 font-mono text-[var(--agq-ink)] whitespace-nowrap">
+                          ≥{c.minPosterior}% · {c.atrStopBuffer}×ATR · {c.targetTp}
+                        </td>
+                        <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-muted)]">
+                          {c.inSample.totalTrades}
+                        </td>
+                        <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
+                          {c.inSample.winRatePct.toFixed(1)}%
+                        </td>
+                        <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
+                          {c.inSample.profitFactor.toFixed(2)}
+                        </td>
+                        <td className={`px-3 py-2.5 text-end font-mono tabular-nums ${c.inSample.expectancyR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                          {c.inSample.expectancyR >= 0 ? '+' : ''}{c.inSample.expectancyR.toFixed(2)}R
+                        </td>
+                        <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-muted)]">
+                          {c.outOfSample.totalTrades}
+                        </td>
+                        <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
+                          {c.outOfSample.profitFactor.toFixed(2)}
+                        </td>
+                        <td className={`px-3 py-2.5 text-end font-mono font-semibold tabular-nums ${c.outOfSample.expectancyR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                          {c.outOfSample.expectancyR >= 0 ? '+' : ''}{c.outOfSample.expectancyR.toFixed(2)}R
+                        </td>
+                        <td className="px-4 py-2.5 text-end whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onApplyCandidate(c)}
+                            className="rounded-lg border border-[var(--agq-border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
+                          >
+                            {t.applyWinner}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-4 py-8 text-center">
+              <div className="text-xs text-[var(--agq-muted)]">
+                {lang === 'ar'
+                  ? 'اختبر تركيبة المعاملات المثلى داخل العينة مع التحقق خارج العينة لمنع فرط التخصيص.'
+                  : 'Test optimal parameter combinations on In-Sample data with Out-of-Sample validation.'}
+              </div>
+              <button
+                type="button"
+                onClick={onRunOptimizer}
+                disabled={loading || optimizing}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-4 py-2 text-xs font-semibold text-[var(--agq-gold)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>{optimizing ? t.optimizingBtn : t.optimizeBtn}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: Simulated Trades Ledger */}
+      {result && labTab === 'ledger' && (
+        result.trades.length > 0 ? (
+          <div className="overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
+            <div className="flex items-center justify-between border-b border-[var(--agq-border)] px-4 py-3">
+              <span className="text-sm font-semibold text-[var(--agq-ink)]">{t.tradesTableTitle}</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--agq-muted)]">
+                {Math.min(50, result.trades.length)} / {result.trades.length}
+              </span>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-xs">
+              <table className="w-full min-w-[780px] border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-[var(--agq-border)] text-[11px] text-[var(--agq-subtle)]">
-                    <th className="px-4 py-2 text-start font-medium">{t.colPattern}</th>
-                    <th className="px-3 py-2 text-end font-medium">N</th>
-                    <th className="px-3 py-2 text-end font-medium">{t.metricWinRate}</th>
-                    <th className="px-4 py-2 text-end font-medium">Net R</th>
+                  <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 text-[11px] text-[var(--agq-subtle)]">
+                    <th className="px-4 py-2.5 text-start font-medium">{t.colTime}</th>
+                    <th className="px-3 py-2.5 text-start font-medium">{lang === 'ar' ? 'العينة' : 'Sample'}</th>
+                    <th className="px-3 py-2.5 text-start font-medium">{t.colDirection}</th>
+                    <th className="px-3 py-2.5 text-start font-medium">{t.colPattern}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{t.colEntry}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{lang === 'ar' ? 'الخروج' : 'Exit'}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{lang === 'ar' ? 'صافي R' : 'Net R'}</th>
+                    <th className="px-4 py-2.5 text-end font-medium">{lang === 'ar' ? 'الربح/الخسارة' : 'PnL'}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {result.patternStats.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-[var(--agq-subtle)]">—</td>
+                  {result.trades.slice(0, 50).map((tr) => (
+                    <tr key={tr.id} className="border-b border-[var(--agq-border)] last:border-b-0 transition-colors hover:bg-[var(--agq-card-soft)]/60">
+                      <td className="px-4 py-2.5 font-mono tabular-nums text-[var(--agq-muted)] whitespace-nowrap">
+                        {formatTimestamp(tr.entryTime, result.interval, lang)}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-[var(--agq-muted)]">
+                        {tr.sampleSegment === 'IN_SAMPLE' ? 'IS' : 'OOS'}
+                      </td>
+                      <td className={`px-3 py-2.5 font-medium whitespace-nowrap ${tr.direction === 'BOTTOM_LONG' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                        {tr.direction === 'BOTTOM_LONG' ? t.bottomLong : t.topShort}
+                      </td>
+                      <td className="px-3 py-2.5 text-[var(--agq-ink)] whitespace-nowrap">
+                        {lang === 'ar' ? tr.patternLabelAr : tr.patternLabelEn}
+                      </td>
+                      <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
+                        {formatPrice(tr.entryPrice, result.symbol)}
+                      </td>
+                      <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-ink)]">
+                        {formatPrice(tr.exitPrice, result.symbol)} · {tr.exitReason}
+                      </td>
+                      <td className={`px-3 py-2.5 text-end font-mono font-semibold tabular-nums ${tr.netR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                        {tr.netR >= 0 ? '+' : ''}{tr.netR.toFixed(2)}R
+                      </td>
+                      <td className={`px-4 py-2.5 text-end font-mono tabular-nums ${tr.pnlUsd >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                        {formatUsd(tr.pnlUsd)}
+                      </td>
                     </tr>
-                  ) : (
-                    result.patternStats.map((ps) => (
-                      <tr key={ps.pattern} className="border-b border-[var(--agq-border)]">
-                        <td className="px-4 py-2 text-[var(--agq-ink)]">{lang === 'ar' ? ps.labelAr : ps.labelEn}</td>
-                        <td className="px-3 py-2 text-end font-mono tabular-nums text-[var(--agq-muted)]">{ps.trades}</td>
-                        <td className="px-3 py-2 text-end font-mono tabular-nums text-[var(--agq-ink)]">{ps.winRatePct.toFixed(1)}%</td>
-                        <td className={`px-4 py-2 text-end font-mono font-semibold tabular-nums ${ps.netR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                          {ps.netR >= 0 ? '+' : ''}{ps.netR.toFixed(2)}R
-                        </td>
-                      </tr>
-                    ))
-                  )}
+                  ))}
                 </tbody>
               </table>
             </div>
           </div>
-
-          <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden">
-            <div className="border-b border-[var(--agq-border)] px-4 py-3 text-sm font-semibold text-[var(--agq-ink)]">
-              {t.savedReportsTitle}
-            </div>
-            {savedReports.length === 0 ? (
-              <div className="px-4 py-8 text-center text-xs text-[var(--agq-subtle)]">{t.noReportsYet}</div>
-            ) : (
-              <div className="divide-y divide-[var(--agq-border)]">
-                {savedReports.slice(0, 6).map((rep) => (
-                  <div key={rep.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
-                    <div>
-                      <div className="font-mono font-medium text-[var(--agq-ink)]">
-                        {rep.symbol} · {rep.interval.toUpperCase()} · {rep.settings.targetTp}
-                      </div>
-                      <div className="text-[11px] font-mono tabular-nums text-[var(--agq-muted)]">
-                        WR {rep.metrics.winRatePct}% · PF {rep.metrics.profitFactor} · {rep.metrics.totalTrades} trades
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteReport(rep.id)}
-                      className="rounded p-1.5 text-[var(--agq-subtle)] hover:text-[var(--agq-bear)] cursor-pointer"
-                      aria-label={t.deleteBtn}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+        ) : (
+          <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-4 py-10 text-center text-xs text-[var(--agq-muted)]">
+            {lang === 'ar' ? 'لا توجد صفقات محاكاة بهذه المعايير.' : 'No simulated trades match the current parameters.'}
           </div>
-        </div>
-      )}
-
-      {/* Simulated Trades Ledger */}
-      {result && result.trades.length > 0 && (
-        <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden">
-          <div className="border-b border-[var(--agq-border)] px-4 py-3 text-sm font-semibold text-[var(--agq-ink)]">
-            {t.tradesTableTitle}
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[var(--agq-border)] text-[11px] text-[var(--agq-subtle)]">
-                  <th className="px-4 py-2.5 text-start">{t.colTime}</th>
-                  <th className="px-3 py-2.5 text-start">Sample</th>
-                  <th className="px-3 py-2.5 text-start">{t.colDirection}</th>
-                  <th className="px-3 py-2.5 text-start">{t.colPattern}</th>
-                  <th className="px-3 py-2.5 text-end">{t.colEntry}</th>
-                  <th className="px-3 py-2.5 text-end">Exit</th>
-                  <th className="px-3 py-2.5 text-end">Net R</th>
-                  <th className="px-4 py-2.5 text-end">PnL</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.trades.slice(0, 35).map((tr) => (
-                  <tr key={tr.id} className="border-b border-[var(--agq-border)]">
-                    <td className="px-4 py-2 font-mono tabular-nums text-[var(--agq-muted)] whitespace-nowrap">
-                      {formatTimestamp(tr.entryTime, result.interval, lang)}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-[var(--agq-muted)]">
-                      {tr.sampleSegment === 'IN_SAMPLE' ? 'IS' : 'OOS'}
-                    </td>
-                    <td className={`px-3 py-2 font-medium whitespace-nowrap ${tr.direction === 'BOTTOM_LONG' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                      {tr.direction === 'BOTTOM_LONG' ? t.bottomLong : t.topShort}
-                    </td>
-                    <td className="px-3 py-2 text-[var(--agq-ink)] whitespace-nowrap">
-                      {lang === 'ar' ? tr.patternLabelAr : tr.patternLabelEn}
-                    </td>
-                    <td className="px-3 py-2 text-end font-mono tabular-nums text-[var(--agq-ink)]">
-                      {formatPrice(tr.entryPrice, result.symbol)}
-                    </td>
-                    <td className="px-3 py-2 text-end font-mono tabular-nums text-[var(--agq-ink)]">
-                      {formatPrice(tr.exitPrice, result.symbol)} · {tr.exitReason}
-                    </td>
-                    <td className={`px-3 py-2 text-end font-mono font-semibold tabular-nums ${tr.netR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                      {tr.netR >= 0 ? '+' : ''}{tr.netR.toFixed(2)}R
-                    </td>
-                    <td className={`px-4 py-2 text-end font-mono tabular-nums ${tr.pnlUsd >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                      {formatUsd(tr.pnlUsd)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        )
       )}
 
       <p className="text-[11px] text-[var(--agq-subtle)]">{t.disclaimerNote}</p>

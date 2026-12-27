@@ -279,6 +279,10 @@ export default function App() {
     setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
+  const applyOverlayPreset = useCallback((next: ChartOverlays) => {
+    setOverlays(next);
+  }, []);
+
   const fetchMarketData = useCallback(
     async (sym: MarketSymbol, iv: Timeframe, limit: number, showSpinner = true) => {
       const seq = ++fetchSeqRef.current;
@@ -756,6 +760,7 @@ export default function App() {
       onUpdateSettings={updateSettings}
       overlays={overlays}
       onToggleOverlay={toggleOverlay}
+      onApplyOverlayPreset={applyOverlayPreset}
       onAutoFit={() => setAutoFitKey((k) => k + 1)}
       onJumpLatest={() => setJumpLatestKey((k) => k + 1)}
       onRefresh={() => void fetchMarketData(symbol, interval, lookbackBars, true)}

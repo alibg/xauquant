@@ -206,7 +206,7 @@ export function AppHeader({
                   aria-haspopup="listbox"
                   aria-expanded={tfMenuOpen}
                   aria-label={lang === 'ar' ? 'الإطار الزمني' : 'Timeframe'}
-                  className={`flex h-7.5 sm:h-8 md:h-9 items-center gap-0.5 rounded-lg sm:rounded-xl border px-1.5 sm:px-2 font-mono text-[10.5px] sm:text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`relative flex h-7.5 sm:h-8 md:h-9 items-center gap-0.5 rounded-lg sm:rounded-xl border px-1.5 sm:px-2 font-mono text-[10.5px] sm:text-[11px] font-bold transition-colors whitespace-nowrap before:absolute before:-inset-1.5 before:content-[''] sm:before:hidden cursor-pointer ${
                     tfMenuOpen
                       ? 'border-[var(--agq-gold)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
                       : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)]'
@@ -269,13 +269,13 @@ export function AppHeader({
                 ))}
               </div>
 
-              {/* Active/Closed Setup Pill inline on sm+ */}
+              {/* Active/Closed Setup Chip inline on sm+ */}
               {selectedSignal && (
                 <button
                   type="button"
                   onClick={onOpenDesk}
                   dir="ltr"
-                  className={`hidden sm:inline-flex h-8 md:h-9 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-bold tabular-nums cursor-pointer ${
+                  className={`hidden sm:inline-flex h-8 md:h-9 shrink-0 items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
                     selectedTradeClosed
                       ? selectedOutcome?.isWin
                         ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
@@ -313,7 +313,7 @@ export function AppHeader({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="flex h-7.5 w-7.5 sm:h-8 sm:w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+            className="relative flex h-7.5 w-7.5 sm:h-8 sm:w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] before:absolute before:-inset-1.5 before:content-[''] sm:before:hidden cursor-pointer"
             aria-label={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
             title={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
           >
@@ -325,7 +325,7 @@ export function AppHeader({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="hidden sm:flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+              className="hidden sm:flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] cursor-pointer"
               aria-label={lang === 'ar' ? 'ملء الشاشة' : 'Fullscreen'}
               title={lang === 'ar' ? 'ملء الشاشة للشارت' : 'Chart Fullscreen'}
             >
@@ -337,7 +337,7 @@ export function AppHeader({
           <button
             type="button"
             onClick={onToggleDesk}
-            className={`relative flex h-7.5 w-7.5 sm:h-8 sm:w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border transition-colors cursor-pointer ${
+            className={`relative flex h-7.5 w-7.5 sm:h-8 sm:w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border transition-colors before:absolute before:-inset-1.5 before:content-[''] sm:before:hidden cursor-pointer ${
               deskOpen
                 ? 'border-[var(--agq-gold)] bg-[var(--agq-gold)] text-white'
                 : tab !== 'terminal'
