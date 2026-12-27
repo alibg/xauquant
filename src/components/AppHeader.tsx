@@ -21,6 +21,7 @@ import type {
 } from '../quant/types';
 import { TIMEFRAMES } from '../services/marketClient';
 import { BrandMark } from './BrandMark';
+import { ForexSessionBadge } from './ForexSessionBadge';
 
 interface AppHeaderProps {
   tab: ActiveTab;
@@ -30,8 +31,6 @@ interface AppHeaderProps {
   onChangeInterval: (interval: Timeframe) => void;
   livePrice: number | null;
   changePct: number;
-  isLive: boolean;
-  wsConnected: boolean;
   selectedSignal: QuantSignal | null;
   selectedOutcome: ResolvedTradeOutcome | null;
   selectedTradeClosed: boolean;
@@ -55,8 +54,6 @@ export function AppHeader({
   onChangeInterval,
   livePrice,
   changePct,
-  isLive,
-  wsConnected,
   selectedSignal,
   selectedOutcome,
   selectedTradeClosed,
@@ -120,13 +117,8 @@ export function AppHeader({
               <span className="text-[var(--agq-ink)]">ALI</span>
               <span className="text-[var(--agq-gold)]">QUANT</span>
             </div>
-            <div className="flex items-center gap-1 font-mono text-[10px] sm:text-[11px] tabular-nums">
-              <span
-                className={`h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full shrink-0 ${
-                  isLive ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
-                }`}
-                title={isLive ? (wsConnected ? t.wsLive : t.pollingLive) : t.offlineSnapshot}
-              />
+            <div className="flex items-center gap-1.5 font-mono text-[10px] sm:text-[11px] tabular-nums">
+              <ForexSessionBadge lang={lang} />
               <span className="hidden md:inline font-semibold text-[var(--agq-muted)]">{symbol}</span>
               <span
                 className={`font-bold ${
@@ -161,12 +153,12 @@ export function AppHeader({
           })}
         </nav>
 
-        {/* Right Action Controls: Compact TF Selector + Setup Chip + Theme + Fullscreen + Desk */}
+        {/* Right Action Controls: Compact TF Selector + Setup Chip + Theme + Fullscreen + Menu */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {tab === 'terminal' && (
             <>
-              {/* Compact Timeframe Dropdown (lg..xl; phones use bottom one-thumb TF bar) */}
-              <div ref={tfMenuRef} className="relative hidden lg:block xl:hidden">
+              {/* Compact Timeframe Dropdown (mobile/tablet/laptop < xl) */}
+              <div ref={tfMenuRef} className="relative xl:hidden">
                 <button
                   type="button"
                   onClick={() => setTfMenuOpen((v) => !v)}
@@ -300,20 +292,38 @@ export function AppHeader({
             </button>
           )}
 
-          {/* Single Unified Intelligence Desk Button (all pages, language, layers, risk) */}
+          {/* Single Unified Intelligence Desk / Return to Chart Button */}
           <button
             type="button"
             onClick={onToggleDesk}
             className={`relative flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border transition-colors cursor-pointer ${
               deskOpen
                 ? 'border-[var(--agq-gold)] bg-[var(--agq-gold)] text-white'
-                : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)]'
+                : tab !== 'terminal'
+                  ? 'border-[var(--agq-gold)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                  : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)]'
             }`}
-            aria-label={lang === 'ar' ? 'مكتب الذكاء' : 'Intelligence Desk'}
-            title={lang === 'ar' ? 'مكتب الذكاء' : 'Intelligence Desk'}
+            aria-label={
+              tab !== 'terminal'
+                ? lang === 'ar'
+                  ? 'العودة إلى الشارت'
+                  : 'Back to Chart'
+                : lang === 'ar'
+                  ? 'مكتب الذكاء'
+                  : 'Intelligence Desk'
+            }
+            title={
+              tab !== 'terminal'
+                ? lang === 'ar'
+                  ? 'العودة إلى الشارت'
+                  : 'Back to Chart'
+                : lang === 'ar'
+                  ? 'مكتب الذكاء'
+                  : 'Intelligence Desk'
+            }
           >
             <PanelRight className="h-4 w-4" />
-            {selectedSignal && !deskOpen && (
+            {selectedSignal && !deskOpen && tab === 'terminal' && (
               <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-[var(--agq-gold)] ring-2 ring-[var(--agq-bg)]" />
             )}
           </button>

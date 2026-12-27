@@ -53,7 +53,7 @@ export function ChartRadarOverlay({
         onClick={() => setExpanded(true)}
         aria-label={t.radarTitle}
         title={lang === 'ar' ? 'فتح الرادار والصفقات' : 'Open Radar & Signals'}
-        className="pointer-events-auto absolute bottom-7 left-2.5 sm:bottom-8 sm:left-3 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/92 shadow-xl backdrop-blur-md hover:border-[var(--agq-gold)] cursor-pointer active:scale-95 transition-transform"
+        className="pointer-events-auto absolute bottom-[max(1.75rem,calc(env(safe-area-inset-bottom)+1.25rem))] left-2.5 sm:bottom-8 sm:left-3 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/92 shadow-xl backdrop-blur-md hover:border-[var(--agq-gold)] cursor-pointer active:scale-95 transition-transform"
         style={{
           boxShadow: '0 6px 20px rgba(0,0,0,0.35), inset 0 0 14px rgba(212,161,62,0.14)',
         }}
@@ -84,7 +84,7 @@ export function ChartRadarOverlay({
   return (
     <div
       dir="ltr"
-      className="pointer-events-none absolute bottom-7 left-2.5 sm:bottom-8 sm:left-3 z-30 flex items-end gap-2 max-w-[calc(100%-16px)]"
+      className="pointer-events-none absolute bottom-[max(1.75rem,calc(env(safe-area-inset-bottom)+1.25rem))] left-2.5 sm:bottom-8 sm:left-3 z-30 flex items-end gap-2 max-w-[calc(100%-16px)]"
     >
       {/* Circular Tactical Radar Scope (NO bottom bar) */}
       <div className="pointer-events-auto relative h-[104px] w-[104px] sm:h-[132px] sm:w-[132px] shrink-0">

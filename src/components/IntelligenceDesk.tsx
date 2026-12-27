@@ -426,7 +426,7 @@ export function IntelligenceDesk({
         {/* Navigation Section: Floating App Switcher Capsule + Elevated Sub-Tab Rail */}
         <div className="flex flex-col gap-2 border-y border-[var(--agq-border)] bg-[var(--agq-surface)]/55 px-3 py-2.5">
           {/* App Pages Capsule */}
-          <div className="grid grid-cols-4 gap-1 rounded-2xl border border-[var(--agq-border)] bg-[var(--agq-bg)]/85 p-1">
+          <div className="grid grid-cols-3 gap-1 rounded-2xl border border-[var(--agq-border)] bg-[var(--agq-bg)]/85 p-1">
             {appNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.key;

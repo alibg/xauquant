@@ -6,7 +6,6 @@ import { ChartRadarOverlay } from './components/ChartRadarOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntelligenceDesk } from './components/IntelligenceDesk';
 import { JournalView } from './components/JournalView';
-import { MobileTimeframeBar } from './components/MobileTimeframeBar';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
 import { TRANSLATIONS } from './i18n/translations';
@@ -109,7 +108,6 @@ export default function App() {
   const knownLocksRef = useRef<Set<string>>(new Set());
 
   const {
-    wsConnected,
     liveTick,
     livePriceOverride,
     resetLiveTick,
@@ -719,8 +717,6 @@ export default function App() {
           onChangeInterval={handleChangeInterval}
           livePrice={livePrice}
           changePct={changePct}
-          isLive={Boolean(dataset?.isLive)}
-          wsConnected={wsConnected}
           selectedSignal={selectedSignal}
           selectedOutcome={selectedOutcome}
           selectedTradeClosed={selectedTradeClosed}
@@ -730,7 +726,14 @@ export default function App() {
           onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
           onToggleFullscreen={handleToggleFullscreen}
           deskOpen={deskOpen}
-          onToggleDesk={() => setDeskOpen((v) => !v)}
+          onToggleDesk={() => {
+            if (tab !== 'terminal') {
+              setDeskOpen(false);
+              setTab('terminal');
+              return;
+            }
+            setDeskOpen((v) => !v);
+          }}
           onOpenDesk={handleOpenDesk}
           t={t}
           lang={lang}
@@ -813,16 +816,6 @@ export default function App() {
 
               {renderIntelligenceDesk(false)}
             </div>
-
-            {!chartFullscreen && (
-              <MobileTimeframeBar
-                interval={interval}
-                onChangeInterval={handleChangeInterval}
-                onChangeTab={setTab}
-                t={t}
-                lang={lang}
-              />
-            )}
           </div>
         )}
 
