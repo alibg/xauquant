@@ -54,9 +54,19 @@ export default function App() {
   const [lang, setLang] = useState<Language>(() =>
     readJsonStorage<Language>(STORAGE_KEYS.lang, 'ar') === 'en' ? 'en' : 'ar',
   );
-  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    readJsonStorage<'light' | 'dark'>(STORAGE_KEYS.theme, 'light') === 'dark' ? 'dark' : 'light',
-  );
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEYS.theme);
+      if (saved) {
+        const parsed = JSON.parse(saved) as string;
+        if (parsed === 'dark' || parsed === 'light') return parsed;
+      }
+      if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) return 'dark';
+    } catch {
+      // fall back to light
+    }
+    return 'light';
+  });
   const [engineMode, setEngineMode] = useState<EngineMode>(() =>
     readJsonStorage<EngineMode>(STORAGE_KEYS.engineMode, 'IFCA') === 'BASELINE' ? 'BASELINE' : 'IFCA',
   );
@@ -143,7 +153,12 @@ export default function App() {
   }, [lang]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    const metaColor = isDark ? '#0B0F17' : '#FAF8F4';
+    document.querySelectorAll('meta[name="theme-color"]').forEach((el) => {
+      el.setAttribute('content', metaColor);
+    });
     writeJsonStorage(STORAGE_KEYS.theme, theme);
   }, [theme]);
 
@@ -862,6 +877,7 @@ export default function App() {
             onDelete={(id) => setJournal((prev) => prev.filter((e) => e.id !== id))}
             onImport={(imported) => setJournal(imported)}
             t={t}
+            lang={lang}
           />
         )}
       </main>

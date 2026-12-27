@@ -2,7 +2,7 @@ import { Download, Plus, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice, formatUsd } from '../quant/format';
-import type { JournalEntry, MarketSymbol, SignalDirection, Timeframe } from '../quant/types';
+import type { JournalEntry, Language, MarketSymbol, SignalDirection, Timeframe } from '../quant/types';
 
 interface JournalViewProps {
   entries: JournalEntry[];
@@ -11,6 +11,7 @@ interface JournalViewProps {
   onDelete: (id: string) => void;
   onImport: (entries: JournalEntry[]) => void;
   t: Translations;
+  lang: Language;
 }
 
 type FilterStatus = 'ALL' | JournalEntry['status'];
@@ -22,6 +23,7 @@ export function JournalView({
   onDelete,
   onImport,
   t,
+  lang,
 }: JournalViewProps) {
   const [filter, setFilter] = useState<FilterStatus>('ALL');
   const [query, setQuery] = useState('');
@@ -82,12 +84,12 @@ export function JournalView({
       form.takeProfit <= 0 ||
       form.riskUsd <= 0
     ) {
-      setFormError('Invalid positive price or risk amount.');
+      setFormError(lang === 'ar' ? 'يرجى إدخال أسعار ومبلغ مخاطرة موجبة وصالحة.' : 'Invalid positive price or risk amount.');
       return;
     }
     const dist = Math.abs(form.entry - form.stopLoss);
     if (dist < 0.0001) {
-      setFormError('Entry and Stop Loss cannot be equal.');
+      setFormError(lang === 'ar' ? 'لا يمكن أن يتساوى سعر الدخول مع وقف الخسارة.' : 'Entry and Stop Loss cannot be equal.');
       return;
     }
     setFormError(null);
@@ -269,7 +271,7 @@ export function JournalView({
       {showAdd && (
         <div className="grid grid-cols-2 gap-3 border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 sm:grid-cols-4">
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
-            <span>Asset</span>
+            <span>{lang === 'ar' ? 'الأصل' : 'Asset'}</span>
             <select
               value={form.symbol}
               onChange={(e) => setForm({ ...form, symbol: e.target.value as MarketSymbol })}

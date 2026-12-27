@@ -261,10 +261,10 @@ export function ForexSessionBadge({ lang }: ForexSessionBadgeProps) {
         aria-expanded={open}
         aria-label={lang === 'ar' ? meta.titleAr : meta.titleEn}
         title={`${lang === 'ar' ? meta.titleAr : meta.titleEn} · ${hh}:${mm} UTC`}
-        className={`relative inline-flex h-[17px] w-[17px] sm:h-[18px] sm:w-[18px] items-center justify-center rounded-[5px] border transition-transform active:scale-95 cursor-pointer ${meta.badgeClass}`}
+        className={`relative inline-flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border transition-transform active:scale-95 before:absolute before:-inset-2 before:content-[''] cursor-pointer ${meta.badgeClass}`}
       >
         {meta.pulse && (
-          <span className="pointer-events-none absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--agq-gold)] animate-ping opacity-75" />
+          <span className="pointer-events-none absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--agq-gold)] animate-ping motion-reduce:animate-none opacity-75" />
         )}
         <Icon className="h-[10px] w-[10px] sm:h-[11px] sm:w-[11px] stroke-[2.2]" />
       </button>

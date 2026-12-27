@@ -1,5 +1,5 @@
 import { Minus, RefreshCw, Volume2, VolumeX, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice } from '../quant/format';
 import type { Language, MarketSymbol, RadarOpportunity, Timeframe } from '../quant/types';
@@ -26,9 +26,20 @@ export function ChartRadarOverlay({
   lang,
 }: ChartRadarOverlayProps) {
   const [expanded, setExpanded] = useState<boolean>(true);
-  const [boxOpen, setBoxOpen] = useState<boolean>(true);
+  const [boxOpen, setBoxOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  );
   const [selectedBlipId, setSelectedBlipId] = useState<string | null>(null);
   const activeLockCount = opportunities.filter((o) => o.status === 'ACTIVE_LOCK').length;
+
+  useEffect(() => {
+    if (!boxOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBoxOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [boxOpen]);
 
   // Map opportunities onto polar coordinates inside a 140x140 circular scope (center 70,70)
   const blips = opportunities.map((opp, idx) => {
@@ -59,7 +70,7 @@ export function ChartRadarOverlay({
         }}
       >
         <span
-          className="pointer-events-none absolute inset-0 rounded-full animate-spin"
+          className="pointer-events-none absolute inset-0 rounded-full animate-spin motion-reduce:animate-none"
           style={{
             background:
               'conic-gradient(from 0deg, transparent 0deg, transparent 255deg, rgba(212,161,62,0.72) 360deg)',
@@ -70,8 +81,8 @@ export function ChartRadarOverlay({
         <span className="relative font-mono text-[13px] font-bold text-[var(--agq-gold)]">A</span>
         {opportunities.length > 0 && (
           <span
-            className={`absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold leading-none text-white shadow ${
-              activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse' : 'bg-[var(--agq-bull)]'
+            className={`absolute -top-1 -right-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-bold leading-none text-white shadow ${
+              activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse motion-reduce:animate-none' : 'bg-[var(--agq-bull)]'
             }`}
           >
             {opportunities.length}
@@ -102,7 +113,7 @@ export function ChartRadarOverlay({
         >
           {/* Rotating conic sweep beam */}
           <div
-            className="pointer-events-none absolute inset-0 rounded-full animate-spin"
+            className="pointer-events-none absolute inset-0 rounded-full animate-spin motion-reduce:animate-none"
             style={{
               background:
                 'conic-gradient(from 0deg, transparent 0deg, transparent 275deg, rgba(212,161,62,0.06) 305deg, rgba(212,161,62,0.28) 348deg, rgba(212,161,62,0.7) 360deg)',
@@ -189,7 +200,7 @@ export function ChartRadarOverlay({
           }}
           aria-label={lang === 'ar' ? 'تصغير الرادار' : 'Minimize Radar'}
           title={lang === 'ar' ? 'تصغير الرادار' : 'Minimize Radar'}
-          className="absolute -top-1 -right-1 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/95 text-[var(--agq-ink)] shadow-md backdrop-blur-md hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer active:scale-95 transition-colors"
+          className="absolute -top-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/95 text-[var(--agq-ink)] shadow-md backdrop-blur-md hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer active:scale-95 transition-colors"
         >
           <Minus className="h-3.5 w-3.5" />
         </button>
@@ -204,8 +215,8 @@ export function ChartRadarOverlay({
             }}
             aria-label={lang === 'ar' ? 'فتح صندوق الإشارات' : 'Open Signal Box'}
             title={lang === 'ar' ? 'فتح صندوق الإشارات' : 'Open Signal Box'}
-            className={`absolute -bottom-0.5 -right-0.5 flex h-5.5 min-w-[22px] items-center justify-center rounded-full border border-[var(--agq-card)] px-1 font-mono text-[9.5px] font-bold leading-none text-white shadow-md cursor-pointer active:scale-95 ${
-              activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse' : 'bg-[var(--agq-bull)]'
+            className={`absolute -bottom-0.5 -right-0.5 flex h-6 min-w-[24px] items-center justify-center rounded-full border border-[var(--agq-card)] px-1.5 font-mono text-[10px] font-bold leading-none text-white shadow-md cursor-pointer active:scale-95 ${
+              activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse motion-reduce:animate-none' : 'bg-[var(--agq-bull)]'
             }`}
           >
             {opportunities.length}
@@ -217,7 +228,7 @@ export function ChartRadarOverlay({
       {boxOpen && (
       <div
         dir={lang === 'ar' ? 'rtl' : 'ltr'}
-        className="pointer-events-auto flex w-[206px] sm:w-[258px] max-h-[178px] sm:max-h-[214px] flex-col rounded-2xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/92 shadow-2xl backdrop-blur-md overflow-hidden"
+        className="pointer-events-auto flex w-[228px] sm:w-[264px] max-h-[192px] sm:max-h-[222px] flex-col rounded-2xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/94 shadow-2xl backdrop-blur-md overflow-hidden"
         style={{
           boxShadow: '0 10px 30px rgba(0,0,0,0.34)',
         }}
@@ -227,7 +238,7 @@ export function ChartRadarOverlay({
           <div className="flex items-center gap-1.5 min-w-0">
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse' : 'bg-[var(--agq-bull)]'
+                activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse motion-reduce:animate-none' : 'bg-[var(--agq-bull)]'
               }`}
             />
             <span className="truncate font-mono text-[10px] font-bold tracking-wide text-[var(--agq-ink)]">
@@ -240,13 +251,13 @@ export function ChartRadarOverlay({
               onClick={onToggleSound}
               aria-label={t.soundAlerts}
               title={t.soundAlerts}
-              className={`flex h-5.5 w-5.5 items-center justify-center rounded-md cursor-pointer transition-colors ${
+              className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer transition-colors active:scale-95 ${
                 soundEnabled
                   ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                  : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                  : 'text-[var(--agq-muted)] hover:bg-[var(--agq-card-soft)] hover:text-[var(--agq-ink)]'
               }`}
             >
-              {soundEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             </button>
             <button
               type="button"
@@ -254,18 +265,18 @@ export function ChartRadarOverlay({
               disabled={scanning}
               aria-label={t.scanNow}
               title={t.scanNow}
-              className="flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--agq-muted)] hover:text-[var(--agq-gold)] disabled:opacity-50 cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--agq-muted)] hover:bg-[var(--agq-card-soft)] hover:text-[var(--agq-gold)] disabled:opacity-50 cursor-pointer active:scale-95"
             >
-              <RefreshCw className={`h-3 w-3 ${scanning ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
               onClick={() => setBoxOpen(false)}
               aria-label={lang === 'ar' ? 'إغلاق صندوق الإشارات' : 'Close Signal Box'}
               title={lang === 'ar' ? 'إغلاق صندوق الإشارات' : 'Close Signal Box'}
-              className="flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--agq-muted)] hover:bg-[var(--agq-card-soft)] hover:text-[var(--agq-ink)] cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--agq-muted)] hover:bg-[var(--agq-card-soft)] hover:text-[var(--agq-ink)] cursor-pointer active:scale-95"
             >
-              <X className="h-3 w-3" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -301,7 +312,7 @@ export function ChartRadarOverlay({
                     <div className="flex items-center gap-1" dir="ltr">
                       <span
                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          isLock ? 'bg-[var(--agq-gold)] animate-pulse' : isLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
+                          isLock ? 'bg-[var(--agq-gold)] animate-pulse motion-reduce:animate-none' : isLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
                         }`}
                       />
                       <span className="font-mono text-[10.5px] font-bold text-[var(--agq-ink)]">

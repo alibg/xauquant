@@ -1136,7 +1136,7 @@ export function BacktestView({
       {/* Parameters Panel */}
       <div className="grid grid-cols-2 gap-3 border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 sm:grid-cols-4 lg:grid-cols-7">
         <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
-          <span>Asset</span>
+          <span>{lang === 'ar' ? 'الأصل' : 'Asset'}</span>
           <select
             value={symbol}
             onChange={(e) => onChangeSymbol(e.target.value as MarketSymbol)}
@@ -1146,7 +1146,7 @@ export function BacktestView({
           </select>
         </label>
         <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
-          <span>Interval</span>
+          <span>{lang === 'ar' ? 'الفريم' : 'Interval'}</span>
           <select
             value={interval}
             onChange={(e) => onChangeInterval(e.target.value as Timeframe)}
