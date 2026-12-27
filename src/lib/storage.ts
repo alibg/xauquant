@@ -1,0 +1,38 @@
+import { getDefaultSettings } from '../quant/format';
+import type { EngineSettings, MarketSymbol } from '../quant/types';
+
+export const STORAGE_KEYS = {
+  journal: 'agq_journal_v1',
+  reports: 'agq_reports_v1',
+  settings: 'agq_settings_v3',
+  lang: 'agq_lang_v1',
+  theme: 'agq_theme_v1',
+  engineMode: 'agq_engine_mode_v1',
+} as const;
+
+export function readJsonStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeJsonStorage<T>(key: string, value: T): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota or privacy-mode failures
+  }
+}
+
+export function hydrateSettingsMap(
+  raw: Partial<Record<MarketSymbol, Partial<EngineSettings>>> | null | undefined,
+): Record<MarketSymbol, EngineSettings> {
+  return {
+    XAUUSD: { ...getDefaultSettings('XAUUSD'), ...(raw?.XAUUSD ?? {}) },
+    BTCUSD: { ...getDefaultSettings('BTCUSD'), ...(raw?.BTCUSD ?? {}) },
+  };
+}

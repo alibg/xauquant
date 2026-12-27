@@ -489,7 +489,6 @@ export const TradingChart = memo(function TradingChart({
     const bearColor = isDark ? '#EF4444' : '#C93232';
     const badgeGoldBg = isDark ? 'rgba(212, 161, 62, 0.16)' : '#FBF3DF';
     const badgeGoldBorder = isDark ? 'rgba(212, 161, 62, 0.5)' : '#E5D2A2';
-    const badgeSurfaceBg = isDark ? 'rgba(17, 24, 39, 0.94)' : 'rgba(255, 255, 255, 0.94)';
 
     const timeScale = chart.timeScale();
     const visibleRange = timeScale.getVisibleLogicalRange();

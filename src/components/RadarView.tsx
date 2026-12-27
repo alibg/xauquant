@@ -117,6 +117,12 @@ export function RadarView({
             {/* Target Crosshair Center */}
             <circle cx="180" cy="180" r="3.5" fill="var(--agq-gold)" />
 
+            {/* Rotating Radar Sweep Beam */}
+            <g className="animate-spin origin-center" style={{ transformOrigin: '180px 180px', animationDuration: '4s' }}>
+              <line x1="180" y1="180" x2="334" y2="180" stroke="var(--agq-gold)" strokeWidth="2" strokeOpacity="0.85" />
+              <polygon points="180,180 334,180 334,130" fill="var(--agq-gold)" opacity="0.18" />
+            </g>
+
             {/* Blips */}
             {blips.map(({ opp, cx, cy }) => {
               const isLong = opp.direction === 'BOTTOM_LONG';

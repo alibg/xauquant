@@ -66,19 +66,6 @@ interface EpisodicMemoryItem {
   brierErr: number;
 }
 
-const FACTOR_KEYS: FactorKey[] = [
-  'zoneAlignment',
-  'liquidityTrap',
-  'fvgObConfluence',
-  'rsiDivergence',
-  'cvdDivergence',
-  'exhaustionZScore',
-  'mtfConfluence',
-  'chochConfirm',
-  'markovReversal',
-  'volumeExpansion',
-];
-
 function sigmoid(x: number): number {
   const clamped = Math.max(-8, Math.min(8, x));
   return 1 / (1 + Math.exp(-clamped));
