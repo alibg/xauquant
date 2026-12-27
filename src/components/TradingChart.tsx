@@ -2170,6 +2170,7 @@ export const TradingChart = memo(function TradingChart({
         textColor: '#6C665A',
         fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
         fontSize: 10.5,
+        attributionLogo: false,
       },
       grid: {
         vertLines: { color: '#EFEBE2' },
