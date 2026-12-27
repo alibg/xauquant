@@ -275,6 +275,130 @@ function detectCvdDivergence(
   return current.low <= refPrice * 1.001 && currentCvd > refCvd;
 }
 
+interface TimeframeProfile {
+  dealingLookback: number;
+  maxHoldBars: number;
+  cooldownBars: number;
+  stopCooldownBars: number;
+  maxFrictionR: number;
+  minAdx: number;
+  atrPctMin: number;
+  minBodyAtr: number;
+  atrMinMult: number;
+  minStretchZ: number;
+  rangeTopMin: number;
+  rangeBotMax: number;
+  strongTopMin: number;
+  strongBotMax: number;
+}
+
+function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
+  switch (interval) {
+    case '1m':
+      return {
+        dealingLookback: 60,
+        maxHoldBars: 36,
+        cooldownBars: 5,
+        stopCooldownBars: 8,
+        maxFrictionR: 0.24,
+        minAdx: 13,
+        atrPctMin: 12,
+        minBodyAtr: 0.14,
+        atrMinMult: 1.2,
+        minStretchZ: 0.4,
+        rangeTopMin: 56,
+        rangeBotMax: 44,
+        strongTopMin: 64,
+        strongBotMax: 36,
+      };
+    case '5m':
+      return {
+        dealingLookback: 72,
+        maxHoldBars: 48,
+        cooldownBars: 6,
+        stopCooldownBars: 9,
+        maxFrictionR: 0.2,
+        minAdx: 16,
+        atrPctMin: 12,
+        minBodyAtr: 0.14,
+        atrMinMult: 1.35,
+        minStretchZ: 0.6,
+        rangeTopMin: 56,
+        rangeBotMax: 44,
+        strongTopMin: 64,
+        strongBotMax: 36,
+      };
+    case '15m':
+      return {
+        dealingLookback: 80,
+        maxHoldBars: 48,
+        cooldownBars: 6,
+        stopCooldownBars: 9,
+        maxFrictionR: 0.19,
+        minAdx: 14,
+        atrPctMin: 12,
+        minBodyAtr: 0.14,
+        atrMinMult: 1.1,
+        minStretchZ: 0.72,
+        rangeTopMin: 56,
+        rangeBotMax: 44,
+        strongTopMin: 64,
+        strongBotMax: 36,
+      };
+    case '1h':
+      return {
+        dealingLookback: 90,
+        maxHoldBars: 48,
+        cooldownBars: 6,
+        stopCooldownBars: 9,
+        maxFrictionR: 0.16,
+        minAdx: 14,
+        atrPctMin: 12,
+        minBodyAtr: 0.14,
+        atrMinMult: 1.0,
+        minStretchZ: 0.55,
+        rangeTopMin: 56,
+        rangeBotMax: 44,
+        strongTopMin: 64,
+        strongBotMax: 36,
+      };
+    case '4h':
+      return {
+        dealingLookback: 96,
+        maxHoldBars: 44,
+        cooldownBars: 5,
+        stopCooldownBars: 10,
+        maxFrictionR: 0.16,
+        minAdx: 14,
+        atrPctMin: 12,
+        minBodyAtr: 0.14,
+        atrMinMult: 0.95,
+        minStretchZ: -0.25,
+        rangeTopMin: 54,
+        rangeBotMax: 46,
+        strongTopMin: 62,
+        strongBotMax: 38,
+      };
+    case '1d':
+      return {
+        dealingLookback: 100,
+        maxHoldBars: 38,
+        cooldownBars: 5,
+        stopCooldownBars: 8,
+        maxFrictionR: 0.16,
+        minAdx: 13,
+        atrPctMin: 10,
+        minBodyAtr: 0.12,
+        atrMinMult: 0.95,
+        minStretchZ: 0.45,
+        rangeTopMin: 55,
+        rangeBotMax: 45,
+        strongTopMin: 62,
+        strongBotMax: 38,
+      };
+  }
+}
+
 export function runAnalysisAndBacktest(
   symbol: MarketSymbol,
   interval: Timeframe,
@@ -284,6 +408,7 @@ export function runAnalysisAndBacktest(
   externalHtfCandles?: Partial<Record<Timeframe, Candle[]>>,
   journalEntries?: JournalEntry[],
 ): { snapshot: AnalysisSnapshot; backtest: BacktestResult } {
+  const profile = getTimeframeProfile(interval);
   const mtfResolver = buildCausalMTFResolver(interval, candles, externalHtfCandles);
   const ema21 = computeEMA(candles, 21);
   const ema50 = computeEMA(candles, 50);
@@ -355,6 +480,91 @@ export function runAnalysisAndBacktest(
     });
   }
 
+  const settleActiveTrade = (
+    barTime: number,
+    barIdx: number,
+    rawExit: number,
+    exitReason: BacktestTrade['exitReason'],
+  ) => {
+    if (!activeTrade) return;
+    const {
+      signal,
+      targetPrice,
+      currentStop,
+      partialTaken,
+      realizedPartialR,
+      entryBar,
+      activeFactors,
+      riskUsd,
+      units,
+      sampleSegment,
+    } = activeTrade;
+    const isShort = signal.direction === 'TOP_SHORT';
+    const directionMult = isShort ? -1 : 1;
+    const grossMove = (rawExit - signal.entry) * directionMult;
+    const remainingGrossR = signal.riskAmount > 0 ? grossMove / signal.riskAmount : 0;
+    const grossR = partialTaken ? realizedPartialR + 0.5 * remainingGrossR : remainingGrossR;
+
+    // Deduct spread/slippage + round-trip commission expressed in R-units
+    const commissionPrice = signal.entry * (settings.commissionPct / 100);
+    const totalFrictionPrice = settings.spreadCost + commissionPrice;
+    const frictionR = signal.riskAmount > 0 ? totalFrictionPrice / signal.riskAmount : 0;
+    const netR = Number((grossR - frictionR).toFixed(3));
+    const pnlUsd = Number((netR * riskUsd).toFixed(2));
+    equity = Number((equity + pnlUsd).toFixed(2));
+    if (equity > peakEquity) peakEquity = equity;
+
+    const ddPct = peakEquity > 0 ? Number((((peakEquity - equity) / peakEquity) * 100).toFixed(2)) : 0;
+
+    trades.push({
+      id: `tr-${trades.length + 1}`,
+      signalId: signal.id,
+      direction: signal.direction,
+      pattern: signal.pattern,
+      patternLabelAr: signal.patternLabelAr,
+      patternLabelEn: signal.patternLabelEn,
+      entryTime: signal.time,
+      exitTime: barTime,
+      entryPrice: signal.entry,
+      exitPrice: roundPrice(rawExit, symbol),
+      stopLoss: currentStop,
+      targetPrice,
+      exitReason,
+      grossR: Number(grossR.toFixed(3)),
+      netR,
+      pnlUsd,
+      equityAfter: equity,
+      posterior: signal.posterior,
+      sampleSegment,
+      barsHeld: barIdx - entryBar,
+    });
+
+    equityCurve.push({
+      time: barTime,
+      equity,
+      drawdownPct: ddPct,
+      index: trades.length,
+    });
+
+    if (exitReason === 'SL') {
+      lastStopDir = signal.direction;
+      lastStopBar = barIdx;
+    }
+
+    // Update hierarchical Bayesian likelihoods STRICTLY AFTER trade resolves (pure scratch BE stays neutral)
+    if (exitReason !== 'BE') {
+      bayesian = updateBayesianState(
+        bayesian,
+        activeFactors,
+        netR > 0,
+        signal.direction,
+        signal.regimeAtSignal,
+      );
+    }
+    void units;
+    activeTrade = null;
+  };
+
   for (let i = warmup; i < candles.length; i++) {
     const c = candles[i];
 
@@ -375,12 +585,7 @@ export function runAnalysisAndBacktest(
         currentStop,
         breakevenActive,
         partialTaken,
-        realizedPartialR,
         entryBar,
-        activeFactors,
-        riskUsd,
-        units,
-        sampleSegment,
       } = activeTrade;
       const isShort = signal.direction === 'TOP_SHORT';
       let exitReason: 'TP' | 'SL' | 'BE' | 'TP1+TP' | 'TP1+BE' | 'TP1+TO' | 'TIMEOUT' | null = null;
@@ -408,7 +613,7 @@ export function runAnalysisAndBacktest(
       } else if (tpHit) {
         exitReason = partialTaken ? 'TP1+TP' : 'TP';
         rawExit = targetPrice;
-      } else if (i - entryBar >= 48) {
+      } else if (i - entryBar >= profile.maxHoldBars) {
         exitReason = partialTaken ? 'TP1+TO' : 'TIMEOUT';
         rawExit = c.close;
       } else if (
@@ -418,7 +623,7 @@ export function runAnalysisAndBacktest(
         !breakevenActive &&
         signal.riskAmount > 0
       ) {
-        // Ratchet stop to Breakeven (+friction buffer) once price moves +1.6R in our favor (gives TP2/TP3 room to retest)
+        // Ratchet stop to Breakeven (+friction buffer) once price moves +1.6R in our favor
         const favorable = isShort ? signal.entry - c.low : c.high - signal.entry;
         if (favorable >= signal.riskAmount * 1.6) {
           const beOffset = settings.spreadCost * 0.25;
@@ -428,158 +633,117 @@ export function runAnalysisAndBacktest(
       }
 
       if (exitReason) {
-        const directionMult = isShort ? -1 : 1;
-        const grossMove = (rawExit - signal.entry) * directionMult;
-        const remainingGrossR = signal.riskAmount > 0 ? grossMove / signal.riskAmount : 0;
-        const grossR = partialTaken ? realizedPartialR + 0.5 * remainingGrossR : remainingGrossR;
-
-        // Deduct spread/slippage + round-trip commission expressed in R-units
-        const commissionPrice = signal.entry * (settings.commissionPct / 100);
-        const totalFrictionPrice = settings.spreadCost + commissionPrice;
-        const frictionR = signal.riskAmount > 0 ? totalFrictionPrice / signal.riskAmount : 0;
-        const netR = Number((grossR - frictionR).toFixed(3));
-        const pnlUsd = Number((netR * riskUsd).toFixed(2));
-        equity = Number((equity + pnlUsd).toFixed(2));
-        if (equity > peakEquity) peakEquity = equity;
-
-        const ddPct = peakEquity > 0 ? Number((((peakEquity - equity) / peakEquity) * 100).toFixed(2)) : 0;
-
-        trades.push({
-          id: `tr-${trades.length + 1}`,
-          signalId: signal.id,
-          direction: signal.direction,
-          pattern: signal.pattern,
-          patternLabelAr: signal.patternLabelAr,
-          patternLabelEn: signal.patternLabelEn,
-          entryTime: signal.time,
-          exitTime: c.time,
-          entryPrice: signal.entry,
-          exitPrice: roundPrice(rawExit, symbol),
-          stopLoss: currentStop,
-          targetPrice,
-          exitReason,
-          grossR: Number(grossR.toFixed(3)),
-          netR,
-          pnlUsd,
-          equityAfter: equity,
-          posterior: signal.posterior,
-          sampleSegment,
-          barsHeld: i - entryBar,
-        });
-
-        equityCurve.push({
-          time: c.time,
-          equity,
-          drawdownPct: ddPct,
-          index: trades.length,
-        });
-
-        if (exitReason === 'SL') {
-          lastStopDir = signal.direction;
-          lastStopBar = i;
-        }
-
-        // Update hierarchical Bayesian likelihoods STRICTLY AFTER trade resolves (pure scratch BE stays neutral)
-        if (exitReason !== 'BE') {
-          bayesian = updateBayesianState(
-            bayesian,
-            activeFactors,
-            netR > 0,
-            signal.direction,
-            signal.regimeAtSignal,
-          );
-        }
-        void units;
-        activeTrade = null;
+        settleActiveTrade(c.time, i, rawExit, exitReason);
       }
     }
 
-    // 2. Clean single-cycle trade organization (avoid clustering overlapping signals while an active setup is in play)
-    if (settings.highPrecisionOnly && activeTrade) continue;
-    if (i - lastSignalBar < 6) continue;
+    // 2. Prevent micro-bar clustering
+    if (i - lastSignalBar < profile.cooldownBars) continue;
 
     const localAtr = atr[i];
     const localRsi = rsi[i];
     if (localAtr === null || localRsi === null || localAtr <= 0) continue;
 
-    let trap = detectReversalTrapAtBar(candles, i, interval, swings, localAtr, localRsi, volRatio[i]);
-    const dealingRange = computeDealingRange(candles, swings, i, 90);
+    // Strictly causal CHoCH check on [i-4..i] passed into sweep+displacement trap detector
+    const hasRecentBearChoch = breaks.some(
+      (b) => b.index <= i && i - b.index <= 4 && b.kind === 'CHoCH' && b.direction === 'BEARISH',
+    );
+    const hasRecentBullChoch = breaks.some(
+      (b) => b.index <= i && i - b.index <= 4 && b.kind === 'CHoCH' && b.direction === 'BULLISH',
+    );
 
-    // Causal Peak/Trough Heikin-Ashi Shift detector: catches clean structural Tops & Bottoms when HA flips at range extremes
+    let trap = detectReversalTrapAtBar(candles, i, interval, swings, localAtr, localRsi, volRatio[i], {
+      recentBearChoch: hasRecentBearChoch,
+      recentBullChoch: hasRecentBullChoch,
+    });
+    const dealingRange = computeDealingRange(candles, swings, i, profile.dealingLookback);
+
+    // Causal Peak/Trough Heikin-Ashi Shift detector: catches clean structural Tops & Bottoms at range extremes
     if (!trap && settings.highPrecisionOnly) {
       const haBearFlip =
         haDir[i] === -1 && haDir[i - 1] === 1 && c.close < c.open && c.close < candles[i - 1].low;
       const haBullFlip =
         haDir[i] === 1 && haDir[i - 1] === -1 && c.close > c.open && c.close > candles[i - 1].high;
 
-      if (haBearFlip && dealingRange.positionPct >= 70) {
-        let peak16 = -Infinity;
+      if (haBearFlip && dealingRange.positionPct >= 62 && hasRecentBearChoch) {
+        let peak18 = -Infinity;
         let peakRecent = -Infinity;
-        for (let k = Math.max(0, i - 16); k <= i; k++) {
-          if (candles[k].high > peak16) peak16 = candles[k].high;
-          if (k >= i - 5 && candles[k].high > peakRecent) peakRecent = candles[k].high;
+        for (let k = Math.max(0, i - 18); k <= i; k++) {
+          if (candles[k].high > peak18) peak18 = candles[k].high;
+          if (k >= i - 6 && candles[k].high > peakRecent) peakRecent = candles[k].high;
         }
-        if (peakRecent >= peak16 - localAtr * 0.25) {
+        if (peakRecent >= peak18 - localAtr * 0.35) {
           trap = {
             direction: 'TOP_SHORT',
             pattern: 'WYCKOFF_UTAD',
             labelAr: 'قمة انعكاس مؤكدة',
             labelEn: 'Confirmed Top Shift',
-            strength: 0.87,
-            summaryAr: 'انعكاس قمة مؤكد عند الطرف العلوي للنطاق مع تحوّل الزخم وكسر قاع الشمعة السابقة.',
-            summaryEn: 'Confirmed peak reversal at upper range extreme with momentum flip below prior low.',
-            hasDivergence: localRsi >= 58,
+            strength: 0.88,
+            summaryAr: 'انعكاس قمة مؤكد عند الطرف العلوي للنطاق مع تحوّل الزخم وكسر هيكل CHoCH.',
+            summaryEn: 'Confirmed peak reversal at upper range extreme with momentum flip and CHoCH break.',
+            hasDivergence: localRsi >= 54,
           };
         }
-      } else if (haBullFlip && dealingRange.positionPct <= 30) {
-        let trough16 = Infinity;
+      } else if (haBullFlip && dealingRange.positionPct <= 38 && hasRecentBullChoch) {
+        let trough18 = Infinity;
         let troughRecent = Infinity;
-        for (let k = Math.max(0, i - 16); k <= i; k++) {
-          if (candles[k].low < trough16) trough16 = candles[k].low;
-          if (k >= i - 5 && candles[k].low < troughRecent) troughRecent = candles[k].low;
+        for (let k = Math.max(0, i - 18); k <= i; k++) {
+          if (candles[k].low < trough18) trough18 = candles[k].low;
+          if (k >= i - 6 && candles[k].low < troughRecent) troughRecent = candles[k].low;
         }
-        if (troughRecent <= trough16 + localAtr * 0.25) {
+        if (troughRecent <= trough18 + localAtr * 0.35) {
           trap = {
             direction: 'BOTTOM_LONG',
             pattern: 'WYCKOFF_SPRING',
             labelAr: 'قاع انعكاس مؤكد',
             labelEn: 'Confirmed Bottom Shift',
-            strength: 0.87,
-            summaryAr: 'انعكاس قاع مؤكد عند الطرف السفلي للنطاق مع تحوّل الزخم وإغلاق فوق قمة الشمعة السابقة.',
-            summaryEn: 'Confirmed trough reversal at lower range extreme with momentum flip above prior high.',
-            hasDivergence: localRsi <= 42,
+            strength: 0.88,
+            summaryAr: 'انعكاس قاع مؤكد عند الطرف السفلي للنطاق مع تحوّل الزخم وكسر هيكل CHoCH.',
+            summaryEn: 'Confirmed trough reversal at lower range extreme with momentum flip and CHoCH break.',
+            hasDivergence: localRsi <= 46,
           };
         }
       }
     }
     if (!trap) continue;
 
+    // Prevent same-direction clustering while active trade is open; allow mature opposite Top/Bottom reversals
+    if (settings.highPrecisionOnly && activeTrade) {
+      if (activeTrade.signal.direction === trap.direction) continue;
+      const canFlip =
+        activeTrade.partialTaken || activeTrade.breakevenActive || i - activeTrade.entryBar >= 8;
+      if (!canFlip) continue;
+    }
+
     const isShort = trap.direction === 'TOP_SHORT';
     const markov = computeMarkovState(candles, ema21, ema50, atr, i);
 
     // Causal zone alignment check
     const inOptimalZone = isShort
-      ? dealingRange.positionPct >= 54
-      : dealingRange.positionPct <= 46;
+      ? dealingRange.positionPct >= profile.rangeTopMin
+      : dealingRange.positionPct <= profile.rangeBotMax;
+    const inStrongZone = isShort
+      ? dealingRange.positionPct >= profile.strongTopMin
+      : dealingRange.positionPct <= profile.strongBotMax;
     const inOte = isShort
       ? c.high >= dealingRange.oteShortLow
       : c.low <= dealingRange.oteLongHigh;
 
     // Causal unmitigated FVG or OB confluence nearby
     const nearFvg = fvgs.some((z) => {
-      if (z.startIndex >= i - 1 || i - z.startIndex > 80) return false;
+      if (z.startIndex >= i - 1 || i - z.startIndex > 85) return false;
       if (z.mitigated && z.mitigatedIndex !== null && z.mitigatedIndex < i - 1) return false;
       if (isShort && z.direction !== 'BEARISH') return false;
       if (!isShort && z.direction !== 'BULLISH') return false;
-      return c.high >= z.bottom - localAtr * 0.45 && c.low <= z.top + localAtr * 0.45;
+      return c.high >= z.bottom - localAtr * 0.5 && c.low <= z.top + localAtr * 0.5;
     });
 
     const nearOb = orderBlocks.some((ob) => {
-      if (ob.index >= i - 1 || i - ob.index > 90) return false;
+      if (ob.index >= i - 1 || i - ob.index > 95) return false;
       if (ob.mitigated && ob.mitigatedIndex !== null && ob.mitigatedIndex < i - 1) return false;
       if (isShort && ob.direction !== 'BEARISH') return false;
       if (!isShort && ob.direction !== 'BULLISH') return false;
-      return c.high >= ob.bottom - localAtr * 0.4 && c.low <= ob.top + localAtr * 0.4;
+      return c.high >= ob.bottom - localAtr * 0.45 && c.low <= ob.top + localAtr * 0.45;
     });
 
     // Recent causal CHoCH confirmation
@@ -599,13 +763,13 @@ export function runAnalysisAndBacktest(
     const localZ = zScore[i] ?? 0;
     const localAtrPct = atrPercentile[i] ?? 50;
     const hasCvdDiv = detectCvdDivergence(candles, cvd, i, isShort);
-    const hasZExhaustion = isShort ? localZ >= 1.45 : localZ <= -1.45;
+    const hasZExhaustion = isShort ? localZ >= 1.4 : localZ <= -1.4;
     // Strictly causal closed higher-timeframe MTF alignment at bar timestamp c.time (never leak live future mtf)
     const barMtf = mtfResolver.atTime(c.time);
     const hasBarMtf = barMtf.timeframes.some((tf) => tf.available);
     const activeMtf = hasBarMtf ? barMtf : null;
     const mtfScore = activeMtf ? (isShort ? activeMtf.alignmentShort : activeMtf.alignmentLong) : 0;
-    const hasMtfAlignment = activeMtf ? mtfScore >= 18 : false;
+    const hasMtfAlignment = activeMtf ? mtfScore >= 16 : false;
 
     const activeFactors: Record<FactorKey, boolean> = {
       zoneAlignment: inOptimalZone,
@@ -681,7 +845,7 @@ export function runAnalysisAndBacktest(
     const confluenceCount = Object.values(activeFactors).filter(Boolean).length;
 
     // Dynamic post-stop cooldown: avoid repeatedly catching the same knife
-    if (settings.highPrecisionOnly && lastStopDir === trap.direction && i - lastStopBar < 12) continue;
+    if (settings.highPrecisionOnly && lastStopDir === trap.direction && i - lastStopBar < profile.stopCooldownBars) continue;
 
     const barSpan = Math.max(0.0001, c.high - c.low);
     const closeStrength = isShort
@@ -693,111 +857,195 @@ export function runAnalysisAndBacktest(
     const adxRollingOver = localAdx >= 22 && localAdx < prevAdx;
     const pdi = plusDI[i] ?? 20;
     const mdi = minusDI[i] ?? 20;
+    const oppAdxFloor = interval === '4h' || interval === '1d' ? 27 : interval === '1h' ? 31 : 34;
     const opposingTrendStrong = isShort
-      ? pdi > mdi && localAdx >= 32 && localAdx >= prevAdx
-      : mdi > pdi && localAdx >= 32 && localAdx >= prevAdx;
+      ? pdi > mdi && localAdx >= oppAdxFloor && !adxRollingOver
+      : mdi > pdi && localAdx >= oppAdxFloor && !adxRollingOver;
 
-    // Symmetric macro-trend awareness (never catch falling knives in bear trends or short runaway bull trends without climax proof)
+    // Symmetric macro-trend awareness (stable even before bar 200 when ema200 is still warming up)
     const e21 = ema21[i];
     const e50 = ema50[i];
     const e200 = ema200[i];
     const macroBear =
       e50 !== null && e200 !== null
-        ? (e50 < e200 && c.close < e50) || (e21 !== null && e21 < e50 && c.close < e21 && c.close < e50 && c.close < e200)
-        : (e21 !== null && e50 !== null ? e21 < e50 && c.close < e21 : false);
+        ? (e50 < e200 && (c.close < e50 || (e21 !== null && e21 < e50))) ||
+          (e21 !== null && e21 < e50 && c.close < e21 && c.close < e50 && c.close < e200)
+        : (e21 !== null && e50 !== null ? e21 < e50 : false);
     const macroBull =
       e50 !== null && e200 !== null
-        ? (e50 > e200 && c.close > e50) || (e21 !== null && e21 > e50 && c.close > e21 && c.close > e50 && c.close > e200)
-        : (e21 !== null && e50 !== null ? e21 > e50 && c.close > e21 : false);
+        ? (e50 > e200 && (c.close > e50 || (e21 !== null && e21 > e50))) ||
+          (e21 !== null && e21 > e50 && c.close > e21 && c.close > e50 && c.close > e200)
+        : (e21 !== null && e50 !== null ? e21 > e50 : false);
     const fightingMacro = (isShort && macroBull) || (!isShort && macroBear);
 
-    // 3-Bar Sweep Anchor Structural Stop Loss buffered by ATR (computed before friction gate)
+    // Structural Stop Loss anchored behind the swept liquidity Top/Bottom (wider window for post-CHoCH bases)
     const entry = roundPrice(c.close, symbol);
-    const sweepExtreme = isShort
-      ? Math.max(c.high, candles[i - 1].high, i >= 2 ? candles[i - 2].high : c.high)
-      : Math.min(c.low, candles[i - 1].low, i >= 2 ? candles[i - 2].low : c.low);
+    const frictionPrice = settings.spreadCost + entry * (settings.commissionPct / 100);
+    const stopLookback =
+      trap.pattern === 'STOP_HUNT_LONG' || trap.pattern === 'STOP_HUNT_SHORT' || recentChoch ? 10 : 3;
+    let sweepExtreme = isShort ? c.high : c.low;
+    for (let k = Math.max(0, i - stopLookback); k < i; k++) {
+      sweepExtreme = isShort ? Math.max(sweepExtreme, candles[k].high) : Math.min(sweepExtreme, candles[k].low);
+    }
     const rawStop = isShort
       ? sweepExtreme + localAtr * settings.atrStopBuffer
       : sweepExtreme - localAtr * settings.atrStopBuffer;
-    const minRisk = localAtr * 0.85;
-    const maxRisk = localAtr * 4.2;
+    const minRisk = Math.max(localAtr * profile.atrMinMult, frictionPrice / Math.max(0.16, profile.maxFrictionR));
+    const maxRisk = localAtr * 3.8;
     const unclampedRisk = Math.abs(rawStop - entry);
     const riskAmount = Math.min(maxRisk, Math.max(minRisk, unclampedRisk));
     const stopLoss = roundPrice(isShort ? entry + riskAmount : entry - riskAmount, symbol);
 
-    // Require minimum Bayesian posterior AND quality gates
-    if (scored.posterior < settings.minPosterior || confluenceCount < 3 || localAtrPct < 12) continue;
-    if (settings.highPrecisionOnly) {
-      // 0. Hard Friction-to-Risk Gate: reject fee-bleed micro setups (where spread+fees > 16% of risk)
-      const frictionPrice = settings.spreadCost + entry * (settings.commissionPct / 100);
-      const estFrictionR = riskAmount > 0 ? frictionPrice / riskAmount : 1;
-      if (estFrictionR > 0.16) continue;
+    const hasStructuralProof =
+      recentChoch || hasCvdDiv || trap.hasDivergence || nearOb || nearFvg;
+    const hasMajorTurnProof =
+      recentChoch && (hasCvdDiv || trap.hasDivergence || nearOb || nearFvg);
 
-      // 1. Veto non-directional or weak rejection closes (never enter on wrong-color candle or doji)
+    // Require minimum Bayesian posterior AND quality gates (account fairly when 1d has no HTF stream)
+    const effectiveMinPosterior = activeMtf ? settings.minPosterior : Math.max(46, settings.minPosterior - 5);
+    if (scored.posterior < effectiveMinPosterior || confluenceCount < 3 || localAtrPct < profile.atrPctMin) continue;
+    if (settings.highPrecisionOnly) {
+      // 0. Timeframe-Calibrated Friction-to-Risk Gate (deducts real spread+fees honestly in backtest)
+      const estFrictionR = riskAmount > 0 ? frictionPrice / riskAmount : 1;
+      if (estFrictionR > profile.maxFrictionR) continue;
+
+      // 1. Directional Reversal Close Strength
       const directionalCandle = isShort ? c.close < c.open : c.close > c.open;
       if (!directionalCandle) continue;
-      if (closeStrength < 0.5) continue;
+      const minCs = interval === '1m' || interval === '5m' ? 0.54 : 0.51;
+      if (closeStrength < minCs) continue;
       if (localAtrPct < 20 && closeStrength < 0.56) continue;
 
-      // 2. Strict Higher-Timeframe Orderflow Protection (block counter-HTF knives completely)
-      if (activeMtf && mtfScore < 0) continue;
+      const hasStretchZ = isShort ? localZ >= profile.minStretchZ : localZ <= -profile.minStretchZ;
+      const isIntradayReversalTf = interval === '5m' || interval === '15m' || interval === '1h';
+      const inQualityRevZone =
+        inStrongZone ||
+        inOte ||
+        (isShort ? dealingRange.positionPct >= 58 : dealingRange.positionPct <= 42);
+      const stretchedIntradayExtreme =
+        isIntradayReversalTf &&
+        inQualityRevZone &&
+        (isShort ? localZ >= Math.max(0.65, profile.minStretchZ) : localZ <= -Math.max(0.65, profile.minStretchZ)) &&
+        hasStructuralProof;
 
-      // 3. Filter dead chop (ADX < 14) while allowing ranging tops/bottoms (ADX 14-18), and filter runaway opposing trends without structural break/divergence
-      if (localAdx < 14) continue;
-      if (opposingTrendStrong && !recentChoch && !hasCvdDiv && !trap.hasDivergence) continue;
-
-      // Guard daily swing trades against buying a "bottom" at range highs or shorting a "top" at range lows
-      if (interval === '1d') {
-        const counterExtreme1d = isShort
-          ? dealingRange.positionPct < 30
-          : dealingRange.positionPct > 70;
-        if (counterExtreme1d) continue;
+      // 2. Higher-Timeframe Orderflow Alignment:
+      //    Supportive HTF by default; permit Sweep + CHoCH or stretched intraday extremes even into slow HTF trend
+      const majorExtremeSweep =
+        (isShort ? dealingRange.positionPct >= 66 : dealingRange.positionPct <= 34) &&
+        trap.strength >= 0.85 &&
+        hasMajorTurnProof;
+      if (activeMtf) {
+        const minMtfAllowed = majorExtremeSweep ? -30 : stretchedIntradayExtreme ? -28 : -4;
+        if (mtfScore < minMtfAllowed) continue;
       }
-      // Universal Top/Bottom extreme hygiene: never short a "Top" at the bottom 14% or buy a "Bottom" at the top 14%
-      if (isShort ? dealingRange.positionPct < 14 : dealingRange.positionPct > 86) continue;
 
-      // 4. Institutional Top/Bottom & Trend Structure (captures true ranging/transitioning Tops & Bottoms without catching falling knives!)
-      //    Path A: Clean EMA21/50/200 alignment
-      //    Path B: EMA50/200 aligned + HTF confluence (mtf >= 10) + decisive close + confirmation
-      //    Path C: Confirmed range-extreme Top/Bottom reversal (!fightingMacro at >=64% / <=36%) with structural/orderflow confirmation
+      // 3. Filter dead chop & runaway trends
+      if (localAdx < profile.minAdx && !majorExtremeSweep) continue;
+      if (localAdx >= 35 && (isIntradayReversalTf || interval === '1m' ? !recentChoch : !adxRollingOver && !recentChoch)) {
+        continue;
+      }
+      if (opposingTrendStrong && !hasMajorTurnProof) continue;
+
+      // 4. Institutional Top/Bottom & Trend Structure:
+      //    Enforce true range polarity: never buy "Bottoms" in Premium (>50%) or short "Tops" in Discount (<50%).
+      const inTruePolarity = isShort
+        ? dealingRange.positionPct >= 50
+        : dealingRange.positionPct <= 50;
+      if (!inTruePolarity) continue;
+
+      const e21Aligned = e21 !== null && e50 !== null ? (isShort ? e21 < e50 : e21 > e50) : false;
       const fullEmaAligned =
         e21 !== null && e50 !== null && e200 !== null
           ? (isShort ? e21 < e50 && e50 < e200 && c.close < e50 : e21 > e50 && e50 > e200 && c.close > e50)
           : e21 !== null && e50 !== null
             ? (isShort ? e21 < e50 && c.close < e50 : e21 > e50 && c.close > e50)
             : false;
+
+      if (interval === '1d') {
+        if (isShort ? dealingRange.positionPct < 58 : dealingRange.positionPct > 49) continue;
+        if (fightingMacro && !(majorExtremeSweep && localAdx < 28 && e21Aligned)) continue;
+      }
+
       const macroHtfReversal =
         e50 !== null &&
         e200 !== null &&
         (isShort ? e50 < e200 : e50 > e200) &&
-        (!activeMtf || mtfScore >= 10) &&
-        closeStrength >= 0.55 &&
-        (recentChoch || hasCvdDiv || trap.hasDivergence || nearOb || nearFvg);
-      const extremeZoneB = isShort ? dealingRange.positionPct >= 56 : dealingRange.positionPct <= 44;
-      const extremeZoneC = isShort ? dealingRange.positionPct >= 64 : dealingRange.positionPct <= 36;
-      const confirmedExtremeReversal =
-        extremeZoneC &&
+        (!activeMtf || mtfScore >= 6) &&
+        closeStrength >= 0.53 &&
+        (hasStructuralProof || adxRollingOver);
+
+      // Clean pullback into liquidity pool with local EMA alignment OR confirmed CHoCH/Div Top-Bottom turn
+      const localTrendPullback =
+        e21Aligned &&
+        inOptimalZone &&
         closeStrength >= 0.54 &&
-        (recentChoch || trap.hasDivergence || hasCvdDiv || nearOb || nearFvg);
+        (hasStructuralProof || adxRollingOver || inStrongZone || inOte);
 
-      if ((!fullEmaAligned && !(macroHtfReversal && extremeZoneB) && !confirmedExtremeReversal) || fightingMacro) continue;
+      const strongDivTurn = hasCvdDiv && trap.hasDivergence;
+      const confirmedExtremeReversal =
+        inQualityRevZone &&
+        closeStrength >= 0.54 &&
+        (!fightingMacro
+          ? (recentChoch || strongDivTurn || (trap.strength >= 0.88 && (nearOb || nearFvg)) || stretchedIntradayExtreme)
+          : (majorExtremeSweep || (inStrongZone && hasMajorTurnProof) || (stretchedIntradayExtreme && !opposingTrendStrong)));
 
-      // 5. Require real absorption / exhaustion / zone / structure-shift proof alongside the liquidity sweep
-      if (!hasCvdDiv && !trap.hasDivergence && !adxRollingOver && !recentChoch && !nearOb && !nearFvg) continue;
+      // Prevent knife-catching / fading fresh vertical breakouts at range edges without CHoCH
+      const counterLocalTrend = e21 !== null && e50 !== null ? (isShort ? e21 > e50 : e21 < e50) : false;
+      if (interval === '1m' && counterLocalTrend) {
+        const fastTurnSafe =
+          inStrongZone &&
+          (recentChoch || strongDivTurn) &&
+          (nearOb || nearFvg || hasCvdDiv || trap.hasDivergence);
+        if (!fastTurnSafe) continue;
+      }
+      if (interval === '5m' || interval === '15m') {
+        const atBreakoutEdge = isShort ? dealingRange.positionPct >= 90 : dealingRange.positionPct <= 12;
+        if (atBreakoutEdge && (!recentChoch || counterLocalTrend)) continue;
+      }
+      if (interval === '1h' && counterLocalTrend && !recentChoch && !isShort && dealingRange.positionPct <= 10) {
+        continue;
+      }
+      if (interval === '5m' && counterLocalTrend) {
+        const safe5mTurn =
+          inQualityRevZone &&
+          (isShort ? localZ >= 0.65 : localZ <= -0.65) &&
+          hasStructuralProof &&
+          (recentChoch || nearOb || nearFvg || hasCvdDiv || trap.hasDivergence);
+        if (!safe5mTurn) continue;
+      }
 
-      // 6. Real Candle Body + Causal Heikin-Ashi Momentum Confirmation
-      //    Either Heikin-Ashi confirms reversal direction, OR EMA21/50 trend-aligned pullback at deep statistical stretch
+      const extremeAllowedAgainstMacro =
+        !fightingMacro ||
+        e21Aligned ||
+        (stretchedIntradayExtreme && !opposingTrendStrong) ||
+        (inStrongZone && hasMajorTurnProof && !opposingTrendStrong);
+
+      if (
+        (!fullEmaAligned && !localTrendPullback && !(macroHtfReversal && inOptimalZone) && !confirmedExtremeReversal) ||
+        !extremeAllowedAgainstMacro
+      ) {
+        continue;
+      }
+
+      // 5. Require real structural, orderflow, zone, or exhaustion proof alongside the liquidity trap
+      if (!hasStructuralProof && !adxRollingOver) continue;
+      if ((interval === '1m' || interval === '5m') && !inQualityRevZone && !fullEmaAligned && !localTrendPullback) continue;
+
+      // 6. Candle Body + Causal Momentum / Reversal Confirmation (eliminates 2-bar lagging HA deadlock)
       const bodyAtr = Math.abs(c.close - c.open) / localAtr;
-      if (bodyAtr < 0.14) continue;
+      if (bodyAtr < profile.minBodyAtr) continue;
       const haAligned = haDir[i] === (isShort ? -1 : 1);
-      const ema21Aligned = e21 !== null && e50 !== null ? (isShort ? e21 < e50 : e21 > e50) : false;
       const trendPullbackSnap =
-        ema21Aligned &&
-        (inOptimalZone || Math.abs(localZ) >= 1.55) &&
-        (isShort ? localZ >= 0.72 : localZ <= -1.28);
-      if (!haAligned && !trendPullbackSnap) continue;
+        e21Aligned &&
+        (inOptimalZone || Math.abs(localZ) >= 1.35) &&
+        (isShort ? localZ >= (interval === '1d' ? 0.35 : 0.6) : localZ <= (interval === '1d' ? -0.35 : -0.9));
+      const decisiveReversalCandle =
+        closeStrength >= 0.56 &&
+        bodyAtr >= 0.22 &&
+        (recentChoch || hasStretchZ || (trap.strength >= 0.86 && (hasCvdDiv || trap.hasDivergence || nearOb || nearFvg)));
+      if (!haAligned && !trendPullbackSnap && !decisiveReversalCandle) continue;
 
-      // 7. True Peak/Trough Anchor Proximity & No-Late-Chasing Filter
+      // 7. True Peak/Trough Anchor Proximity & Statistical Stretch Filter (prevents chasing late moves or dead mid-chop)
       let hi12 = -Infinity;
       let lo12 = Infinity;
       for (let k = Math.max(0, i - 12); k <= i; k++) {
@@ -808,9 +1056,18 @@ export function runAnalysisAndBacktest(
       const prevLowRef = i > 0 ? Math.min(c.low, candles[i - 1].low) : c.low;
       const extDistPrevAtr = isShort ? (hi12 - prevHighRef) / localAtr : (prevLowRef - lo12) / localAtr;
 
-      if (!inOptimalZone && (!ema21Aligned || (isShort ? localZ <= -0.5 : localZ > -1.2))) continue;
-      if (isShort ? localZ <= -1.35 : (localZ >= 0.55 && mtfScore < 32)) continue;
-      if (extDistPrevAtr > 0.85 && !ema21Aligned) continue;
+      if (!inOptimalZone && (!fullEmaAligned || (isShort ? localZ <= -0.5 : localZ >= 0.5))) continue;
+      const stretchExempt = (recentChoch && e21Aligned) || (interval === '4h') || (interval === '1d' && e21Aligned && inOptimalZone);
+      if (!stretchExempt && !hasStretchZ) continue;
+      if (isShort ? localZ <= (recentChoch ? -1.45 : -0.95) : localZ >= (recentChoch ? 1.45 : 0.95)) continue;
+      const maxAnchorDist = recentChoch ? 2.1 : 1.15;
+      if (extDistPrevAtr > maxAnchorDist && !e21Aligned) continue;
+    }
+
+    // If an earlier opposite-direction trade is still open, only flip it early on high-conviction CHoCH/strong turn
+    if (activeTrade && activeTrade.signal.direction !== trap.direction) {
+      if (!hasMajorTurnProof && scored.posterior < 60) continue;
+      settleActiveTrade(c.time, i, c.close, activeTrade.partialTaken ? 'TP1+TO' : 'TIMEOUT');
     }
 
     // Smart Liquidity-Aware TP1 anchored toward Dealing Range Equilibrium (clamped 1.15R..1.85R)

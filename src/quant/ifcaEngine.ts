@@ -385,35 +385,42 @@ function evaluateObligationField(
   const enemyFuel = direction === 'TOP_SHORT' ? shortMassNear : longMassNear;
   const netBalance = clamp((alliedFuel - enemyFuel) / (alliedFuel + enemyFuel + 1.2), -1, 1);
 
-  // Active Sweep Rupture check against strictly causally confirmed swings
+  // Active Sweep Rupture check against strictly causally confirmed swings (up to 4-bar reclaim window)
   const curBar = candles[safeIdx];
   let sweepRupture = 0;
   if (curBar) {
     const prevBar = safeIdx > 0 ? candles[safeIdx - 1] : curBar;
+    let winHigh4 = curBar.high;
+    let winLow4 = curBar.low;
+    for (let k = Math.max(0, safeIdx - 4); k <= safeIdx; k++) {
+      if (candles[k].high > winHigh4) winHigh4 = candles[k].high;
+      if (candles[k].low < winLow4) winLow4 = candles[k].low;
+    }
+
     for (let s = swings.length - 1; s >= 0; s--) {
       const sw = swings[s];
       if (sw.confirmIndex > safeIdx || sw.index >= safeIdx) continue;
       if (safeIdx - sw.index > 90) break;
       if (direction === 'TOP_SHORT' && sw.type === 'HIGH') {
-        const pierced = curBar.high > sw.price || prevBar.high > sw.price;
+        const pierced = winHigh4 > sw.price;
         const reclaimed = curBar.close < sw.price;
         if (pierced && reclaimed) {
-          sweepRupture = 1.0;
+          sweepRupture = curBar.high > sw.price || prevBar.high > sw.price ? 1.0 : 0.88;
           break;
         }
         if (Math.abs(curBar.high - sw.price) <= 0.35 * localAtr && curBar.close < sw.price) {
-          sweepRupture = Math.max(sweepRupture, 0.55);
+          sweepRupture = Math.max(sweepRupture, 0.58);
         }
       }
       if (direction === 'BOTTOM_LONG' && sw.type === 'LOW') {
-        const pierced = curBar.low < sw.price || prevBar.low < sw.price;
+        const pierced = winLow4 < sw.price;
         const reclaimed = curBar.close > sw.price;
         if (pierced && reclaimed) {
-          sweepRupture = 1.0;
+          sweepRupture = curBar.low < sw.price || prevBar.low < sw.price ? 1.0 : 0.88;
           break;
         }
         if (Math.abs(curBar.low - sw.price) <= 0.35 * localAtr && curBar.close > sw.price) {
-          sweepRupture = Math.max(sweepRupture, 0.55);
+          sweepRupture = Math.max(sweepRupture, 0.58);
         }
       }
     }
@@ -425,20 +432,20 @@ function evaluateObligationField(
     for (const lvl of keyTargets) {
       if (lvl === null || !Number.isFinite(lvl)) continue;
       if (direction === 'TOP_SHORT') {
-        const pierced = curBar.high > lvl || prevBar.high > lvl;
+        const pierced = winHigh4 > lvl;
         const reclaimed = curBar.close < lvl;
         if (pierced && reclaimed) {
-          sweepRupture = 1.0;
+          sweepRupture = Math.max(sweepRupture, curBar.high > lvl || prevBar.high > lvl ? 1.0 : 0.9);
           break;
         }
         if (Math.abs(curBar.high - lvl) <= 0.35 * localAtr && reclaimed) {
           sweepRupture = Math.max(sweepRupture, 0.72);
         }
       } else {
-        const pierced = curBar.low < lvl || prevBar.low < lvl;
+        const pierced = winLow4 < lvl;
         const reclaimed = curBar.close > lvl;
         if (pierced && reclaimed) {
-          sweepRupture = 1.0;
+          sweepRupture = Math.max(sweepRupture, curBar.low < lvl || prevBar.low < lvl ? 1.0 : 0.9);
           break;
         }
         if (Math.abs(curBar.low - lvl) <= 0.35 * localAtr && reclaimed) {
@@ -906,10 +913,10 @@ function evaluateSignalInCourt(
   const scarSim = queryVaultSimilarity(ctx.scarVault, fingerprint);
   const victorySim = queryVaultSimilarity(ctx.victoryVault, fingerprint);
   const scarBlocked =
-    ctx.scarVault.length >= 3 &&
-    scarSim >= 0.89 &&
-    scarSim - victorySim >= 0.25 &&
-    victorySim < 0.65;
+    ctx.scarVault.length >= 4 &&
+    scarSim >= 0.92 &&
+    scarSim - victorySim >= 0.28 &&
+    victorySim < 0.62;
 
   const laws = {
     sweepRupture: Math.max(sweepRupture, input.hasLiquidityTrapFactor ? 0.72 : 0),
@@ -1004,7 +1011,7 @@ function evaluateSignalInCourt(
     isFastTf && ctx.surpriseBrake >= 0.25 && (tb.compression < 1.02 || (input.adx >= 26 && !input.adxRollingOver))
       ? 8
       : 0;
-  const dMtfFight = input.mtfScore < 0 ? clamp(Math.abs(input.mtfScore) * 0.72, 14, 28) : 0;
+  const dMtfFight = input.mtfScore < 0 ? clamp(Math.abs(input.mtfScore) * 0.62, 6, 26) : 0;
 
   const defenderScore = clamp(
     dInertia +
@@ -1039,9 +1046,9 @@ function evaluateSignalInCourt(
   ].sort((a, b) => b.score - a.score);
 
   const margin = prosecutorScore - defenderScore;
-  const hostileGate = ctx.surpriseBrake >= 0.3;
-  const conditionalMinMargin = hostileGate ? 12 : 4;
-  const conditionalMinObl = hostileGate ? 0.10 : 0.0;
+  const hostileGate = ctx.surpriseBrake >= 0.35;
+  const conditionalMinMargin = hostileGate ? 8 : 4;
+  const conditionalMinObl = hostileGate ? 0.08 : 0.0;
   const rangeEdgeAligned =
     input.direction === 'TOP_SHORT' ? input.rangePos >= 58 : input.rangePos <= 42;
   let verdict: IfcaVerdict;

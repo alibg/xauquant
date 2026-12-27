@@ -41,8 +41,8 @@ function detectRsiDivergence(
   confirmedSwings: SwingPoint[],
   atIndex: number,
   currentRsi: number,
-  currentLow: number,
-  currentHigh: number,
+  recentLow: number,
+  recentHigh: number,
 ): { bull: boolean; bear: boolean } {
   const recentLows = confirmedSwings.filter((s) => s.type === 'LOW' && s.confirmIndex <= atIndex && atIndex - s.index <= 65);
   const recentHighs = confirmedSwings.filter((s) => s.type === 'HIGH' && s.confirmIndex <= atIndex && atIndex - s.index <= 65);
@@ -50,7 +50,7 @@ function detectRsiDivergence(
   let bull = false;
   if (recentLows.length >= 1) {
     const ref = recentLows[recentLows.length - 1];
-    if (currentLow <= ref.price && currentRsi > ref.rsi + 3.2 && currentRsi < 46) {
+    if (recentLow <= ref.price * 1.0005 && currentRsi > ref.rsi + 3.0 && currentRsi < 48) {
       bull = true;
     }
   }
@@ -58,7 +58,7 @@ function detectRsiDivergence(
   let bear = false;
   if (recentHighs.length >= 1) {
     const ref = recentHighs[recentHighs.length - 1];
-    if (currentHigh >= ref.price && currentRsi < ref.rsi - 3.2 && currentRsi > 54) {
+    if (recentHigh >= ref.price * 0.9995 && currentRsi < ref.rsi - 3.0 && currentRsi > 52) {
       bear = true;
     }
   }
@@ -77,7 +77,7 @@ function findEqualLiquidityLevel(
   atrValue: number,
   side: 'HIGH' | 'LOW',
 ): number | null {
-  const tol = atrValue * 0.28;
+  const tol = atrValue * 0.32;
   const swings = confirmedSwings.filter(
     (s) => s.type === side && s.confirmIndex <= barIndex && barIndex - s.index <= 120,
   );
@@ -93,6 +93,11 @@ function findEqualLiquidityLevel(
   return null;
 }
 
+export interface TrapDetectionOptions {
+  recentBearChoch?: boolean;
+  recentBullChoch?: boolean;
+}
+
 export function detectReversalTrapAtBar(
   candles: Candle[],
   barIndex: number,
@@ -101,6 +106,7 @@ export function detectReversalTrapAtBar(
   atrValue: number,
   rsiValue: number,
   volRatio: number,
+  options?: TrapDetectionOptions,
 ): DetectedTrap | null {
   if (barIndex < 25 || atrValue <= 0) return null;
 
@@ -112,8 +118,10 @@ export function detectReversalTrapAtBar(
   const lowerWick = Math.min(c.open, c.close) - c.low;
   const upperWickRatio = upperWick / range;
   const lowerWickRatio = lowerWick / range;
+  const bearCloseStrength = (c.high - c.close) / range;
+  const bullCloseStrength = (c.close - c.low) / range;
 
-  // 20-bar prior high/low (strictly excluding current bar)
+  // 20-bar prior high/low (strictly excluding current bar & trailing 2-bar sweep cluster)
   let prior20High = -Infinity;
   let prior20Low = Infinity;
   for (let j = barIndex - 20; j < barIndex; j++) {
@@ -121,8 +129,29 @@ export function detectReversalTrapAtBar(
     if (candles[j].low < prior20Low) prior20Low = candles[j].low;
   }
 
-  const recentHighs = confirmedSwings.filter((s) => s.type === 'HIGH' && s.confirmIndex <= barIndex && barIndex - s.index <= 80);
-  const recentLows = confirmedSwings.filter((s) => s.type === 'LOW' && s.confirmIndex <= barIndex && barIndex - s.index <= 80);
+  let prior20ExPrevHigh = -Infinity;
+  let prior20ExPrevLow = Infinity;
+  for (let j = Math.max(0, barIndex - 24); j < barIndex - 2; j++) {
+    if (candles[j].high > prior20ExPrevHigh) prior20ExPrevHigh = candles[j].high;
+    if (candles[j].low < prior20ExPrevLow) prior20ExPrevLow = candles[j].low;
+  }
+
+  let win4High = c.high;
+  let win4Low = c.low;
+  for (let j = Math.max(0, barIndex - 4); j <= barIndex; j++) {
+    if (candles[j].high > win4High) win4High = candles[j].high;
+    if (candles[j].low < win4Low) win4Low = candles[j].low;
+  }
+
+  let win12High = c.high;
+  let win12Low = c.low;
+  for (let j = Math.max(0, barIndex - 12); j <= barIndex; j++) {
+    if (candles[j].high > win12High) win12High = candles[j].high;
+    if (candles[j].low < win12Low) win12Low = candles[j].low;
+  }
+
+  const recentHighs = confirmedSwings.filter((s) => s.type === 'HIGH' && s.confirmIndex <= barIndex && barIndex - s.index <= 85);
+  const recentLows = confirmedSwings.filter((s) => s.type === 'LOW' && s.confirmIndex <= barIndex && barIndex - s.index <= 85);
   const keyHigh = recentHighs.length > 0 ? recentHighs[recentHighs.length - 1].price : prior20High;
   const keyLow = recentLows.length > 0 ? recentLows[recentLows.length - 1].price : prior20Low;
 
@@ -131,24 +160,39 @@ export function detectReversalTrapAtBar(
   const eqLow = findEqualLiquidityLevel(confirmedSwings, barIndex, atrValue, 'LOW');
   const keyLvls = computeKeyLevels(candles, barIndex);
 
-  const div = detectRsiDivergence(confirmedSwings, barIndex, rsiValue, c.low, c.high);
+  const div = detectRsiDivergence(confirmedSwings, barIndex, rsiValue, Math.min(c.low, prev.low), Math.max(c.high, prev.high));
   const isIntraday = interval === '1m' || interval === '5m' || interval === '15m' || interval === '1h';
   const session = isIntraday ? isKillzoneUtc(c.time) : null;
+  const meaningfulBody = body >= atrValue * 0.12;
 
   // --- TOP / BEARISH INSTITUTIONAL MANIPULATION PATTERNS ---
-  const sweptKeyHigh = c.high > keyHigh && c.close < keyHigh;
+  const sweptKeyHigh = (c.high > keyHigh || prev.high > keyHigh) && c.close < keyHigh;
   const swept20High = c.high > prior20High && c.close < prior20High;
-  const prevSweptHigh = prev.high > prior20High && c.close < prior20High && c.close < c.open;
-  const sweptInstHigh =
-    (eqHigh !== null && c.high > eqHigh && c.close < eqHigh) ||
-    (keyLvls.pdh !== null && c.high > keyLvls.pdh && c.close < keyLvls.pdh) ||
-    (keyLvls.pwh !== null && c.high > keyLvls.pwh && c.close < keyLvls.pwh);
+  const prevSweptHigh = prev.high > prior20ExPrevHigh && c.close < prior20ExPrevHigh && c.close < c.open;
+  const instHighTargets = [eqHigh, keyLvls.pdh, keyLvls.pwh].filter(
+    (lvl): lvl is number => lvl !== null && Number.isFinite(lvl),
+  );
+  const sweptInstHigh = instHighTargets.some((lvl) => (c.high > lvl || prev.high > lvl) && c.close < lvl);
+  const highPoolTargets = [keyHigh, ...instHighTargets];
+  const minHighPool = Math.min(...highPoolTargets);
+  const doubleTopTestHigh = highPoolTargets.some(
+    (lvl) => Math.max(c.high, prev.high) >= lvl - atrValue * 0.16 && c.close < lvl,
+  );
+  const multiBarSweptHigh =
+    win12High > minHighPool &&
+    c.close < keyHigh &&
+    win12High - c.close <= atrValue * 3.0;
+  const multiBarDoubleTopChoch =
+    Boolean(options?.recentBearChoch) &&
+    highPoolTargets.some((lvl) => win12High >= lvl - atrValue * 0.16 && c.close < lvl) &&
+    win12High - c.close <= atrValue * 3.2;
 
   if (
     session &&
     c.close < c.open &&
+    meaningfulBody &&
     (sweptKeyHigh || swept20High || sweptInstHigh) &&
-    (upperWickRatio >= 0.34 || body >= 0.45 * atrValue)
+    (upperWickRatio >= 0.32 || bearCloseStrength >= 0.56 || body >= 0.42 * atrValue)
   ) {
     const p: TrapPattern = 'JUDAS_SWING_SHORT';
     return {
@@ -165,8 +209,9 @@ export function detectReversalTrapAtBar(
 
   if (
     c.close < c.open &&
-    (sweptKeyHigh || sweptInstHigh) &&
-    (upperWickRatio >= 0.38 || (volRatio >= 1.25 && upperWickRatio >= 0.28))
+    meaningfulBody &&
+    (sweptKeyHigh || sweptInstHigh || (doubleTopTestHigh && (div.bear || Boolean(options?.recentBearChoch)))) &&
+    (upperWickRatio >= 0.34 || bearCloseStrength >= 0.58 || (volRatio >= 1.2 && upperWickRatio >= 0.25))
   ) {
     const p: TrapPattern = 'WYCKOFF_UTAD';
     return {
@@ -174,13 +219,13 @@ export function detectReversalTrapAtBar(
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: sweptInstHigh ? 0.92 : 0.88,
+      strength: sweptInstHigh || options?.recentBearChoch ? 0.92 : 0.88,
       summaryAr: sweptInstHigh
-        ? `تلاعب مؤسساتي أعلى سيولة قمم متساوية/يومية مع ذيل رفض ${(upperWickRatio * 100).toFixed(0)}% وإغلاق بيعي داخل النطاق.`
-        : `اختراق كاذب أعلى قمة هيكلية مؤكدة مع ذيل رفض ${(upperWickRatio * 100).toFixed(0)}% وإغلاق بيعي داخل النطاق.`,
+        ? `تلاعب مؤسساتي أعلى سيولة قمم متساوية/يومية مع رفض ${(bearCloseStrength * 100).toFixed(0)}% وإغلاق بيعي داخل النطاق.`
+        : `قمة مزدوجة / اختراق كاذب عند سيولة القمة مع رفض ${(bearCloseStrength * 100).toFixed(0)}% وإغلاق بيعي مؤكد.`,
       summaryEn: sweptInstHigh
-        ? `Institutional stop-run above equal/daily liquidity with ${(upperWickRatio * 100).toFixed(0)}% rejection wick and bearish reclaim.`
-        : `False breakout above confirmed swing high with ${(upperWickRatio * 100).toFixed(0)}% rejection wick and bearish close inside.`,
+        ? `Institutional stop-run above equal/daily liquidity with ${(bearCloseStrength * 100).toFixed(0)}% rejection close and bearish reclaim.`
+        : `Double-top failure swing / false breakout at structural high with ${(bearCloseStrength * 100).toFixed(0)}% rejection close.`,
       hasDivergence: div.bear,
     };
   }
@@ -188,7 +233,8 @@ export function detectReversalTrapAtBar(
   if (
     (swept20High || prevSweptHigh) &&
     c.close < c.open &&
-    (upperWickRatio >= 0.32 || body >= 0.45 * atrValue)
+    meaningfulBody &&
+    (upperWickRatio >= 0.30 || bearCloseStrength >= 0.56 || body >= 0.42 * atrValue)
   ) {
     const p: TrapPattern = 'TURTLE_SOUP_SHORT';
     return {
@@ -196,41 +242,62 @@ export function detectReversalTrapAtBar(
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.84,
+      strength: 0.85,
       summaryAr: 'كسر قمة 20 شمعة ثم فشل فوري وإغلاق بيعي أسفل المستوى.',
       summaryEn: '20-bar breakout high swept and immediately rejected back below structure.',
       hasDivergence: div.bear,
     };
   }
 
-  if (prev.high > keyHigh && c.close < c.open && body / atrValue >= 1.0 && c.close < prev.low) {
+  if (
+    c.close < c.open &&
+    bearCloseStrength >= 0.56 &&
+    ((prev.high > keyHigh && body >= 0.72 * atrValue && c.close < prev.low) ||
+      (multiBarSweptHigh && (options?.recentBearChoch || (body >= 0.60 * atrValue && c.close < prev.low && (sweptInstHigh || div.bear)))) ||
+      (multiBarDoubleTopChoch && body >= 0.40 * atrValue) ||
+      (win4High > prior20ExPrevHigh && options?.recentBearChoch && body >= 0.52 * atrValue))
+  ) {
     const p: TrapPattern = 'STOP_HUNT_SHORT';
     return {
       direction: 'TOP_SHORT',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.86,
-      summaryAr: 'ضرب ستوبات المشترين أعلى القمة السابقة تبعه شمعة اندفاع بيعية قوية.',
-      summaryEn: 'Sweep above swing high followed by strong bearish displacement engulfing candle.',
+      strength: options?.recentBearChoch || sweptInstHigh ? 0.91 : 0.86,
+      summaryAr: 'ضرب ستوبات المشترين أو اختبار قمة مزدوجة تلاه كسر هيكل CHoCH واندفاع بيعي واضح.',
+      summaryEn: 'Sweep or double-top failure above swing/liquidity high followed by CHoCH and bearish displacement.',
       hasDivergence: div.bear,
     };
   }
 
   // --- BOTTOM / BULLISH INSTITUTIONAL MANIPULATION PATTERNS ---
-  const sweptKeyLow = c.low < keyLow && c.close > keyLow;
+  const sweptKeyLow = (c.low < keyLow || prev.low < keyLow) && c.close > keyLow;
   const swept20Low = c.low < prior20Low && c.close > prior20Low;
-  const prevSweptLow = prev.low < prior20Low && c.close > prior20Low && c.close > c.open;
-  const sweptInstLow =
-    (eqLow !== null && c.low < eqLow && c.close > eqLow) ||
-    (keyLvls.pdl !== null && c.low < keyLvls.pdl && c.close > keyLvls.pdl) ||
-    (keyLvls.pwl !== null && c.low < keyLvls.pwl && c.close > keyLvls.pwl);
+  const prevSweptLow = prev.low < prior20ExPrevLow && c.close > prior20ExPrevLow && c.close > c.open;
+  const instLowTargets = [eqLow, keyLvls.pdl, keyLvls.pwl].filter(
+    (lvl): lvl is number => lvl !== null && Number.isFinite(lvl),
+  );
+  const sweptInstLow = instLowTargets.some((lvl) => (c.low < lvl || prev.low < lvl) && c.close > lvl);
+  const lowPoolTargets = [keyLow, ...instLowTargets];
+  const maxLowPool = Math.max(...lowPoolTargets);
+  const doubleBottomTestLow = lowPoolTargets.some(
+    (lvl) => Math.min(c.low, prev.low) <= lvl + atrValue * 0.16 && c.close > lvl,
+  );
+  const multiBarSweptLow =
+    win12Low < maxLowPool &&
+    c.close > keyLow &&
+    c.close - win12Low <= atrValue * 3.0;
+  const multiBarDoubleBottomChoch =
+    Boolean(options?.recentBullChoch) &&
+    lowPoolTargets.some((lvl) => win12Low <= lvl + atrValue * 0.16 && c.close > lvl) &&
+    c.close - win12Low <= atrValue * 3.2;
 
   if (
     session &&
     c.close > c.open &&
+    meaningfulBody &&
     (sweptKeyLow || swept20Low || sweptInstLow) &&
-    (lowerWickRatio >= 0.34 || body >= 0.45 * atrValue)
+    (lowerWickRatio >= 0.32 || bullCloseStrength >= 0.56 || body >= 0.42 * atrValue)
   ) {
     const p: TrapPattern = 'JUDAS_SWING_LONG';
     return {
@@ -247,8 +314,9 @@ export function detectReversalTrapAtBar(
 
   if (
     c.close > c.open &&
-    (sweptKeyLow || sweptInstLow) &&
-    (lowerWickRatio >= 0.38 || (volRatio >= 1.25 && lowerWickRatio >= 0.28))
+    meaningfulBody &&
+    (sweptKeyLow || sweptInstLow || (doubleBottomTestLow && (div.bull || Boolean(options?.recentBullChoch)))) &&
+    (lowerWickRatio >= 0.34 || bullCloseStrength >= 0.58 || (volRatio >= 1.2 && lowerWickRatio >= 0.25))
   ) {
     const p: TrapPattern = 'WYCKOFF_SPRING';
     return {
@@ -256,13 +324,13 @@ export function detectReversalTrapAtBar(
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: sweptInstLow ? 0.92 : 0.88,
+      strength: sweptInstLow || options?.recentBullChoch ? 0.92 : 0.88,
       summaryAr: sweptInstLow
-        ? `تلاعب مؤسساتي أسفل سيولة قيعان متساوية/يومية مع ذيل رفض ${(lowerWickRatio * 100).toFixed(0)}% واستعادة شرائية.`
-        : `كسر كاذب أسفل قاع هيكلي مؤكد مع ذيل رفض ${(lowerWickRatio * 100).toFixed(0)}% واستعادة شرائية للنطاق.`,
+        ? `تلاعب مؤسساتي أسفل سيولة قيعان متساوية/يومية مع قوة إغلاق ${(bullCloseStrength * 100).toFixed(0)}% واستعادة شرائية.`
+        : `قاع مزدوج / كسر كاذب أسفل سيولة القاع مع قوة إغلاق ${(bullCloseStrength * 100).toFixed(0)}% واستعادة شرائية.`,
       summaryEn: sweptInstLow
-        ? `Institutional stop-run below equal/daily liquidity with ${(lowerWickRatio * 100).toFixed(0)}% rejection wick and bullish reclaim.`
-        : `False breakdown below confirmed swing low with ${(lowerWickRatio * 100).toFixed(0)}% rejection wick and bullish reclaim.`,
+        ? `Institutional stop-run below equal/daily liquidity with ${(bullCloseStrength * 100).toFixed(0)}% close strength and bullish reclaim.`
+        : `Double-bottom failure swing / false breakdown at structural low with ${(bullCloseStrength * 100).toFixed(0)}% bullish reclaim.`,
       hasDivergence: div.bull,
     };
   }
@@ -270,7 +338,8 @@ export function detectReversalTrapAtBar(
   if (
     (swept20Low || prevSweptLow) &&
     c.close > c.open &&
-    (lowerWickRatio >= 0.32 || body >= 0.45 * atrValue)
+    meaningfulBody &&
+    (lowerWickRatio >= 0.30 || bullCloseStrength >= 0.56 || body >= 0.42 * atrValue)
   ) {
     const p: TrapPattern = 'TURTLE_SOUP_LONG';
     return {
@@ -278,50 +347,57 @@ export function detectReversalTrapAtBar(
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.84,
+      strength: 0.85,
       summaryAr: 'كسر قاع 20 شمعة ثم فشل فوري وإغلاق شرائي أعلى المستوى.',
       summaryEn: '20-bar breakdown low swept and immediately reclaimed above structure.',
       hasDivergence: div.bull,
     };
   }
 
-  if (prev.low < keyLow && c.close > c.open && body / atrValue >= 1.0 && c.close > prev.high) {
+  if (
+    c.close > c.open &&
+    bullCloseStrength >= 0.56 &&
+    ((prev.low < keyLow && body >= 0.72 * atrValue && c.close > prev.high) ||
+      (multiBarSweptLow && (options?.recentBullChoch || (body >= 0.60 * atrValue && c.close > prev.high && (sweptInstLow || div.bull)))) ||
+      (multiBarDoubleBottomChoch && body >= 0.40 * atrValue) ||
+      (win4Low < prior20ExPrevLow && options?.recentBullChoch && body >= 0.52 * atrValue))
+  ) {
     const p: TrapPattern = 'STOP_HUNT_LONG';
     return {
       direction: 'BOTTOM_LONG',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.86,
-      summaryAr: 'ضرب ستوبات البائعين أسفل القاع السابق تبعه شمعة اندفاع شرائية قوية.',
-      summaryEn: 'Sweep below swing low followed by strong bullish displacement candle.',
+      strength: options?.recentBullChoch || sweptInstLow ? 0.91 : 0.86,
+      summaryAr: 'ضرب ستوبات البائعين أو قاع مزدوج عند السيولة تلاه كسر هيكل CHoCH واندفاع صاعد.',
+      summaryEn: 'Sweep or double-bottom failure at swing/liquidity low followed by CHoCH and bullish displacement.',
       hasDivergence: div.bull,
     };
   }
 
   // Pure RSI divergence reversal at clear rejection candle
-  if (div.bear && upperWickRatio >= 0.42 && c.close < c.open && rsiValue >= 60) {
+  if (div.bear && upperWickRatio >= 0.38 && c.close < c.open && rsiValue >= 58) {
     const p: TrapPattern = 'RSI_DIVERGENCE_SHORT';
     return {
       direction: 'TOP_SHORT',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.72,
+      strength: 0.78,
       summaryAr: 'دايفرجنس هابط واضح على مؤشر RSI بالتزامن مع شمعة رفض علوية.',
       summaryEn: 'Regular bearish RSI divergence paired with upper wick rejection candle.',
       hasDivergence: true,
     };
   }
 
-  if (div.bull && lowerWickRatio >= 0.42 && c.close > c.open && rsiValue <= 40) {
+  if (div.bull && lowerWickRatio >= 0.38 && c.close > c.open && rsiValue <= 42) {
     const p: TrapPattern = 'RSI_DIVERGENCE_LONG';
     return {
       direction: 'BOTTOM_LONG',
       pattern: p,
       labelAr: PATTERN_LABELS[p].ar,
       labelEn: PATTERN_LABELS[p].en,
-      strength: 0.72,
+      strength: 0.78,
       summaryAr: 'دايفرجنس صاعد واضح على مؤشر RSI بالتزامن مع شمعة رفض سفلية.',
       summaryEn: 'Regular bullish RSI divergence paired with lower wick rejection candle.',
       hasDivergence: true,

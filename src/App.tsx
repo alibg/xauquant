@@ -486,7 +486,7 @@ export default function App() {
       const nowRadar = Date.now();
       await Promise.allSettled(
         (['XAUUSD'] as const).flatMap((sym) =>
-          (['1h', '4h', '1d'] as const).map(async (iv) => {
+          (['15m', '1h', '4h', '1d'] as const).map(async (iv) => {
             const cached = clientHtfCacheRef.current.get(`${sym}:${iv}`);
             if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
               htfBySymbol[sym][iv] = cached.candles;

@@ -3,9 +3,12 @@ import type { Candle, MarketDataset, MarketSymbol, Timeframe } from '../quant/ty
 export const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
 
 export const RADAR_PAIRS: Array<{ symbol: MarketSymbol; interval: Timeframe }> = [
+  { symbol: 'XAUUSD', interval: '1m' },
+  { symbol: 'XAUUSD', interval: '5m' },
   { symbol: 'XAUUSD', interval: '15m' },
   { symbol: 'XAUUSD', interval: '1h' },
   { symbol: 'XAUUSD', interval: '4h' },
+  { symbol: 'XAUUSD', interval: '1d' },
 ];
 
 export function isPriceCompatible(price: number, refClose: number): boolean {
