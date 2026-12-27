@@ -108,7 +108,7 @@ export function AppHeader({
   const sigIsLong = selectedSignal ? selectedSignal.direction === 'BOTTOM_LONG' : true;
 
   return (
-    <header className="sticky top-0 z-40 shrink-0 border-b border-[var(--agq-border)] bg-[var(--agq-bg)]/95 backdrop-blur">
+    <header className="sticky top-0 z-40 shrink-0 border-b border-[var(--agq-border)] bg-[var(--agq-bg)]/95 pt-[env(safe-area-inset-top)] backdrop-blur">
       <div className="flex h-11.5 items-center justify-between gap-1.5 px-2.5 sm:px-3 md:h-13 md:px-4">
         {/* Brand Mark + Live Asset Quote */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0" dir="ltr">
@@ -170,8 +170,8 @@ export function AppHeader({
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {tab === 'terminal' && (
             <>
-              {/* Compact Timeframe Dropdown (< xl) */}
-              <div ref={tfMenuRef} className="relative xl:hidden">
+              {/* Compact Timeframe Dropdown (lg..xl; phones use bottom one-thumb TF bar) */}
+              <div ref={tfMenuRef} className="relative hidden lg:block xl:hidden">
                 <button
                   type="button"
                   onClick={() => setTfMenuOpen((v) => !v)}
@@ -309,11 +309,11 @@ export function AppHeader({
             {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
           </button>
 
-          {/* Radar Expand Button at the top of the chart */}
+          {/* Radar Expand Button at the top of the chart (lg+; mobile has quick button in bottom bar) */}
           <button
             type="button"
             onClick={onOpenRadar}
-            className="flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+            className="hidden lg:flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
             aria-label={t.radarTitle}
             title={t.radarTitle}
           >
@@ -325,7 +325,7 @@ export function AppHeader({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+              className="hidden sm:flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
               aria-label={lang === 'ar' ? 'ملء الشاشة' : 'Fullscreen'}
               title={lang === 'ar' ? 'ملء الشاشة للشارت' : 'Chart Fullscreen'}
             >

@@ -41,7 +41,7 @@ export function RadarModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -49,19 +49,19 @@ export function RadarModal({
       aria-modal="true"
       aria-label={t.radarTitle}
     >
-      <div className="relative flex max-h-[92vh] w-full max-w-6xl flex-col rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-bg)] shadow-2xl overflow-hidden">
+      <div className="relative flex h-dvh w-full max-w-6xl flex-col rounded-none border-0 sm:h-auto sm:max-h-[92vh] sm:rounded-2xl sm:border sm:border-[var(--agq-border-strong)] bg-[var(--agq-bg)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:pt-0 sm:pb-0 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-[var(--agq-border)] px-4 py-3 sm:px-6">
           <h2 className="text-base font-bold text-[var(--agq-ink)]">{t.radarTitle}</h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--agq-muted)] hover:bg-[var(--agq-card-soft)] hover:text-[var(--agq-ink)] cursor-pointer text-sm font-bold"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--agq-muted)] hover:bg-[var(--agq-card-soft)] hover:text-[var(--agq-ink)] cursor-pointer text-sm font-bold"
             aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
           >
             ✕
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-2 sm:p-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-2 sm:p-4">
           <RadarView
             opportunities={opportunities}
             scanning={scanning}

@@ -194,7 +194,7 @@ export function SignalInsightCard({
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="pointer-events-auto absolute inset-x-2 bottom-2 z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[372px] max-h-[72vh] overflow-y-auto rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] shadow-2xl backdrop-blur-md"
+      className="pointer-events-auto absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[372px] max-h-[70dvh] sm:max-h-[72vh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] shadow-2xl backdrop-blur-md"
     >
       {/* Top Header */}
       <div className="flex items-start justify-between gap-2.5">

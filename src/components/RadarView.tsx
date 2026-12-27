@@ -89,7 +89,7 @@ export function RadarView({
         <div className="flex flex-col items-center rounded-2xl border border-[var(--agq-border)] bg-[var(--agq-card)] p-4">
           <svg
             viewBox="0 0 360 360"
-            className="h-[310px] w-[310px] max-w-full"
+            className="h-[240px] w-[240px] sm:h-[310px] sm:w-[310px] max-w-full"
             role="img"
             aria-label={t.radarTitle}
           >
@@ -161,14 +161,66 @@ export function RadarView({
           </div>
         </div>
 
-        {/* Scanner Table */}
-        <div className="border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden">
+        {/* Scanner Opportunities: Mobile Cards (< md) + Desktop Table (md+) */}
+        <div className="rounded-2xl md:rounded-none border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden">
           {opportunities.length === 0 ? (
             <div className="px-4 py-14 text-center text-xs text-[var(--agq-muted)]">
               {scanning ? t.scanning : t.radarEmpty}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {/* Mobile card stack (no horizontal scrolling needed) */}
+              <div className="flex flex-col divide-y divide-[var(--agq-border)] md:hidden">
+                {opportunities.map((opp) => {
+                  const isLong = opp.direction === 'BOTTOM_LONG';
+                  return (
+                    <button
+                      key={opp.id}
+                      type="button"
+                      onClick={() => onOpenChart(opp.symbol, opp.interval, opp.signalTime)}
+                      className="flex flex-col gap-2 p-3.5 text-start active:bg-[var(--agq-card-soft)] cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-sm font-bold text-[var(--agq-ink)]">
+                            {opp.symbol}
+                          </span>
+                          <span className="rounded-md bg-[var(--agq-surface)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--agq-muted)]">
+                            {opp.interval.toUpperCase()}
+                          </span>
+                          <span className={`text-[11px] font-bold ${isLong ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                            {isLong ? t.bottomLong : t.topShort}
+                          </span>
+                        </div>
+                        <span className={`text-[10.5px] font-semibold whitespace-nowrap ${statusColor(opp.status)}`}>
+                          {statusLabel(opp.status)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate text-[var(--agq-muted)]">
+                          {lang === 'ar' ? opp.patternLabelAr : opp.patternLabelEn}
+                        </span>
+                        <span className="font-mono font-bold tabular-nums text-[var(--agq-gold)]">
+                          {formatPrice(opp.entry, opp.symbol)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[var(--agq-subtle)]">
+                        <span>{opp.distanceAtr.toFixed(2)}× ATR</span>
+                        <span className="font-semibold text-[var(--agq-ink)]">{opp.posterior.toFixed(1)}%</span>
+                        <span className="inline-flex items-center gap-0.5 font-sans font-semibold text-[var(--agq-gold)]">
+                          {t.openChart}
+                          <ArrowUpRight className="h-3 w-3" />
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full min-w-[700px] border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-[var(--agq-border)] text-[11px] font-medium text-[var(--agq-subtle)]">
@@ -262,7 +314,8 @@ export function RadarView({
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       </div>

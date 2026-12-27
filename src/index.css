@@ -64,13 +64,31 @@
     color: var(--agq-ink);
     font-family: "IBM Plex Sans Arabic", "DM Sans", system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
     transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    touch-action: manipulation;
   }
 
   html[dir="ltr"],
   html[dir="ltr"] body {
     font-family: "DM Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
   }
+}
+
+.agq-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.agq-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .tabular-nums {

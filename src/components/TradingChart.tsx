@@ -2688,7 +2688,7 @@ export const TradingChart = memo(function TradingChart({
     >
       {/* Main Candlestick + Canvas Layer (100% full height) */}
       <div
-        className={`relative flex-1 min-h-0 w-full ${hoveredSignal ? 'cursor-pointer' : ''}`}
+        className={`relative flex-1 min-h-0 w-full overscroll-contain ${hoveredSignal ? 'cursor-pointer' : ''}`}
         onPointerDown={(e) => {
           pointerDownRef.current = { x: e.clientX, y: e.clientY };
         }}
@@ -2755,7 +2755,7 @@ export const TradingChart = memo(function TradingChart({
             onPointerDown={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute inset-x-3 bottom-3 z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[330px] rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] shadow-2xl backdrop-blur-md"
+            className="pointer-events-auto absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[330px] rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] shadow-2xl backdrop-blur-md"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -2798,7 +2798,7 @@ export const TradingChart = memo(function TradingChart({
 
         {/* Inline OHLC Header Strip matching Screenshot 2 */}
         {readoutCandle && snapshot && (
-          <div className="pointer-events-none absolute top-2 left-3 right-20 z-20 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-[var(--agq-muted)]">
+          <div className="pointer-events-none absolute top-2 left-2 right-[68px] sm:left-3 sm:right-20 z-20 flex flex-wrap items-center gap-x-1.5 sm:gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-mono tabular-nums text-[var(--agq-muted)]">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--agq-ink)]">
               <span
                 className={`h-2 w-2 rounded-full ${

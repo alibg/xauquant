@@ -5,6 +5,7 @@ import { BacktestView } from './components/BacktestView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntelligenceDesk } from './components/IntelligenceDesk';
 import { JournalView } from './components/JournalView';
+import { MobileTimeframeBar } from './components/MobileTimeframeBar';
 import { RadarModal } from './components/RadarModal';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
@@ -783,7 +784,7 @@ export default function App() {
         />
       )}
 
-      <main className={`flex flex-1 flex-col ${tab === 'terminal' ? 'min-h-0 overflow-hidden' : ''}`}>
+      <main className={`flex flex-1 flex-col ${tab === 'terminal' ? 'min-h-0 overflow-hidden' : 'pb-[env(safe-area-inset-bottom)]'}`}>
         {tab === 'terminal' && (
           <div className="flex h-full min-h-0 flex-1 flex-col">
             {dataset?.warning && (
@@ -847,6 +848,18 @@ export default function App() {
 
               {renderIntelligenceDesk(false)}
             </div>
+
+            {!chartFullscreen && (
+              <MobileTimeframeBar
+                interval={interval}
+                onChangeInterval={handleChangeInterval}
+                onOpenRadar={() => setRadarModalOpen(true)}
+                onChangeTab={setTab}
+                radarCount={radarItems.length}
+                t={t}
+                lang={lang}
+              />
+            )}
           </div>
         )}
 
