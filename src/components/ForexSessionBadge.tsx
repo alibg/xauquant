@@ -272,7 +272,7 @@ export function ForexSessionBadge({ lang }: ForexSessionBadgeProps) {
       {open && (
         <div
           dir={lang === 'ar' ? 'rtl' : 'ltr'}
-          className="fixed top-12 start-2.5 z-50 w-[262px] rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/98 p-3 shadow-2xl backdrop-blur-md sm:absolute sm:top-full sm:start-0 sm:mt-2"
+          className="fixed top-[calc(env(safe-area-inset-top)+3.35rem)] left-1/2 -translate-x-1/2 z-50 w-[268px] rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/98 p-3 shadow-2xl backdrop-blur-md md:top-[calc(env(safe-area-inset-top)+3.75rem)]"
         >
           {/* Current Session Header */}
           <div className="flex items-center justify-between gap-2 border-b border-[var(--agq-border)] pb-2">

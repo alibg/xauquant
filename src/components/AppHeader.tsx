@@ -101,60 +101,74 @@ export function AppHeader({
 
   return (
     <header className="sticky top-0 z-40 shrink-0 border-b border-[var(--agq-border)] bg-[var(--agq-bg)]/95 pt-[env(safe-area-inset-top)] backdrop-blur">
-      <div className="flex h-11.5 items-center justify-between gap-1.5 px-2.5 sm:px-3 md:h-13 md:px-4">
-        {/* Brand Mark + Live Asset Quote */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0" dir="ltr">
+      <div className="grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-1.5 px-2 sm:gap-2 sm:px-3 md:h-13.5 md:px-4">
+        {/* Start Zone: Brand Mark (+ Desktop Nav inline on lg+) */}
+        <div className="flex items-center justify-self-start gap-3 lg:gap-5 min-w-0">
           <button
             type="button"
             onClick={() => onChangeTab('terminal')}
-            className="cursor-pointer shrink-0"
+            className="flex items-center gap-1 sm:gap-2 cursor-pointer shrink-0"
+            dir="ltr"
             aria-label="ALI QUANT"
           >
-            <BrandMark size={30} />
-          </button>
-          <div className="flex flex-col leading-tight min-w-0">
-            <div className="flex items-baseline gap-1 font-mono text-[11px] sm:text-xs font-bold tracking-wide">
+            <BrandMark size={26} />
+            <div className="flex flex-col leading-none sm:flex-row sm:items-baseline sm:gap-1 font-mono text-[9.5px] sm:text-xs font-bold tracking-wide">
               <span className="text-[var(--agq-ink)]">ALI</span>
               <span className="text-[var(--agq-gold)]">QUANT</span>
             </div>
-            <div className="flex items-center gap-1.5 font-mono text-[10px] sm:text-[11px] tabular-nums">
-              <ForexSessionBadge lang={lang} />
-              <span className="hidden md:inline font-semibold text-[var(--agq-muted)]">{symbol}</span>
-              <span
-                className={`font-bold ${
-                  changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
-                }`}
-              >
-                {formatPrice(livePrice, symbol)}
-              </span>
-            </div>
-          </div>
+          </button>
+
+          {/* Desktop Navigation Links beside Brand */}
+          <nav className="hidden lg:flex items-center gap-4 text-xs font-semibold">
+            {navItems.map((item) => {
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => onChangeTab(item.key)}
+                  className={`relative py-3.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    active ? 'text-[var(--agq-gold)]' : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                  }`}
+                >
+                  {item.label}
+                  {active && (
+                    <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[var(--agq-gold)]" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Center Desktop Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-5 text-xs font-semibold">
-          {navItems.map((item) => {
-            const active = tab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => onChangeTab(item.key)}
-                className={`relative py-3.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active ? 'text-[var(--agq-gold)]' : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-                }`}
-              >
-                {item.label}
-                {active && (
-                  <span className="absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-[var(--agq-gold)]" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Center Zone: Elevated Price Counter + Forex Session Timing Badge */}
+        <div
+          dir="ltr"
+          className="flex items-center justify-self-center gap-1.5 sm:gap-2 rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm"
+        >
+          <ForexSessionBadge lang={lang} />
+          <span className="hidden md:inline font-mono text-[10.5px] font-bold tracking-wide text-[var(--agq-muted)]">
+            {symbol}
+          </span>
+          <span
+            className={`font-mono text-[11.5px] sm:text-[13px] font-bold leading-none tabular-nums ${
+              changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+            }`}
+          >
+            {formatPrice(livePrice, symbol)}
+          </span>
+          <span
+            className={`hidden md:inline font-mono text-[10px] font-semibold tabular-nums ${
+              changePct >= 0 ? 'text-[var(--agq-bull)]/85' : 'text-[var(--agq-bear)]/85'
+            }`}
+          >
+            {changePct >= 0 ? '+' : ''}
+            {changePct.toFixed(2)}%
+          </span>
+        </div>
 
         {/* Right Action Controls: Compact TF Selector + Setup Chip + Theme + Fullscreen + Menu */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center justify-self-end gap-1 sm:gap-1.5 shrink-0">
           {tab === 'terminal' && (
             <>
               {/* Compact Timeframe Dropdown (mobile/tablet/laptop < xl) */}
@@ -165,7 +179,7 @@ export function AppHeader({
                   aria-haspopup="listbox"
                   aria-expanded={tfMenuOpen}
                   aria-label={lang === 'ar' ? 'الإطار الزمني' : 'Timeframe'}
-                  className={`flex h-8 md:h-9 items-center gap-0.5 rounded-lg sm:rounded-xl border px-2 font-mono text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`flex h-7.5 sm:h-8 md:h-9 items-center gap-0.5 rounded-lg sm:rounded-xl border px-1.5 sm:px-2 font-mono text-[10.5px] sm:text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                     tfMenuOpen
                       ? 'border-[var(--agq-gold)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
                       : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)]'
@@ -272,7 +286,7 @@ export function AppHeader({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+            className="flex h-7.5 w-7.5 sm:h-8 sm:w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
             aria-label={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
             title={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
           >
@@ -296,7 +310,7 @@ export function AppHeader({
           <button
             type="button"
             onClick={onToggleDesk}
-            className={`relative flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border transition-colors cursor-pointer ${
+            className={`relative flex h-7.5 w-7.5 sm:h-8 sm:w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border transition-colors cursor-pointer ${
               deskOpen
                 ? 'border-[var(--agq-gold)] bg-[var(--agq-gold)] text-white'
                 : tab !== 'terminal'
