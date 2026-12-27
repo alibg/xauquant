@@ -70,6 +70,21 @@ export function AppHeader({
 }: AppHeaderProps) {
   const [tfMenuOpen, setTfMenuOpen] = useState(false);
   const tfMenuRef = useRef<HTMLDivElement | null>(null);
+  const prevPriceRef = useRef<number | null>(null);
+  const [tickDir, setTickDir] = useState<'up' | 'down' | null>(null);
+
+  useEffect(() => {
+    if (livePrice === null) {
+      prevPriceRef.current = null;
+      return;
+    }
+    const prev = prevPriceRef.current;
+    prevPriceRef.current = livePrice;
+    if (prev === null || livePrice === prev) return;
+    setTickDir(livePrice > prev ? 'up' : 'down');
+    const timer = window.setTimeout(() => setTickDir(null), 450);
+    return () => window.clearTimeout(timer);
+  }, [livePrice]);
 
   useEffect(() => {
     if (!tfMenuOpen) return;
@@ -144,15 +159,27 @@ export function AppHeader({
         {/* Center Zone: Elevated Price Counter + Forex Session Timing Badge */}
         <div
           dir="ltr"
-          className="flex items-center justify-self-center gap-1.5 sm:gap-2 rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/95 px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm"
+          className={`flex items-center justify-self-center gap-1.5 sm:gap-2 rounded-xl border px-2 py-1 sm:px-3 sm:py-1.5 shadow-xs backdrop-blur-sm transition-colors duration-300 motion-reduce:transition-none ${
+            tickDir === 'up'
+              ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]'
+              : tickDir === 'down'
+                ? 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)]'
+                : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)]/95'
+          }`}
         >
           <ForexSessionBadge lang={lang} />
           <span className="hidden md:inline font-mono text-[10.5px] font-bold tracking-wide text-[var(--agq-muted)]">
             {symbol}
           </span>
           <span
-            className={`font-mono text-[11.5px] sm:text-[13px] font-bold leading-none tabular-nums ${
-              changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+            className={`font-mono text-[11.5px] sm:text-[13px] font-bold leading-none tabular-nums transition-colors duration-200 motion-reduce:transition-none ${
+              tickDir === 'up'
+                ? 'text-[var(--agq-bull)]'
+                : tickDir === 'down'
+                  ? 'text-[var(--agq-bear)]'
+                  : changePct >= 0
+                    ? 'text-[var(--agq-bull)]'
+                    : 'text-[var(--agq-bear)]'
             }`}
           >
             {formatPrice(livePrice, symbol)}

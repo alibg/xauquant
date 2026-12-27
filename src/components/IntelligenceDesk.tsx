@@ -37,6 +37,7 @@ import type {
 } from '../quant/types';
 import type { UnifiedBrainSummary } from '../quant/unifiedBrain';
 import { BrandMark } from './BrandMark';
+import { PWAInstallButton } from './PWAInstallButton';
 import type { ChartOverlays } from './TradingChart';
 
 export type DeskTab = 'overview' | 'intel' | 'perf' | 'layers' | 'risk';
@@ -1183,6 +1184,36 @@ export function IntelligenceDesk({
             </button>
           </div>
         )}
+
+        {/* PWA Install Action & Desktop Shortcut Guide */}
+        <div className="mt-4 flex flex-col gap-2.5 border-t border-[var(--agq-border)] pt-3">
+          <PWAInstallButton lang={lang} />
+          <div className="hidden lg:flex flex-col gap-1.5 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/55 p-2.5 text-[10px]">
+            <div className="font-bold text-[var(--agq-muted)]">
+              {lang === 'ar' ? 'اختصارات لوحة المفاتيح' : 'Keyboard Shortcuts'}
+            </div>
+            <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[var(--agq-muted)]">
+              {[
+                { key: '1–6', label: lang === 'ar' ? 'الفريم' : 'Timeframe' },
+                { key: 'D', label: lang === 'ar' ? 'المكتب' : 'Desk' },
+                { key: 'R', label: lang === 'ar' ? 'ملاءمة' : 'Auto-fit' },
+                { key: 'J', label: lang === 'ar' ? 'الأحدث' : 'Latest' },
+                { key: 'F', label: lang === 'ar' ? 'ملء الشاشة' : 'Fullscreen' },
+                { key: 'T', label: lang === 'ar' ? 'المظهر' : 'Theme' },
+              ].map((s) => (
+                <div key={s.key} className="flex items-center justify-between gap-1">
+                  <span>{s.label}</span>
+                  <kbd
+                    dir="ltr"
+                    className="rounded border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[var(--agq-ink)]"
+                  >
+                    {s.key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
       </aside>
     </>

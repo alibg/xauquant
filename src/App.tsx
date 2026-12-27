@@ -6,6 +6,7 @@ import { ChartRadarOverlay } from './components/ChartRadarOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntelligenceDesk } from './components/IntelligenceDesk';
 import { JournalView } from './components/JournalView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
 import { TRANSLATIONS } from './i18n/translations';
@@ -34,7 +35,7 @@ import type {
   RadarOpportunity,
   Timeframe,
 } from './quant/types';
-import { fetchBrowserLiveDataset, isPriceCompatible, RADAR_PAIRS } from './services/marketClient';
+import { fetchBrowserLiveDataset, isPriceCompatible, RADAR_PAIRS, TIMEFRAMES } from './services/marketClient';
 
 const EMPTY_TRADES: BacktestTrade[] = [];
 
@@ -136,7 +137,66 @@ export default function App() {
       if (!document.fullscreenElement) setChartFullscreen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setChartFullscreen(false);
+      if (e.key === 'Escape') {
+        setChartFullscreen(false);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key >= '1' && e.key <= '6') {
+        const nextIv = TIMEFRAMES[Number(e.key) - 1];
+        if (nextIv) {
+          e.preventDefault();
+          setInterval(nextIv);
+          setSelectedSignalId(null);
+          setFocusSignalTime(null);
+          setTab('terminal');
+        }
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'd') {
+        e.preventDefault();
+        setDeskOpen((v) => !v);
+      } else if (lower === 't') {
+        e.preventDefault();
+        setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+      } else if (tab === 'terminal') {
+        if (lower === 'r') {
+          e.preventDefault();
+          setAutoFitKey((k) => k + 1);
+        } else if (lower === 'j') {
+          e.preventDefault();
+          setJumpLatestKey((k) => k + 1);
+        } else if (lower === 'f') {
+          e.preventDefault();
+          const el = shellRef.current;
+          if (document.fullscreenElement) {
+            setChartFullscreen(false);
+            void document.exitFullscreen().catch(() => {});
+          } else {
+            setChartFullscreen((prev) => {
+              const next = !prev;
+              if (next) {
+                setDeskOpen(false);
+                void el?.requestFullscreen?.().catch(() => {});
+              }
+              return next;
+            });
+          }
+        }
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('keydown', onKeyDown);
@@ -144,7 +204,7 @@ export default function App() {
       document.removeEventListener('fullscreenchange', onFsChange);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [tab]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -883,6 +943,7 @@ export default function App() {
       </main>
 
       {tab !== 'terminal' && renderIntelligenceDesk(true)}
+      <OfflineIndicator lang={lang} />
     </div>
   );
 }
