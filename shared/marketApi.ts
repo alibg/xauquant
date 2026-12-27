@@ -30,6 +30,66 @@ export interface QuotePayload {
   source: string;
   isLive: boolean;
   fetchedAt: string;
+  consensusCount?: number;
+  spotSpreadUsd?: number;
+}
+
+export interface DepthLevel {
+  price: number;
+  qtyOz: number;
+  usd: number;
+  cumOz: number;
+  depthPct: number;
+  venuesCount: number;
+}
+
+export interface ExchangeDepthSummary {
+  id: string;
+  venue: string;
+  pair: string;
+  bestBid: number;
+  bestAsk: number;
+  mid: number;
+  spreadUsd: number;
+  spreadBps: number;
+  basisToSpot: number;
+  bidQtyOz: number;
+  askQtyOz: number;
+  imbalance: number;
+}
+
+export interface LiquidityWall {
+  price: number;
+  qtyOz: number;
+  usd: number;
+}
+
+export interface MarketDepthPayload {
+  symbol: SymbolKey;
+  spotConsensus: number | null;
+  spotSourcesCount: number;
+  spotSpreadUsd: number;
+  bestBid: number;
+  bestAsk: number;
+  midPrice: number;
+  microprice: number;
+  spreadUsd: number;
+  spreadBps: number;
+  totalBidOz: number;
+  totalAskOz: number;
+  totalBidUsd: number;
+  totalAskUsd: number;
+  imbalance: number;
+  buyPressurePct: number;
+  bidWall: LiquidityWall | null;
+  askWall: LiquidityWall | null;
+  bids: DepthLevel[];
+  asks: DepthLevel[];
+  venues: ExchangeDepthSummary[];
+  venueCount: number;
+  basisAligned: boolean;
+  isLive: boolean;
+  fetchedAt: string;
 }
 
 export interface MarketApiKeys {
@@ -46,8 +106,10 @@ const VALID_INTERVALS = new Set<IntervalKey>(['1m', '5m', '15m', '1h', '4h', '1d
 
 const candlesCache = new Map<string, CacheEntry<CandlesPayload>>();
 const quoteCache = new Map<string, CacheEntry<QuotePayload>>();
+const depthCache = new Map<string, CacheEntry<MarketDepthPayload>>();
 const inFlightCandles = new Map<string, Promise<{ status: number; body: CandlesPayload | { error: string }; cacheSeconds: number }>>();
 const inFlightQuotes = new Map<string, Promise<{ status: number; body: QuotePayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
+const inFlightDepth = new Map<string, Promise<{ status: number; body: MarketDepthPayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
 
 function pruneCache<T>(cache: Map<string, CacheEntry<T>>, maxEntries = 60): void {
   const now = Date.now();
@@ -335,7 +397,14 @@ async function fetchBinanceKlines(
   throw lastErr ?? new Error('Binance hosts unavailable');
 }
 
-async function fetchGoldSpotPrice(): Promise<{ price: number; source: string } | null> {
+interface SpotQuoteResult {
+  price: number;
+  source: string;
+  consensusCount: number;
+  spotSpreadUsd: number;
+}
+
+async function fetchGoldSpotPrice(): Promise<SpotQuoteResult | null> {
   const checks: Array<Promise<{ price: number; source: string }>> = [
     (async () => {
       const json = (await fetchJsonWithTimeout('https://api.gold-api.com/price/XAU', 2200)) as { price?: number };
@@ -363,11 +432,38 @@ async function fetchGoldSpotPrice(): Promise<{ price: number; source: string } |
     })(),
   ];
 
-  try {
-    return await Promise.any(checks);
-  } catch {
-    return null;
+  const settled = await Promise.allSettled(checks);
+  const quotes: Array<{ price: number; source: string }> = [];
+  for (const r of settled) {
+    if (r.status === 'fulfilled') quotes.push(r.value);
   }
+  if (quotes.length === 0) return null;
+  if (quotes.length === 1) {
+    return {
+      price: quotes[0].price,
+      source: quotes[0].source,
+      consensusCount: 1,
+      spotSpreadUsd: 0,
+    };
+  }
+
+  quotes.sort((a, b) => a.price - b.price);
+  const rawMedian = quotes[Math.floor(quotes.length / 2)].price;
+  const filtered = quotes.filter((q) => Math.abs(q.price - rawMedian) / rawMedian <= 0.015);
+  const pool = filtered.length > 0 ? filtered : quotes;
+  const midIdx = Math.floor(pool.length / 2);
+  const medianPrice =
+    pool.length % 2 === 1
+      ? pool[midIdx].price
+      : (pool[midIdx - 1].price + pool[midIdx].price) / 2;
+  const spotSpreadUsd = Number((pool[pool.length - 1].price - pool[0].price).toFixed(2));
+
+  return {
+    price: Number(medianPrice.toFixed(2)),
+    source: `Spot Consensus (${pool.length} feeds)`,
+    consensusCount: pool.length,
+    spotSpreadUsd,
+  };
 }
 
 async function fetchYahooGoldFutures(
@@ -720,6 +816,8 @@ export async function handleQuoteRequest(
             source: spot.source,
             isLive: true,
             fetchedAt: new Date().toISOString(),
+            consensusCount: spot.consensusCount,
+            spotSpreadUsd: spot.spotSpreadUsd,
           };
         } else {
           const paxg = (await fetchJsonWithTimeout(
@@ -734,6 +832,8 @@ export async function handleQuoteRequest(
             source: 'Binance Vision (PAXGUSDT)',
             isLive: true,
             fetchedAt: new Date().toISOString(),
+            consensusCount: 1,
+            spotSpreadUsd: 0,
           };
         }
       }
@@ -758,5 +858,373 @@ export async function handleQuoteRequest(
   })();
 
   inFlightQuotes.set(symbolRaw, flight);
+  return flight;
+}
+
+interface RawBookEntry {
+  price: number;
+  qtyOz: number;
+}
+
+interface RawVenueBook {
+  id: string;
+  venue: string;
+  pair: string;
+  bids: RawBookEntry[];
+  asks: RawBookEntry[];
+}
+
+function parseDepthTuples(rows: unknown, maxLevels = 60): RawBookEntry[] {
+  if (!Array.isArray(rows)) return [];
+  const out: RawBookEntry[] = [];
+  for (let i = 0; i < rows.length && out.length < maxLevels; i++) {
+    const r = rows[i] as (string | number)[];
+    if (!Array.isArray(r) || r.length < 2) continue;
+    const price = Number(r[0]);
+    const qtyOz = Number(r[1]);
+    if (Number.isFinite(price) && price > 500 && Number.isFinite(qtyOz) && qtyOz > 0) {
+      out.push({ price, qtyOz });
+    }
+  }
+  return out;
+}
+
+async function fetchBinanceDepth(): Promise<RawVenueBook> {
+  const json = (await fetchJsonWithTimeout(
+    'https://data-api.binance.vision/api/v3/depth?symbol=PAXGUSDT&limit=100',
+    2600,
+  )) as { bids?: unknown; asks?: unknown };
+  const bids = parseDepthTuples(json?.bids, 100);
+  const asks = parseDepthTuples(json?.asks, 100);
+  if (bids.length === 0 || asks.length === 0) throw new Error('Empty Binance depth');
+  return { id: 'binance-paxg', venue: 'Binance', pair: 'PAXG/USDT', bids, asks };
+}
+
+async function fetchKrakenDepth(pair: 'PAXGUSD' | 'XAUTUSD'): Promise<RawVenueBook> {
+  const json = (await fetchJsonWithTimeout(
+    `https://api.kraken.com/0/public/Depth?pair=${pair}&count=50`,
+    2600,
+  )) as { error?: unknown[]; result?: Record<string, { bids?: unknown; asks?: unknown }> };
+  const firstKey = json?.result ? Object.keys(json.result)[0] : undefined;
+  const book = firstKey ? json.result?.[firstKey] : undefined;
+  const bids = parseDepthTuples(book?.bids, 50);
+  const asks = parseDepthTuples(book?.asks, 50);
+  if (bids.length === 0 || asks.length === 0) throw new Error(`Empty Kraken ${pair} depth`);
+  return {
+    id: `kraken-${pair.toLowerCase()}`,
+    venue: 'Kraken',
+    pair: pair === 'PAXGUSD' ? 'PAXG/USD' : 'XAUT/USD',
+    bids,
+    asks,
+  };
+}
+
+async function fetchCoinbaseDepth(): Promise<RawVenueBook> {
+  const json = (await fetchJsonWithTimeout(
+    'https://api.exchange.coinbase.com/products/PAXG-USD/book?level=2',
+    2600,
+  )) as { bids?: unknown; asks?: unknown };
+  const bids = parseDepthTuples(json?.bids, 50);
+  const asks = parseDepthTuples(json?.asks, 50);
+  if (bids.length === 0 || asks.length === 0) throw new Error('Empty Coinbase depth');
+  return { id: 'coinbase-paxg', venue: 'Coinbase', pair: 'PAXG/USD', bids, asks };
+}
+
+async function fetchOkxDepth(): Promise<RawVenueBook> {
+  const json = (await fetchJsonWithTimeout(
+    'https://www.okx.com/api/v5/market/books?instId=XAUT-USDT&sz=50',
+    2600,
+  )) as { data?: Array<{ bids?: unknown; asks?: unknown }> };
+  const book = json?.data?.[0];
+  const bids = parseDepthTuples(book?.bids, 50);
+  const asks = parseDepthTuples(book?.asks, 50);
+  if (bids.length === 0 || asks.length === 0) throw new Error('Empty OKX depth');
+  return { id: 'okx-xaut', venue: 'OKX', pair: 'XAUT/USDT', bids, asks };
+}
+
+async function fetchBybitDepth(): Promise<RawVenueBook> {
+  const json = (await fetchJsonWithTimeout(
+    'https://api.bybit.com/v5/market/orderbook?category=spot&symbol=XAUTUSDT&limit=50',
+    2600,
+  )) as { result?: { b?: unknown; a?: unknown } };
+  const bids = parseDepthTuples(json?.result?.b, 50);
+  const asks = parseDepthTuples(json?.result?.a, 50);
+  if (bids.length === 0 || asks.length === 0) throw new Error('Empty Bybit depth');
+  return { id: 'bybit-xaut', venue: 'Bybit', pair: 'XAUT/USDT', bids, asks };
+}
+
+export async function handleDepthRequest(
+  symbolParam: string | null | undefined,
+  apiKeys?: MarketApiKeys,
+): Promise<{ status: number; body: MarketDepthPayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }> {
+  const symbolRaw = String(symbolParam ?? 'XAUUSD').toUpperCase() as SymbolKey;
+  if (!VALID_SYMBOLS.has(symbolRaw)) {
+    return { status: 400, body: { error: 'Unsupported symbol. Use XAUUSD.' }, cacheSeconds: 0 };
+  }
+
+  const cached = depthCache.get(symbolRaw);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { status: 200, body: cached.data, cacheSeconds: 2 };
+  }
+
+  const existingFlight = inFlightDepth.get(symbolRaw);
+  if (existingFlight) return existingFlight;
+
+  const tdKey = normalizeApiKey(apiKeys?.twelveDataApiKey);
+
+  const flight = (async () => {
+    try {
+      const [spotConsensusRes, tdSpotRes, ...venueResults] = await Promise.allSettled([
+        fetchGoldSpotPrice(),
+        tdKey ? fetchTwelveDataPrice('XAUUSD', tdKey) : Promise.resolve(null),
+        fetchBinanceDepth(),
+        fetchKrakenDepth('PAXGUSD'),
+        fetchCoinbaseDepth(),
+        fetchKrakenDepth('XAUTUSD'),
+        fetchOkxDepth(),
+        fetchBybitDepth(),
+      ]);
+
+      const rawSpot = spotConsensusRes.status === 'fulfilled' ? spotConsensusRes.value : null;
+      const tdSpot = tdSpotRes.status === 'fulfilled' ? tdSpotRes.value : null;
+      const spotPrice = tdSpot?.price ?? rawSpot?.price ?? null;
+      const spotSourcesCount = rawSpot ? rawSpot.consensusCount + (tdSpot ? 1 : 0) : tdSpot ? 1 : 0;
+      const spotSpreadUsd = rawSpot?.spotSpreadUsd ?? 0;
+
+      const rawVenues: RawVenueBook[] = [];
+      for (const r of venueResults) {
+        if (r.status === 'fulfilled') rawVenues.push(r.value);
+      }
+
+      if (rawVenues.length === 0) {
+        throw new Error('All gold exchange L2 order books unreachable');
+      }
+
+      const venueMids = rawVenues
+        .map((rv) => {
+          const b0 = Math.max(...rv.bids.map((x) => x.price));
+          const a0 = Math.min(...rv.asks.map((x) => x.price));
+          return (b0 + a0) / 2;
+        })
+        .filter((m) => Number.isFinite(m) && m > 500)
+        .sort((a, b) => a - b);
+      const anchorPrice =
+        spotPrice ??
+        (venueMids.length > 0 ? venueMids[Math.floor(venueMids.length / 2)] : null);
+
+      const venues: ExchangeDepthSummary[] = [];
+      const bidBuckets = new Map<number, { qtyOz: number; usd: number; venues: Set<string> }>();
+      const askBuckets = new Map<number, { qtyOz: number; usd: number; venues: Set<string> }>();
+
+      const tickSize = 0.5;
+      const bucketPrice = (p: number, isBid: boolean) =>
+        isBid ? Math.floor(p / tickSize) * tickSize : Math.ceil(p / tickSize) * tickSize;
+
+      let totalBidOz = 0;
+      let totalAskOz = 0;
+      let totalBidUsd = 0;
+      let totalAskUsd = 0;
+      let microNum = 0;
+      let microDen = 0;
+      let aggBestBid = -Infinity;
+      let aggBestAsk = Infinity;
+      let basisAligned = false;
+
+      for (const v of rawVenues) {
+        const bidsSorted = [...v.bids].sort((a, b) => b.price - a.price);
+        const asksSorted = [...v.asks].sort((a, b) => a.price - b.price);
+        const bestBidRaw = bidsSorted[0].price;
+        const bestAskRaw = asksSorted[0].price;
+        if (bestAskRaw <= 0 || bestBidRaw <= 0 || bestAskRaw < bestBidRaw * 0.99) continue;
+
+        const venueMid = (bestBidRaw + bestAskRaw) / 2;
+        const spreadUsd = Math.max(0, bestAskRaw - bestBidRaw);
+        const spreadBps = venueMid > 0 ? Number(((spreadUsd / venueMid) * 10_000).toFixed(2)) : 0;
+
+        const canAlign = anchorPrice !== null && Math.abs(anchorPrice - venueMid) / venueMid <= 0.035;
+        const offset = canAlign && anchorPrice !== null ? anchorPrice - venueMid : 0;
+        if (canAlign && spotPrice !== null) basisAligned = true;
+
+        const alignedBidTop = bestBidRaw + offset;
+        const alignedAskTop = bestAskRaw + offset;
+        if (alignedBidTop > aggBestBid) aggBestBid = alignedBidTop;
+        if (alignedAskTop < aggBestAsk) aggBestAsk = alignedAskTop;
+
+        const topBidQty = bidsSorted[0].qtyOz;
+        const topAskQty = asksSorted[0].qtyOz;
+        if (topBidQty + topAskQty > 0) {
+          const vMicro = (alignedBidTop * topAskQty + alignedAskTop * topBidQty) / (topBidQty + topAskQty);
+          const weight = topBidQty + topAskQty;
+          microNum += vMicro * weight;
+          microDen += weight;
+        }
+
+        // Measure liquidity depth within ±1.2% of venue mid
+        const bandLo = venueMid * 0.988;
+        const bandHi = venueMid * 1.012;
+        let vBidOz = 0;
+        let vAskOz = 0;
+
+        for (const b of bidsSorted) {
+          if (b.price < bandLo) break;
+          vBidOz += b.qtyOz;
+          const pAligned = b.price + offset;
+          totalBidOz += b.qtyOz;
+          totalBidUsd += b.qtyOz * pAligned;
+          const key = Number(bucketPrice(pAligned, true).toFixed(2));
+          const prev = bidBuckets.get(key);
+          if (prev) {
+            prev.qtyOz += b.qtyOz;
+            prev.usd += b.qtyOz * pAligned;
+            prev.venues.add(v.id);
+          } else {
+            bidBuckets.set(key, { qtyOz: b.qtyOz, usd: b.qtyOz * pAligned, venues: new Set([v.id]) });
+          }
+        }
+
+        for (const a of asksSorted) {
+          if (a.price > bandHi) break;
+          vAskOz += a.qtyOz;
+          const pAligned = a.price + offset;
+          totalAskOz += a.qtyOz;
+          totalAskUsd += a.qtyOz * pAligned;
+          const key = Number(bucketPrice(pAligned, false).toFixed(2));
+          const prev = askBuckets.get(key);
+          if (prev) {
+            prev.qtyOz += a.qtyOz;
+            prev.usd += a.qtyOz * pAligned;
+            prev.venues.add(v.id);
+          } else {
+            askBuckets.set(key, { qtyOz: a.qtyOz, usd: a.qtyOz * pAligned, venues: new Set([v.id]) });
+          }
+        }
+
+        const vImb = vBidOz + vAskOz > 0 ? (vBidOz - vAskOz) / (vBidOz + vAskOz) : 0;
+        venues.push({
+          id: v.id,
+          venue: v.venue,
+          pair: v.pair,
+          bestBid: Number(bestBidRaw.toFixed(2)),
+          bestAsk: Number(bestAskRaw.toFixed(2)),
+          mid: Number(venueMid.toFixed(2)),
+          spreadUsd: Number(spreadUsd.toFixed(2)),
+          spreadBps,
+          basisToSpot: spotPrice !== null ? Number((venueMid - spotPrice).toFixed(2)) : 0,
+          bidQtyOz: Number(vBidOz.toFixed(2)),
+          askQtyOz: Number(vAskOz.toFixed(2)),
+          imbalance: Number(vImb.toFixed(3)),
+        });
+      }
+
+      if (venues.length === 0) throw new Error('No valid gold L2 depth venues');
+      venues.sort((a, b) => (b.bidQtyOz + b.askQtyOz) - (a.bidQtyOz + a.askQtyOz));
+
+      const bestBid = Number(aggBestBid.toFixed(2));
+      const bestAsk = Number(aggBestAsk.toFixed(2));
+      const midPrice = spotPrice !== null ? Number(spotPrice.toFixed(2)) : Number(((bestBid + bestAsk) / 2).toFixed(2));
+      const microprice = microDen > 0 ? Number((microNum / microDen).toFixed(2)) : midPrice;
+      const spreadUsd = Number(Math.max(0, bestAsk - bestBid).toFixed(2));
+      const spreadBps = midPrice > 0 ? Number(((spreadUsd / midPrice) * 10_000).toFixed(2)) : 0;
+
+      const sortedBidsRaw = Array.from(bidBuckets.entries())
+        .sort((a, b) => b[0] - a[0])
+        .slice(0, 10);
+      const sortedAsksRaw = Array.from(askBuckets.entries())
+        .sort((a, b) => a[0] - b[0])
+        .slice(0, 10);
+
+      let bidCum = 0;
+      const bidMaxCum = sortedBidsRaw.reduce((acc, [, v]) => acc + v.qtyOz, 0);
+      const bids: DepthLevel[] = sortedBidsRaw.map(([price, val]) => {
+        bidCum += val.qtyOz;
+        return {
+          price,
+          qtyOz: Number(val.qtyOz.toFixed(2)),
+          usd: Math.round(val.usd),
+          cumOz: Number(bidCum.toFixed(2)),
+          depthPct: bidMaxCum > 0 ? Math.round((bidCum / bidMaxCum) * 100) : 0,
+          venuesCount: val.venues.size,
+        };
+      });
+
+      let askCum = 0;
+      const askMaxCum = sortedAsksRaw.reduce((acc, [, v]) => acc + v.qtyOz, 0);
+      const asks: DepthLevel[] = sortedAsksRaw.map(([price, val]) => {
+        askCum += val.qtyOz;
+        return {
+          price,
+          qtyOz: Number(val.qtyOz.toFixed(2)),
+          usd: Math.round(val.usd),
+          cumOz: Number(askCum.toFixed(2)),
+          depthPct: askMaxCum > 0 ? Math.round((askCum / askMaxCum) * 100) : 0,
+          venuesCount: val.venues.size,
+        };
+      });
+
+      // Detect strongest Bid & Ask liquidity walls from full consolidated buckets
+      let bidWall: LiquidityWall | null = null;
+      for (const [price, val] of bidBuckets) {
+        if (!bidWall || val.qtyOz > bidWall.qtyOz) {
+          bidWall = { price, qtyOz: Number(val.qtyOz.toFixed(2)), usd: Math.round(val.usd) };
+        }
+      }
+      let askWall: LiquidityWall | null = null;
+      for (const [price, val] of askBuckets) {
+        if (!askWall || val.qtyOz > askWall.qtyOz) {
+          askWall = { price, qtyOz: Number(val.qtyOz.toFixed(2)), usd: Math.round(val.usd) };
+        }
+      }
+
+      const denomOz = totalBidOz + totalAskOz;
+      const imbalance = denomOz > 0 ? Number(((totalBidOz - totalAskOz) / denomOz).toFixed(3)) : 0;
+      const buyPressurePct = denomOz > 0 ? Math.round((totalBidOz / denomOz) * 100) : 50;
+
+      const payload: MarketDepthPayload = {
+        symbol: symbolRaw,
+        spotConsensus: spotPrice !== null ? Number(spotPrice.toFixed(2)) : null,
+        spotSourcesCount,
+        spotSpreadUsd,
+        bestBid,
+        bestAsk,
+        midPrice,
+        microprice,
+        spreadUsd,
+        spreadBps,
+        totalBidOz: Number(totalBidOz.toFixed(2)),
+        totalAskOz: Number(totalAskOz.toFixed(2)),
+        totalBidUsd: Math.round(totalBidUsd),
+        totalAskUsd: Math.round(totalAskUsd),
+        imbalance,
+        buyPressurePct,
+        bidWall,
+        askWall,
+        bids,
+        asks,
+        venues,
+        venueCount: venues.length,
+        basisAligned,
+        isLive: true,
+        fetchedAt: new Date().toISOString(),
+      };
+
+      pruneCache(depthCache, 8);
+      depthCache.set(symbolRaw, { expiresAt: Date.now() + 1_500, data: payload });
+      return { status: 200, body: payload, cacheSeconds: 2 };
+    } catch {
+      return {
+        status: 503,
+        body: {
+          symbol: symbolRaw,
+          isLive: false,
+          error: 'Exchange gold order books temporarily unavailable',
+        },
+        cacheSeconds: 0,
+      };
+    } finally {
+      inFlightDepth.delete(symbolRaw);
+    }
+  })();
+
+  inFlightDepth.set(symbolRaw, flight);
   return flight;
 }

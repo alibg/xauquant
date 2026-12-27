@@ -443,3 +443,61 @@ export interface JournalEntry {
   ifcaFingerprint?: [number, number, number, number, number, number];
   notes: string;
 }
+
+export interface DepthLevel {
+  price: number;
+  qtyOz: number;
+  usd: number;
+  cumOz: number;
+  depthPct: number;
+  venuesCount: number;
+}
+
+export interface ExchangeDepthSummary {
+  id: string;
+  venue: string;
+  pair: string;
+  bestBid: number;
+  bestAsk: number;
+  mid: number;
+  spreadUsd: number;
+  spreadBps: number;
+  basisToSpot: number;
+  bidQtyOz: number;
+  askQtyOz: number;
+  imbalance: number;
+}
+
+export interface LiquidityWall {
+  price: number;
+  qtyOz: number;
+  usd: number;
+}
+
+export interface MarketDepthSnapshot {
+  symbol: MarketSymbol;
+  spotConsensus: number | null;
+  spotSourcesCount: number;
+  spotSpreadUsd: number;
+  bestBid: number;
+  bestAsk: number;
+  midPrice: number;
+  microprice: number;
+  spreadUsd: number;
+  spreadBps: number;
+  totalBidOz: number;
+  totalAskOz: number;
+  totalBidUsd: number;
+  totalAskUsd: number;
+  imbalance: number;
+  buyPressurePct: number;
+  bidWall: LiquidityWall | null;
+  askWall: LiquidityWall | null;
+  bids: DepthLevel[];
+  asks: DepthLevel[];
+  venues: ExchangeDepthSummary[];
+  venueCount: number;
+  basisAligned: boolean;
+  isLive: boolean;
+  fetchedAt: string;
+}

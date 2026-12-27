@@ -32,6 +32,7 @@ import type {
   EngineMode,
   EngineSettings,
   Language,
+  MarketDepthSnapshot,
   MarketRegime,
   MarketSymbol,
   QuantSignal,
@@ -48,6 +49,7 @@ interface IntelligenceDeskProps {
   onClose: () => void;
   symbol: MarketSymbol;
   livePrice: number | null;
+  depth?: MarketDepthSnapshot | null;
   snapshot: AnalysisSnapshot | null;
   backtest: BacktestResult | null;
   signal: QuantSignal | null;
@@ -153,6 +155,7 @@ export function IntelligenceDesk({
   onClose,
   symbol,
   livePrice,
+  depth = null,
   snapshot,
   backtest,
   signal,
@@ -181,6 +184,7 @@ export function IntelligenceDesk({
   lang,
 }: IntelligenceDeskProps) {
   const [deskTab, setDeskTab] = useState<DeskTab>('overview');
+  const [depthView, setDepthView] = useState<'ladder' | 'venues'>('ladder');
   const [savedId, setSavedId] = useState<string | null>(null);
   const [intelOpen, setIntelOpen] = useState<{ factors: boolean; regime: boolean; log: boolean }>({
     factors: false,
@@ -682,6 +686,213 @@ export function IntelligenceDesk({
               </div>
             </div>
 
+            {/* Live Multi-Exchange L2 Order Book & Market Depth */}
+            <div className="flex flex-col gap-2.5 border-t border-[var(--agq-border)] pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col min-w-0">
+                  <span className="text-xs font-bold text-[var(--agq-ink)]">
+                    {lang === 'ar' ? 'دفتر عمق السوق (L2)' : 'Exchange L2 Order Book'}
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-[var(--agq-muted)]">
+                    {depth
+                      ? lang === 'ar'
+                        ? `${depth.venueCount} بورصات · ${depth.spotSourcesCount} مصادر سبوت · سبريد $${depth.spreadUsd.toFixed(2)}`
+                        : `${depth.venueCount} venues · ${depth.spotSourcesCount} spot feeds · $${depth.spreadUsd.toFixed(2)} spread`
+                      : lang === 'ar'
+                        ? 'جارٍ الاتصال بدفاتر البورصات...'
+                        : 'Connecting exchange books...'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-0.5 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)] p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setDepthView('ladder')}
+                    className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      depthView === 'ladder'
+                        ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs'
+                        : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                    }`}
+                  >
+                    {lang === 'ar' ? 'السلم' : 'DOM'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDepthView('venues')}
+                    className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      depthView === 'venues'
+                        ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs'
+                        : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                    }`}
+                  >
+                    {lang === 'ar' ? 'البورصات' : 'Venues'}
+                  </button>
+                </div>
+              </div>
+
+              {depth ? (
+                <>
+                  {/* Imbalance Ratio & Liquidity Walls */}
+                  <div className="flex items-center justify-between font-mono text-[10.5px] tabular-nums">
+                    <span className="font-semibold text-[var(--agq-bull)]">
+                      {lang === 'ar' ? 'طلبات' : 'Bid'} {depth.buyPressurePct}% ({depth.totalBidOz.toFixed(0)} oz)
+                    </span>
+                    <span className="text-[var(--agq-gold)] font-semibold">
+                      µ {formatPrice(depth.microprice, symbol)}
+                    </span>
+                    <span className="font-semibold text-[var(--agq-bear)]">
+                      {100 - depth.buyPressurePct}% ({depth.totalAskOz.toFixed(0)} oz)
+                    </span>
+                  </div>
+                  <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-surface)]">
+                    <div
+                      className="h-full bg-[var(--agq-bull)] transition-all"
+                      style={{ width: `${depth.buyPressurePct}%` }}
+                    />
+                    <div
+                      className="h-full bg-[var(--agq-bear)] transition-all"
+                      style={{ width: `${100 - depth.buyPressurePct}%` }}
+                    />
+                  </div>
+
+                  {(depth.bidWall || depth.askWall) && (
+                    <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px] tabular-nums">
+                      <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/70 px-2 py-1.5">
+                        <div className="font-sans text-[9.5px] text-[var(--agq-muted)]">
+                          {lang === 'ar' ? 'جدار الشراء الأقوى' : 'Strongest Bid Wall'}
+                        </div>
+                        <div className="mt-0.5 flex items-baseline justify-between gap-1 font-bold text-[var(--agq-bull)]">
+                          <span>{depth.bidWall ? formatPrice(depth.bidWall.price, symbol) : '—'}</span>
+                          <span className="text-[9.5px] font-semibold">
+                            {depth.bidWall ? `${depth.bidWall.qtyOz.toFixed(1)} oz` : ''}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/70 px-2 py-1.5">
+                        <div className="font-sans text-[9.5px] text-[var(--agq-muted)]">
+                          {lang === 'ar' ? 'جدار البيع الأقوى' : 'Strongest Ask Wall'}
+                        </div>
+                        <div className="mt-0.5 flex items-baseline justify-between gap-1 font-bold text-[var(--agq-bear)]">
+                          <span>{depth.askWall ? formatPrice(depth.askWall.price, symbol) : '—'}</span>
+                          <span className="text-[9.5px] font-semibold">
+                            {depth.askWall ? `${depth.askWall.qtyOz.toFixed(1)} oz` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {depthView === 'ladder' ? (
+                    <div
+                      dir="ltr"
+                      className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] overflow-hidden font-mono text-[10px] tabular-nums"
+                    >
+                      <div className="grid grid-cols-[1fr_auto_1fr] border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)]/70 px-2.5 py-1 text-[9.5px] text-[var(--agq-subtle)]">
+                        <span>SIZE (OZ)</span>
+                        <span className="text-center">PRICE</span>
+                        <span className="text-right">CUM / VALUE</span>
+                      </div>
+
+                      {/* Top 5 Asks (descending toward spread) */}
+                      {[...depth.asks.slice(0, 5)].reverse().map((lvl) => (
+                        <div
+                          key={`ask-${lvl.price}`}
+                          className="relative grid grid-cols-[1fr_auto_1fr] items-center px-2.5 py-1"
+                        >
+                          <div
+                            className="pointer-events-none absolute inset-y-0 right-0 bg-[var(--agq-bear)]/12"
+                            style={{ width: `${Math.max(4, lvl.depthPct)}%` }}
+                          />
+                          <span className="relative text-[var(--agq-ink)]">{lvl.qtyOz.toFixed(2)}</span>
+                          <span className="relative text-center font-bold text-[var(--agq-bear)]">
+                            {formatPrice(lvl.price, symbol)}
+                          </span>
+                          <span className="relative text-right text-[var(--agq-muted)]">
+                            {lvl.cumOz.toFixed(1)} · ${(lvl.usd / 1000).toFixed(0)}k
+                          </span>
+                        </div>
+                      ))}
+
+                      {/* Live Mid / Spread Divider */}
+                      <div className="flex items-center justify-between border-y border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)]/45 px-2.5 py-1 text-[10px] font-bold">
+                        <span className="text-[var(--agq-gold)]">
+                          MID {formatPrice(depth.midPrice, symbol)}
+                        </span>
+                        <span className="text-[var(--agq-muted)]">
+                          SPREAD ${depth.spreadUsd.toFixed(2)} ({depth.spreadBps.toFixed(1)} bps)
+                        </span>
+                      </div>
+
+                      {/* Top 5 Bids (descending from spread) */}
+                      {depth.bids.slice(0, 5).map((lvl) => (
+                        <div
+                          key={`bid-${lvl.price}`}
+                          className="relative grid grid-cols-[1fr_auto_1fr] items-center px-2.5 py-1"
+                        >
+                          <div
+                            className="pointer-events-none absolute inset-y-0 right-0 bg-[var(--agq-bull)]/12"
+                            style={{ width: `${Math.max(4, lvl.depthPct)}%` }}
+                          />
+                          <span className="relative text-[var(--agq-ink)]">{lvl.qtyOz.toFixed(2)}</span>
+                          <span className="relative text-center font-bold text-[var(--agq-bull)]">
+                            {formatPrice(lvl.price, symbol)}
+                          </span>
+                          <span className="relative text-right text-[var(--agq-muted)]">
+                            {lvl.cumOz.toFixed(1)} · ${(lvl.usd / 1000).toFixed(0)}k
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
+                      <table dir="ltr" className="w-full border-collapse font-mono text-[10px] tabular-nums">
+                        <thead>
+                          <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)]/70 text-[9.5px] text-[var(--agq-subtle)]">
+                            <th className="px-2 py-1.5 text-left font-medium">VENUE</th>
+                            <th className="px-1.5 py-1.5 text-right font-medium">BID / ASK</th>
+                            <th className="px-1.5 py-1.5 text-right font-medium">BASIS</th>
+                            <th className="px-2 py-1.5 text-right font-medium">IMB</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {depth.venues.map((v) => (
+                            <tr key={v.id} className="border-b border-[var(--agq-border)]/50 last:border-b-0">
+                              <td className="px-2 py-1.5 text-left">
+                                <div className="font-sans font-semibold text-[var(--agq-ink)]">{v.venue}</div>
+                                <div className="text-[9px] text-[var(--agq-subtle)]">{v.pair}</div>
+                              </td>
+                              <td className="px-1.5 py-1.5 text-right">
+                                <span className="text-[var(--agq-bull)]">{v.bestBid.toFixed(1)}</span>
+                                <span className="text-[var(--agq-subtle)]"> / </span>
+                                <span className="text-[var(--agq-bear)]">{v.bestAsk.toFixed(1)}</span>
+                              </td>
+                              <td className="px-1.5 py-1.5 text-right text-[var(--agq-muted)]">
+                                {v.basisToSpot >= 0 ? '+' : ''}
+                                {v.basisToSpot.toFixed(1)}
+                              </td>
+                              <td
+                                className={`px-2 py-1.5 text-right font-bold ${
+                                  v.imbalance >= 0.08
+                                    ? 'text-[var(--agq-bull)]'
+                                    : v.imbalance <= -0.08
+                                      ? 'text-[var(--agq-bear)]'
+                                      : 'text-[var(--agq-muted)]'
+                                }`}
+                              >
+                                {v.imbalance >= 0 ? '+' : ''}
+                                {Math.round(v.imbalance * 100)}%
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="h-28 animate-pulse rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50" />
+              )}
+            </div>
+
             {/* MTF Alignment Row */}
             <div className="flex flex-col gap-2 border-t border-[var(--agq-border)] pt-3">
               <div className="flex items-center justify-between text-xs">
@@ -871,6 +1082,17 @@ export function IntelligenceDesk({
                     <div className="flex flex-col gap-1 text-[10.5px] text-[var(--agq-muted)]">
                       <div>{lang === 'ar' ? unifiedBrain.crossAssetNoteAr : unifiedBrain.crossAssetNoteEn}</div>
                       <div>{lang === 'ar' ? unifiedBrain.sessionNoteAr : unifiedBrain.sessionNoteEn}</div>
+                      <div
+                        className={
+                          unifiedBrain.depthBias === 'ALIGNED'
+                            ? 'text-[var(--agq-bull)] font-medium'
+                            : unifiedBrain.depthBias === 'OPPOSING'
+                              ? 'text-[var(--agq-bear)] font-medium'
+                              : ''
+                        }
+                      >
+                        {lang === 'ar' ? unifiedBrain.depthNoteAr : unifiedBrain.depthNoteEn}
+                      </div>
                       <div className="flex justify-between font-mono text-[10px] pt-1 border-t border-[var(--agq-border)]">
                         <span>{lang === 'ar' ? 'حرارة المحفظة المفتوحة' : 'Open Portfolio Heat'}</span>
                         <strong className={unifiedBrain.openPortfolioHeatPct >= 2.5 ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-ink)]'}>

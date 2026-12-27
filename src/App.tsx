@@ -121,6 +121,7 @@ export default function App() {
   const {
     liveTick,
     livePriceOverride,
+    depth,
     resetLiveTick,
     setDatasetIsFallback,
   } = useLiveMarketFeed({
@@ -620,6 +621,17 @@ export default function App() {
     void runRadarScan();
   }, [runRadarScan]);
 
+  // Silent 60s auto-sync of closed bars + multi-TF radar when terminal is active & visible
+  useEffect(() => {
+    if (tab !== 'terminal') return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void fetchMarketData(symbol, interval, lookbackBars, false);
+      void runRadarScan();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [tab, symbol, interval, lookbackBars, fetchMarketData, runRadarScan]);
+
   const handleRunOptimizer = useCallback(() => {
     if (!dataset || dataset.candles.length < 120) return;
     setOptimizing(true);
@@ -733,6 +745,7 @@ export default function App() {
         journal,
         radarItems,
         sessionRows: ifcaComparison?.sessionBreakdown,
+        depth,
       }),
     [
       symbol,
@@ -743,6 +756,7 @@ export default function App() {
       journal,
       radarItems,
       ifcaComparison,
+      depth,
     ],
   );
 
@@ -752,6 +766,7 @@ export default function App() {
       onClose={() => setDeskOpen(false)}
       symbol={symbol}
       livePrice={livePrice}
+      depth={depth}
       snapshot={displaySnapshot}
       backtest={backtest}
       signal={selectedSignal}
