@@ -193,7 +193,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    setOptimizerResults([]);
+    setOptimizerResults((prev) => (prev.length === 0 ? prev : []));
   }, [symbol, interval]);
 
   const updateSettings = useCallback(

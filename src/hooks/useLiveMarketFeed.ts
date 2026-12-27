@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { isPriceCompatible } from '../services/marketClient';
 import type { ActiveTab, BtcOrderflowLive, Candle, MarketDataset, MarketSymbol, Timeframe } from '../quant/types';
 
@@ -68,9 +68,9 @@ export function useLiveMarketFeed({
 
   // Real-time public WebSocket streaming for BTCUSD (kline + top-20 depth + aggTrade delta)
   useEffect(() => {
-    setWsConnected(false);
+    setWsConnected((prev) => (prev ? false : prev));
     orderflowRef.current = { ...EMPTY_ORDERFLOW, trades: [] };
-    setBtcOrderflow(null);
+    setBtcOrderflow((prev) => (prev === null ? prev : null));
     if (tab !== 'terminal' || symbol !== 'BTCUSD') return;
 
     let closed = false;
@@ -244,8 +244,8 @@ export function useLiveMarketFeed({
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       window.clearInterval(tickFlushTimer);
       window.clearInterval(flushTimer);
-      setWsConnected(false);
-      setBtcOrderflow(null);
+      setWsConnected((prev) => (prev ? false : prev));
+      setBtcOrderflow((prev) => (prev === null ? prev : null));
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         ws.close();
       }
@@ -306,20 +306,23 @@ export function useLiveMarketFeed({
   }, [symbol, tab, wsConnected]);
 
   const resetLiveTick = useCallback(() => {
-    setLiveTick(null);
-    setLivePriceOverride(null);
+    setLiveTick((prev) => (prev === null ? prev : null));
+    setLivePriceOverride((prev) => (prev === null ? prev : null));
   }, []);
 
   const setDatasetIsFallback = useCallback((value: boolean) => {
     datasetIsFallbackRef.current = value;
   }, []);
 
-  return {
-    wsConnected,
-    liveTick,
-    livePriceOverride,
-    btcOrderflow,
-    resetLiveTick,
-    setDatasetIsFallback,
-  };
+  return useMemo(
+    () => ({
+      wsConnected,
+      liveTick,
+      livePriceOverride,
+      btcOrderflow,
+      resetLiveTick,
+      setDatasetIsFallback,
+    }),
+    [wsConnected, liveTick, livePriceOverride, btcOrderflow, resetLiveTick, setDatasetIsFallback],
+  );
 }
