@@ -2,7 +2,6 @@ import {
   BarChart3,
   BookOpen,
   ChevronDown,
-  Crosshair,
   Maximize2,
   Moon,
   PanelRight,
@@ -41,7 +40,6 @@ interface AppHeaderProps {
   selectedTradeRLabel: string;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
-  onOpenRadar: () => void;
   onToggleFullscreen: () => void;
   deskOpen: boolean;
   onToggleDesk: () => void;
@@ -68,7 +66,6 @@ export function AppHeader({
   selectedTradeRLabel,
   theme,
   onToggleTheme,
-  onOpenRadar,
   onToggleFullscreen,
   deskOpen,
   onToggleDesk,
@@ -307,17 +304,6 @@ export function AppHeader({
             title={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
           >
             {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-          </button>
-
-          {/* Radar Expand Button at the top of the chart (lg+; mobile has quick button in bottom bar) */}
-          <button
-            type="button"
-            onClick={onOpenRadar}
-            className="hidden lg:flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg sm:rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
-            aria-label={t.radarTitle}
-            title={t.radarTitle}
-          >
-            <Crosshair className="h-4 w-4 text-[var(--agq-gold)]" />
           </button>
 
           {/* Chart Fullscreen Toggle at the top of the chart */}

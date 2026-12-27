@@ -40,7 +40,7 @@ import type { UnifiedBrainSummary } from '../quant/unifiedBrain';
 import { BrandMark } from './BrandMark';
 import type { ChartOverlays } from './TradingChart';
 
-export type DeskTab = 'radar' | 'intel' | 'perf' | 'layers' | 'risk';
+export type DeskTab = 'overview' | 'intel' | 'perf' | 'layers' | 'risk';
 
 interface IntelligenceDeskProps {
   open: boolean;
@@ -179,7 +179,7 @@ export function IntelligenceDesk({
   t,
   lang,
 }: IntelligenceDeskProps) {
-  const [deskTab, setDeskTab] = useState<DeskTab>('radar');
+  const [deskTab, setDeskTab] = useState<DeskTab>('overview');
   const [savedId, setSavedId] = useState<string | null>(null);
 
   const metrics = useMemo(() => computeRealSessionMetrics(snapshot), [snapshot]);
@@ -214,7 +214,7 @@ export function IntelligenceDesk({
   };
 
   const tabItems: Array<{ key: DeskTab; label: string; icon: typeof Crosshair; dot?: boolean }> = [
-    { key: 'radar', label: lang === 'ar' ? 'الرادار' : 'Radar', icon: Crosshair },
+    { key: 'overview', label: lang === 'ar' ? 'السوق' : 'Pulse', icon: Activity },
     { key: 'intel', label: lang === 'ar' ? 'الذكاء' : 'Intel', icon: Sparkles, dot: Boolean(signal) },
     { key: 'perf', label: lang === 'ar' ? 'الأداء' : 'Perf', icon: BarChart3 },
     { key: 'layers', label: lang === 'ar' ? 'الطبقات' : 'Layers', icon: Layers },
@@ -316,7 +316,6 @@ export function IntelligenceDesk({
 
   const appNavItems: Array<{ key: ActiveTab; label: string; icon: typeof TrendingUp }> = [
     { key: 'terminal', label: t.navTerminal, icon: TrendingUp },
-    { key: 'radar', label: t.navRadar, icon: Crosshair },
     { key: 'backtest', label: t.navBacktest, icon: BarChart3 },
     { key: 'journal', label: t.navJournal, icon: BookOpen },
   ];
@@ -490,8 +489,8 @@ export function IntelligenceDesk({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-3.5 py-3.5 sm:px-4">
-        {/* TAB 1: RADAR (Exact structure of Screenshot 1) */}
-        {deskTab === 'radar' && (
+        {/* TAB 1: MARKET PULSE */}
+        {deskTab === 'overview' && (
           <div className="flex flex-col gap-3.5">
             {/* 4 Rounded KPI Cards */}
             <div className="grid grid-cols-4 gap-2">
@@ -725,13 +724,6 @@ export function IntelligenceDesk({
             <div className="flex flex-col gap-2 border-t border-[var(--agq-border)] pt-3">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-[var(--agq-ink)]">{t.mtfTitle}</span>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('radar')}
-                  className="text-[11px] font-medium text-[var(--agq-info)] hover:underline cursor-pointer"
-                >
-                  {lang === 'ar' ? 'فتح الرادار الكامل' : 'Full Scanner'}
-                </button>
               </div>
               {mtfList.length > 0 ? (
                 <div className="grid grid-cols-2 gap-2">

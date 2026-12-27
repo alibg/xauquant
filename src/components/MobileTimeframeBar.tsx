@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, Crosshair } from 'lucide-react';
+import { BarChart3, BookOpen } from 'lucide-react';
 import type { Translations } from '../i18n/translations';
 import type { ActiveTab, Language, Timeframe } from '../quant/types';
 import { TIMEFRAMES } from '../services/marketClient';
@@ -6,9 +6,7 @@ import { TIMEFRAMES } from '../services/marketClient';
 interface MobileTimeframeBarProps {
   interval: Timeframe;
   onChangeInterval: (interval: Timeframe) => void;
-  onOpenRadar: () => void;
   onChangeTab: (tab: ActiveTab) => void;
-  radarCount: number;
   t: Translations;
   lang: Language;
 }
@@ -16,9 +14,7 @@ interface MobileTimeframeBarProps {
 export function MobileTimeframeBar({
   interval,
   onChangeInterval,
-  onOpenRadar,
   onChangeTab,
-  radarCount,
   t,
   lang,
 }: MobileTimeframeBarProps) {
@@ -50,22 +46,8 @@ export function MobileTimeframeBar({
           })}
         </div>
 
-        {/* Quick mobile icons: Radar, Backtest, Journal */}
+        {/* Quick mobile icons: Backtest & Journal (Radar lives directly on the chart) */}
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={onOpenRadar}
-            aria-label={t.radarTitle}
-            title={t.radarTitle}
-            className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)] cursor-pointer active:scale-95"
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-            {radarCount > 0 && (
-              <span className="absolute -top-1 -end-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[var(--agq-gold)] px-0.5 font-mono text-[8.5px] font-bold leading-none text-white">
-                {radarCount}
-              </span>
-            )}
-          </button>
           <button
             type="button"
             onClick={() => onChangeTab('backtest')}

@@ -1,0 +1,343 @@
+import { Minus, RefreshCw, Volume2, VolumeX, X } from 'lucide-react';
+import { useState } from 'react';
+import type { Translations } from '../i18n/translations';
+import { formatPrice } from '../quant/format';
+import type { Language, MarketSymbol, RadarOpportunity, Timeframe } from '../quant/types';
+
+interface ChartRadarOverlayProps {
+  opportunities: RadarOpportunity[];
+  scanning: boolean;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  onScan: () => void;
+  onOpenChart: (symbol: MarketSymbol, interval: Timeframe, signalTime: number) => void;
+  t: Translations;
+  lang: Language;
+}
+
+export function ChartRadarOverlay({
+  opportunities,
+  scanning,
+  soundEnabled,
+  onToggleSound,
+  onScan,
+  onOpenChart,
+  t,
+  lang,
+}: ChartRadarOverlayProps) {
+  const [expanded, setExpanded] = useState<boolean>(true);
+  const [boxOpen, setBoxOpen] = useState<boolean>(true);
+  const [selectedBlipId, setSelectedBlipId] = useState<string | null>(null);
+  const activeLockCount = opportunities.filter((o) => o.status === 'ACTIVE_LOCK').length;
+
+  // Map opportunities onto polar coordinates inside a 140x140 circular scope (center 70,70)
+  const blips = opportunities.map((opp, idx) => {
+    const angle = ((idx * 58 + 32) * Math.PI) / 180;
+    const baseRadius =
+      opp.status === 'ACTIVE_LOCK'
+        ? 22 + Math.min(14, opp.distanceAtr * 3.5)
+        : opp.status === 'APPROACHING_ZONE'
+          ? 38 + Math.min(12, opp.distanceAtr * 3)
+          : 50 + Math.min(9, opp.distanceAtr * 2);
+    const cx = 70 + Math.cos(angle) * Math.min(58, baseRadius);
+    const cy = 70 + Math.sin(angle) * Math.min(58, baseRadius);
+    return { opp, cx, cy };
+  });
+
+  // Collapsed state: sleek standalone circular radar icon (no bar)
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        dir="ltr"
+        onClick={() => setExpanded(true)}
+        aria-label={t.radarTitle}
+        title={lang === 'ar' ? 'فتح الرادار والصفقات' : 'Open Radar & Signals'}
+        className="pointer-events-auto absolute bottom-7 left-2.5 sm:bottom-8 sm:left-3 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/92 shadow-xl backdrop-blur-md hover:border-[var(--agq-gold)] cursor-pointer active:scale-95 transition-transform"
+        style={{
+          boxShadow: '0 6px 20px rgba(0,0,0,0.35), inset 0 0 14px rgba(212,161,62,0.14)',
+        }}
+      >
+        <span
+          className="pointer-events-none absolute inset-0 rounded-full animate-spin"
+          style={{
+            background:
+              'conic-gradient(from 0deg, transparent 0deg, transparent 255deg, rgba(212,161,62,0.72) 360deg)',
+            animationDuration: '3.2s',
+            animationTimingFunction: 'linear',
+          }}
+        />
+        <span className="relative font-mono text-[13px] font-bold text-[var(--agq-gold)]">A</span>
+        {opportunities.length > 0 && (
+          <span
+            className={`absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold leading-none text-white shadow ${
+              activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse' : 'bg-[var(--agq-bull)]'
+            }`}
+          >
+            {opportunities.length}
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      dir="ltr"
+      className="pointer-events-none absolute bottom-7 left-2.5 sm:bottom-8 sm:left-3 z-30 flex items-end gap-2 max-w-[calc(100%-16px)]"
+    >
+      {/* Circular Tactical Radar Scope (NO bottom bar) */}
+      <div className="pointer-events-auto relative h-[104px] w-[104px] sm:h-[132px] sm:w-[132px] shrink-0">
+        <div
+          onClick={() => {
+            if (!boxOpen) setBoxOpen(true);
+          }}
+          title={!boxOpen ? (lang === 'ar' ? 'إظهار صندوق الإشارات' : 'Show Signal Box') : undefined}
+          className={`relative h-full w-full overflow-hidden rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/90 shadow-2xl backdrop-blur-md ${
+            !boxOpen ? 'cursor-pointer hover:border-[var(--agq-gold)]' : ''
+          }`}
+          style={{
+            boxShadow: '0 8px 28px rgba(0,0,0,0.4), inset 0 0 22px rgba(212,161,62,0.13)',
+          }}
+        >
+          {/* Rotating conic sweep beam */}
+          <div
+            className="pointer-events-none absolute inset-0 rounded-full animate-spin"
+            style={{
+              background:
+                'conic-gradient(from 0deg, transparent 0deg, transparent 275deg, rgba(212,161,62,0.06) 305deg, rgba(212,161,62,0.28) 348deg, rgba(212,161,62,0.7) 360deg)',
+              animationDuration: '3.6s',
+              animationTimingFunction: 'linear',
+            }}
+          />
+
+          <svg
+            viewBox="0 0 140 140"
+            className="relative h-full w-full"
+            role="img"
+            aria-label={t.radarTitle}
+          >
+            <circle cx="70" cy="70" r="64" fill="none" stroke="var(--agq-border-strong)" strokeWidth="0.8" />
+            <circle cx="70" cy="70" r="46" fill="none" stroke="var(--agq-gold)" strokeOpacity="0.32" strokeWidth="0.7" strokeDasharray="2 3" />
+            <circle cx="70" cy="70" r="28" fill="none" stroke="var(--agq-gold)" strokeOpacity="0.45" strokeWidth="0.75" />
+            <line x1="6" y1="70" x2="134" y2="70" stroke="var(--agq-border)" strokeWidth="0.6" />
+            <line x1="70" y1="6" x2="70" y2="134" stroke="var(--agq-border)" strokeWidth="0.6" />
+            <line x1="25" y1="25" x2="115" y2="115" stroke="var(--agq-border)" strokeWidth="0.4" strokeOpacity="0.5" />
+            <line x1="115" y1="25" x2="25" y2="115" stroke="var(--agq-border)" strokeWidth="0.4" strokeOpacity="0.5" />
+
+            <text
+              x="70"
+              y="75"
+              textAnchor="middle"
+              fill="var(--agq-gold)"
+              fontSize="16"
+              fontFamily="IBM Plex Mono, monospace"
+              fontWeight="700"
+              opacity="0.92"
+            >
+              A
+            </text>
+
+            {blips.map(({ opp, cx, cy }) => {
+              const isLong = opp.direction === 'BOTTOM_LONG';
+              const color = isLong ? 'var(--agq-bull)' : 'var(--agq-bear)';
+              const isLock = opp.status === 'ACTIVE_LOCK';
+              const isSelected = selectedBlipId === opp.id;
+              return (
+                <g
+                  key={opp.id}
+                  onClick={() => {
+                    setSelectedBlipId(opp.id);
+                    onOpenChart(opp.symbol, opp.interval, opp.signalTime);
+                  }}
+                  className="cursor-pointer"
+                >
+                  <title>
+                    {`${opp.symbol} ${opp.interval.toUpperCase()} • ${isLong ? t.bottomLong : t.topShort} • ${opp.posterior.toFixed(0)}%`}
+                  </title>
+                  {(isLock || isSelected) && (
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={isSelected ? '9' : '7.5'}
+                      fill="none"
+                      stroke="var(--agq-gold)"
+                      strokeWidth="1.1"
+                      opacity="0.85"
+                    />
+                  )}
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r="3.8"
+                    fill={isLock ? 'var(--agq-gold)' : color}
+                    stroke="var(--agq-card)"
+                    strokeWidth="1"
+                  />
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        {/* Minimize (-) button tucked neatly on upper-right rim */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setExpanded(false);
+          }}
+          aria-label={lang === 'ar' ? 'تصغير الرادار' : 'Minimize Radar'}
+          title={lang === 'ar' ? 'تصغير الرادار' : 'Minimize Radar'}
+          className="absolute -top-1 -right-1 flex h-6.5 w-6.5 items-center justify-center rounded-full border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/95 text-[var(--agq-ink)] shadow-md backdrop-blur-md hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer active:scale-95 transition-colors"
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+
+        {/* Count badge on lower-right rim to reopen message box when closed */}
+        {!boxOpen && opportunities.length > 0 && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setBoxOpen(true);
+            }}
+            aria-label={lang === 'ar' ? 'فتح صندوق الإشارات' : 'Open Signal Box'}
+            title={lang === 'ar' ? 'فتح صندوق الإشارات' : 'Open Signal Box'}
+            className={`absolute -bottom-0.5 -right-0.5 flex h-5.5 min-w-[22px] items-center justify-center rounded-full border border-[var(--agq-card)] px-1 font-mono text-[9.5px] font-bold leading-none text-white shadow-md cursor-pointer active:scale-95 ${
+              activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse' : 'bg-[var(--agq-bull)]'
+            }`}
+          >
+            {opportunities.length}
+          </button>
+        )}
+      </div>
+
+      {/* Floating Trade Message Box right beside the Radar over the Chart */}
+      {boxOpen && (
+      <div
+        dir={lang === 'ar' ? 'rtl' : 'ltr'}
+        className="pointer-events-auto flex w-[206px] sm:w-[258px] max-h-[178px] sm:max-h-[214px] flex-col rounded-2xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/92 shadow-2xl backdrop-blur-md overflow-hidden"
+        style={{
+          boxShadow: '0 10px 30px rgba(0,0,0,0.34)',
+        }}
+      >
+        {/* Minimal Message Box Header */}
+        <div className="flex items-center justify-between gap-1.5 border-b border-[var(--agq-border)] px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                activeLockCount > 0 ? 'bg-[var(--agq-gold)] animate-pulse' : 'bg-[var(--agq-bull)]'
+              }`}
+            />
+            <span className="truncate font-mono text-[10px] font-bold tracking-wide text-[var(--agq-ink)]">
+              {lang === 'ar' ? `إشارات • ${opportunities.length}` : `SIGNALS • ${opportunities.length}`}
+            </span>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleSound}
+              aria-label={t.soundAlerts}
+              title={t.soundAlerts}
+              className={`flex h-5.5 w-5.5 items-center justify-center rounded-md cursor-pointer transition-colors ${
+                soundEnabled
+                  ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                  : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={onScan}
+              disabled={scanning}
+              aria-label={t.scanNow}
+              title={t.scanNow}
+              className="flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--agq-muted)] hover:text-[var(--agq-gold)] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3 w-3 ${scanning ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setBoxOpen(false)}
+              aria-label={lang === 'ar' ? 'إغلاق صندوق الإشارات' : 'Close Signal Box'}
+              title={lang === 'ar' ? 'إغلاق صندوق الإشارات' : 'Close Signal Box'}
+              className="flex h-5.5 w-5.5 items-center justify-center rounded-md text-[var(--agq-muted)] hover:bg-[var(--agq-card-soft)] hover:text-[var(--agq-ink)] cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Live Trade Messages */}
+        <div className="agq-no-scrollbar flex flex-col gap-1 overflow-y-auto overscroll-contain p-1.5">
+          {opportunities.length === 0 ? (
+            <div className="py-3 text-center text-[10px] text-[var(--agq-muted)]">
+              {scanning ? t.scanning : t.radarEmpty}
+            </div>
+          ) : (
+            opportunities.map((opp) => {
+              const isLong = opp.direction === 'BOTTOM_LONG';
+              const isLock = opp.status === 'ACTIVE_LOCK';
+              const isSelected = selectedBlipId === opp.id;
+              return (
+                <button
+                  key={opp.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedBlipId(opp.id);
+                    onOpenChart(opp.symbol, opp.interval, opp.signalTime);
+                  }}
+                  className={`flex items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 text-start transition-colors cursor-pointer active:scale-[0.98] ${
+                    isSelected
+                      ? 'border-[var(--agq-gold)] bg-[var(--agq-gold-soft)]/70'
+                      : isLock
+                        ? 'border-[var(--agq-gold-border)] bg-[var(--agq-surface)]/85 hover:border-[var(--agq-gold)]'
+                        : 'border-[var(--agq-border)] bg-[var(--agq-surface)]/60 hover:border-[var(--agq-gold-border)]'
+                  }`}
+                >
+                  <div className="flex flex-col min-w-0">
+                    <div className="flex items-center gap-1" dir="ltr">
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          isLock ? 'bg-[var(--agq-gold)] animate-pulse' : isLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
+                        }`}
+                      />
+                      <span className="font-mono text-[10.5px] font-bold text-[var(--agq-ink)]">
+                        {opp.symbol === 'XAUUSD' ? 'XAU' : 'BTC'}
+                      </span>
+                      <span className="rounded bg-[var(--agq-bg)] px-1 font-mono text-[8.5px] font-bold text-[var(--agq-muted)]">
+                        {opp.interval.toUpperCase()}
+                      </span>
+                      <span
+                        className={`font-mono text-[9.5px] font-bold ${
+                          isLong ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                        }`}
+                      >
+                        {isLong ? '▲' : '▼'}
+                      </span>
+                    </div>
+                    <span className="truncate text-[9px] text-[var(--agq-muted)]">
+                      {lang === 'ar' ? opp.patternLabelAr : opp.patternLabelEn}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col items-end shrink-0 font-mono tabular-nums leading-tight" dir="ltr">
+                    <span className="text-[10px] font-bold text-[var(--agq-gold)]">
+                      {formatPrice(opp.entry, opp.symbol)}
+                    </span>
+                    <span className="text-[9px] font-semibold text-[var(--agq-ink)]">
+                      {opp.posterior.toFixed(0)}%
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+      )}
+    </div>
+  );
+}

@@ -2,11 +2,11 @@ import { Minimize2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from './components/AppHeader';
 import { BacktestView } from './components/BacktestView';
+import { ChartRadarOverlay } from './components/ChartRadarOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntelligenceDesk } from './components/IntelligenceDesk';
 import { JournalView } from './components/JournalView';
 import { MobileTimeframeBar } from './components/MobileTimeframeBar';
-import { RadarModal } from './components/RadarModal';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
 import { TRANSLATIONS } from './i18n/translations';
@@ -93,7 +93,6 @@ export default function App() {
 
   const [radarItems, setRadarItems] = useState<RadarOpportunity[]>([]);
   const [radarScanning, setRadarScanning] = useState<boolean>(false);
-  const [radarModalOpen, setRadarModalOpen] = useState<boolean>(false);
   const [soundAlerts, setSoundAlerts] = useState<boolean>(false);
 
   const [journal, setJournal] = useState<JournalEntry[]>(() =>
@@ -649,10 +648,6 @@ export default function App() {
   };
 
   const handleNavigateTab = (target: ActiveTab) => {
-    if (target === 'radar') {
-      setRadarModalOpen(true);
-      return;
-    }
     setTab(target);
   };
 
@@ -774,7 +769,6 @@ export default function App() {
           selectedTradeRLabel={selectedTradeRLabel}
           theme={theme}
           onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
-          onOpenRadar={() => setRadarModalOpen(true)}
           onToggleFullscreen={handleToggleFullscreen}
           deskOpen={deskOpen}
           onToggleDesk={() => setDeskOpen((v) => !v)}
@@ -843,6 +837,18 @@ export default function App() {
                       <span className="hidden sm:inline">{lang === 'ar' ? 'تصغير' : 'Exit'}</span>
                     </button>
                   )}
+
+                  {/* Circular Rotating Intelligence Radar HUD + Floating Trade Message Box */}
+                  <ChartRadarOverlay
+                    opportunities={radarItems}
+                    scanning={radarScanning}
+                    soundEnabled={soundAlerts}
+                    onToggleSound={() => setSoundAlerts((v) => !v)}
+                    onScan={() => void runRadarScan()}
+                    onOpenChart={handleOpenFromRadar}
+                    t={t}
+                    lang={lang}
+                  />
                 </div>
               </div>
 
@@ -853,9 +859,7 @@ export default function App() {
               <MobileTimeframeBar
                 interval={interval}
                 onChangeInterval={handleChangeInterval}
-                onOpenRadar={() => setRadarModalOpen(true)}
                 onChangeTab={setTab}
-                radarCount={radarItems.length}
                 t={t}
                 lang={lang}
               />
@@ -911,19 +915,6 @@ export default function App() {
       </main>
 
       {tab !== 'terminal' && renderIntelligenceDesk(true)}
-
-      <RadarModal
-        open={radarModalOpen}
-        onClose={() => setRadarModalOpen(false)}
-        opportunities={radarItems}
-        scanning={radarScanning}
-        soundEnabled={soundAlerts}
-        onToggleSound={() => setSoundAlerts((v) => !v)}
-        onScan={() => void runRadarScan()}
-        onOpenChart={handleOpenFromRadar}
-        t={t}
-        lang={lang}
-      />
     </div>
   );
 }
