@@ -305,11 +305,11 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 12,
         minBodyAtr: 0.14,
         atrMinMult: 1.2,
-        minStretchZ: 0.4,
-        rangeTopMin: 56,
-        rangeBotMax: 44,
-        strongTopMin: 64,
-        strongBotMax: 36,
+        minStretchZ: 0.35,
+        rangeTopMin: 52,
+        rangeBotMax: 48,
+        strongTopMin: 60,
+        strongBotMax: 40,
       };
     case '5m':
       return {
@@ -322,11 +322,11 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 12,
         minBodyAtr: 0.14,
         atrMinMult: 1.35,
-        minStretchZ: 0.6,
-        rangeTopMin: 56,
-        rangeBotMax: 44,
-        strongTopMin: 64,
-        strongBotMax: 36,
+        minStretchZ: 0.5,
+        rangeTopMin: 52,
+        rangeBotMax: 48,
+        strongTopMin: 60,
+        strongBotMax: 40,
       };
     case '15m':
       return {
@@ -339,11 +339,11 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 12,
         minBodyAtr: 0.14,
         atrMinMult: 1.1,
-        minStretchZ: 0.72,
-        rangeTopMin: 56,
-        rangeBotMax: 44,
-        strongTopMin: 64,
-        strongBotMax: 36,
+        minStretchZ: 0.6,
+        rangeTopMin: 52,
+        rangeBotMax: 48,
+        strongTopMin: 60,
+        strongBotMax: 40,
       };
     case '1h':
       return {
@@ -356,11 +356,11 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 12,
         minBodyAtr: 0.14,
         atrMinMult: 1.0,
-        minStretchZ: 0.55,
-        rangeTopMin: 56,
-        rangeBotMax: 44,
-        strongTopMin: 64,
-        strongBotMax: 36,
+        minStretchZ: 0.45,
+        rangeTopMin: 52,
+        rangeBotMax: 48,
+        strongTopMin: 60,
+        strongBotMax: 40,
       };
     case '4h':
       return {
@@ -374,10 +374,10 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         minBodyAtr: 0.14,
         atrMinMult: 0.95,
         minStretchZ: -0.25,
-        rangeTopMin: 54,
-        rangeBotMax: 46,
-        strongTopMin: 62,
-        strongBotMax: 38,
+        rangeTopMin: 52,
+        rangeBotMax: 48,
+        strongTopMin: 58,
+        strongBotMax: 42,
       };
     case '1d':
       return {
@@ -390,11 +390,11 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 10,
         minBodyAtr: 0.12,
         atrMinMult: 0.95,
-        minStretchZ: 0.45,
-        rangeTopMin: 55,
-        rangeBotMax: 45,
-        strongTopMin: 62,
-        strongBotMax: 38,
+        minStretchZ: 0.35,
+        rangeTopMin: 52,
+        rangeBotMax: 48,
+        strongTopMin: 58,
+        strongBotMax: 42,
       };
   }
 }
