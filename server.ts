@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest } from './shared/marketApi.ts';
+import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest, handleTradesRequest } from './shared/marketApi.ts';
 
 dotenv.config();
 
@@ -55,6 +55,18 @@ app.get('/api/market/quote', async (req: Request, res: Response) => {
 
 app.get('/api/market/depth', async (req: Request, res: Response) => {
   const result = await handleDepthRequest(
+    typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
+    { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
+  );
+  res.setHeader(
+    'Cache-Control',
+    result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+  );
+  res.status(result.status).json(result.body);
+});
+
+app.get('/api/market/trades', async (req: Request, res: Response) => {
+  const result = await handleTradesRequest(
     typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
     { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
   );

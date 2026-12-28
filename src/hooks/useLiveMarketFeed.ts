@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isPriceCompatible } from '../services/marketClient';
-import type { ActiveTab, Candle, MarketDataset, MarketDepthSnapshot, MarketSymbol } from '../quant/types';
+import type {
+  ActiveTab,
+  Candle,
+  MarketDataset,
+  MarketDepthSnapshot,
+  MarketSymbol,
+  MarketTapeSnapshot,
+} from '../quant/types';
 
 interface UseLiveMarketFeedOptions {
   tab: ActiveTab;
@@ -13,8 +20,105 @@ interface UseLiveMarketFeedResult {
   liveTick: Candle | null;
   livePriceOverride: number | null;
   depth: MarketDepthSnapshot | null;
+  tape: MarketTapeSnapshot | null;
   resetLiveTick: () => void;
   setDatasetIsFallback: (value: boolean) => void;
+}
+
+async function fetchDirectBinanceTradesFallback(symbol: MarketSymbol): Promise<MarketTapeSnapshot | null> {
+  try {
+    const res = await fetch('https://data-api.binance.vision/api/v3/trades?symbol=PAXGUSDT&limit=40', {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as Array<{
+      id?: number | string;
+      price?: string;
+      qty?: string;
+      time?: number;
+      isBuyerMaker?: boolean;
+    }>;
+    if (!Array.isArray(json) || json.length === 0) return null;
+    const trades = json
+      .map((r) => {
+        const price = Number(r?.price);
+        const qtyOz = Number(r?.qty);
+        const timeMs = Number(r?.time);
+        if (!Number.isFinite(price) || price <= 500 || !Number.isFinite(qtyOz) || qtyOz <= 0 || !Number.isFinite(timeMs)) {
+          return null;
+        }
+        const usd = Math.round(price * qtyOz);
+        return {
+          id: `bn-${String(r.id ?? `${timeMs}-${price}`)}`,
+          venue: 'Binance',
+          pair: 'PAXG/USDT',
+          side: (r.isBuyerMaker === false ? 'BUY' : 'SELL') as 'BUY' | 'SELL',
+          price: Number(price.toFixed(2)),
+          qtyOz: Number(qtyOz.toFixed(3)),
+          usd,
+          timeMs,
+          isWhale: usd >= 18_000 || qtyOz >= 5,
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => t !== null)
+      .sort((a, b) => b.timeMs - a.timeMs);
+
+    if (trades.length === 0) return null;
+    let buyOz = 0;
+    let sellOz = 0;
+    let buyUsd = 0;
+    let sellUsd = 0;
+    let pvSum = 0;
+    let whaleBuyOz = 0;
+    let whaleSellOz = 0;
+    let largeTradesCount = 0;
+    for (const t of trades) {
+      pvSum += t.price * t.qtyOz;
+      if (t.side === 'BUY') {
+        buyOz += t.qtyOz;
+        buyUsd += t.usd;
+        if (t.isWhale) whaleBuyOz += t.qtyOz;
+      } else {
+        sellOz += t.qtyOz;
+        sellUsd += t.usd;
+        if (t.isWhale) whaleSellOz += t.qtyOz;
+      }
+      if (t.isWhale) largeTradesCount += 1;
+    }
+    const totalOz = buyOz + sellOz;
+    const spanMin = Math.max(0.25, (trades[0].timeMs - trades[trades.length - 1].timeMs) / 60_000);
+    return {
+      symbol,
+      spotConsensus: null,
+      venueCount: 1,
+      venues: ['Binance'],
+      basisAligned: false,
+      tradeCount: trades.length,
+      buyOz: Number(buyOz.toFixed(2)),
+      sellOz: Number(sellOz.toFixed(2)),
+      buyUsd: Math.round(buyUsd),
+      sellUsd: Math.round(sellUsd),
+      deltaOz: Number((buyOz - sellOz).toFixed(2)),
+      deltaPct: totalOz > 0 ? Math.round(((buyOz - sellOz) / totalOz) * 100) : 0,
+      buyAggressionPct: totalOz > 0 ? Math.round((buyOz / totalOz) * 100) : 50,
+      vwap: totalOz > 0 ? Number((pvSum / totalOz).toFixed(2)) : trades[0].price,
+      tradeVelocityPerMin: Number(Math.min(999, trades.length / spanMin).toFixed(1)),
+      largeTradesCount,
+      whaleBias:
+        whaleBuyOz + whaleSellOz <= 0
+          ? 'NEUTRAL'
+          : whaleBuyOz > whaleSellOz * 1.35
+            ? 'BUY'
+            : whaleSellOz > whaleBuyOz * 1.35
+              ? 'SELL'
+              : 'NEUTRAL',
+      trades,
+      isLive: true,
+      fetchedAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function fetchDirectBinanceDepthFallback(symbol: MarketSymbol): Promise<MarketDepthSnapshot | null> {
@@ -139,6 +243,7 @@ export function useLiveMarketFeed({
   const [liveTick, setLiveTick] = useState<Candle | null>(null);
   const [livePriceOverride, setLivePriceOverride] = useState<number | null>(null);
   const [depth, setDepth] = useState<MarketDepthSnapshot | null>(null);
+  const [tape, setTape] = useState<MarketTapeSnapshot | null>(null);
 
   const lastCandleRef = useRef<{ symbol: MarketSymbol; candle: Candle } | null>(null);
   const datasetIsFallbackRef = useRef<boolean>(false);
@@ -161,6 +266,7 @@ export function useLiveMarketFeed({
     let active = true;
     let quoteInFlight = false;
     let depthInFlight = false;
+    let tapeInFlight = false;
 
     const pollQuote = async () => {
       if (!active || quoteInFlight || datasetIsFallbackRef.current) return;
@@ -215,25 +321,54 @@ export function useLiveMarketFeed({
       }
     };
 
+    const pollTape = async () => {
+      if (!active || tapeInFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      tapeInFlight = true;
+      try {
+        const res = await fetch(`/api/market/trades?symbol=${encodeURIComponent(symbol)}`);
+        if (res.ok && active) {
+          const tp = (await res.json()) as MarketTapeSnapshot;
+          if (active && tp?.isLive && Array.isArray(tp.trades) && tp.trades.length > 0) {
+            setTape(tp);
+            return;
+          }
+        }
+        const direct = await fetchDirectBinanceTradesFallback(symbol);
+        if (active && direct) setTape(direct);
+      } catch {
+        const direct = await fetchDirectBinanceTradesFallback(symbol);
+        if (active && direct) setTape(direct);
+      } finally {
+        tapeInFlight = false;
+      }
+    };
+
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void pollQuote();
         void pollDepth();
+        void pollTape();
       }
     };
 
     void pollDepth();
+    void pollTape();
     const quoteTimer = window.setInterval(() => {
       void pollQuote();
     }, 1500);
     const depthTimer = window.setInterval(() => {
       void pollDepth();
     }, 2500);
+    const tapeTimer = window.setInterval(() => {
+      void pollTape();
+    }, 2500);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
       window.clearInterval(quoteTimer);
       window.clearInterval(depthTimer);
+      window.clearInterval(tapeTimer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [symbol, tab]);
@@ -249,13 +384,14 @@ export function useLiveMarketFeed({
 
   return useMemo(
     () => ({
-      wsConnected: Boolean(depth?.isLive),
+      wsConnected: Boolean(depth?.isLive || tape?.isLive),
       liveTick,
       livePriceOverride,
       depth,
+      tape,
       resetLiveTick,
       setDatasetIsFallback,
     }),
-    [depth, liveTick, livePriceOverride, resetLiveTick, setDatasetIsFallback],
+    [depth, tape, liveTick, livePriceOverride, resetLiveTick, setDatasetIsFallback],
   );
 }

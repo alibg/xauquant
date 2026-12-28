@@ -92,6 +92,41 @@ export interface MarketDepthPayload {
   fetchedAt: string;
 }
 
+export interface LiveTradePrint {
+  id: string;
+  venue: string;
+  pair: string;
+  side: 'BUY' | 'SELL';
+  price: number;
+  qtyOz: number;
+  usd: number;
+  timeMs: number;
+  isWhale: boolean;
+}
+
+export interface MarketTradesPayload {
+  symbol: SymbolKey;
+  spotConsensus: number | null;
+  venueCount: number;
+  venues: string[];
+  basisAligned: boolean;
+  tradeCount: number;
+  buyOz: number;
+  sellOz: number;
+  buyUsd: number;
+  sellUsd: number;
+  deltaOz: number;
+  deltaPct: number; // -100..+100
+  buyAggressionPct: number; // 0..100
+  vwap: number;
+  tradeVelocityPerMin: number;
+  largeTradesCount: number;
+  whaleBias: 'BUY' | 'SELL' | 'NEUTRAL';
+  trades: LiveTradePrint[];
+  isLive: boolean;
+  fetchedAt: string;
+}
+
 export interface MarketApiKeys {
   twelveDataApiKey?: string;
 }
@@ -107,9 +142,11 @@ const VALID_INTERVALS = new Set<IntervalKey>(['1m', '5m', '15m', '1h', '4h', '1d
 const candlesCache = new Map<string, CacheEntry<CandlesPayload>>();
 const quoteCache = new Map<string, CacheEntry<QuotePayload>>();
 const depthCache = new Map<string, CacheEntry<MarketDepthPayload>>();
+const tradesCache = new Map<string, CacheEntry<MarketTradesPayload>>();
 const inFlightCandles = new Map<string, Promise<{ status: number; body: CandlesPayload | { error: string }; cacheSeconds: number }>>();
 const inFlightQuotes = new Map<string, Promise<{ status: number; body: QuotePayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
 const inFlightDepth = new Map<string, Promise<{ status: number; body: MarketDepthPayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
+const inFlightTrades = new Map<string, Promise<{ status: number; body: MarketTradesPayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
 
 function pruneCache<T>(cache: Map<string, CacheEntry<T>>, maxEntries = 60): void {
   const now = Date.now();
@@ -1242,3 +1279,341 @@ export async function handleDepthRequest(
   inFlightDepth.set(symbolRaw, flight);
   return flight;
 }
+
+interface RawVenueTrade {
+  venue: string;
+  pair: string;
+  id: string;
+  side: 'BUY' | 'SELL';
+  price: number;
+  qtyOz: number;
+  timeMs: number;
+}
+
+async function fetchBinanceTrades(): Promise<RawVenueTrade[]> {
+  const json = (await fetchJsonWithTimeout(
+    'https://data-api.binance.vision/api/v3/trades?symbol=PAXGUSDT&limit=40',
+    2500,
+  )) as Array<{ id?: number | string; price?: string; qty?: string; time?: number; isBuyerMaker?: boolean }>;
+  if (!Array.isArray(json)) throw new Error('Empty Binance trades');
+  const out: RawVenueTrade[] = [];
+  for (const r of json) {
+    const price = Number(r?.price);
+    const qtyOz = Number(r?.qty);
+    const timeMs = Number(r?.time);
+    if (!Number.isFinite(price) || price <= 500 || !Number.isFinite(qtyOz) || qtyOz <= 0 || !Number.isFinite(timeMs)) continue;
+    // isBuyerMaker === false => buyer was taker => aggressive BUY
+    out.push({
+      venue: 'Binance',
+      pair: 'PAXG/USDT',
+      id: `bn-${String(r.id ?? `${timeMs}-${price}`)}`,
+      side: r.isBuyerMaker === false ? 'BUY' : 'SELL',
+      price,
+      qtyOz,
+      timeMs,
+    });
+  }
+  if (out.length === 0) throw new Error('No valid Binance trades');
+  return out;
+}
+
+async function fetchKrakenTrades(pair: 'PAXGUSD' | 'XAUTUSD'): Promise<RawVenueTrade[]> {
+  const json = (await fetchJsonWithTimeout(
+    `https://api.kraken.com/0/public/Trades?pair=${pair}&count=30`,
+    2500,
+  )) as { error?: string[]; result?: Record<string, unknown> };
+  if (Array.isArray(json?.error) && json.error.length > 0) throw new Error('Kraken trades error');
+  const rowsKey = Object.keys(json?.result ?? {}).find((k) => k !== 'last' && Array.isArray(json.result?.[k]));
+  const rows = rowsKey ? (json.result?.[rowsKey] as unknown[]) : [];
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error('Empty Kraken trades');
+  const out: RawVenueTrade[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length < 4) continue;
+    const price = Number(row[0]);
+    const qtyOz = Number(row[1]);
+    const timeSec = Number(row[2]);
+    const sideRaw = String(row[3] ?? '').toLowerCase();
+    if (!Number.isFinite(price) || price <= 500 || !Number.isFinite(qtyOz) || qtyOz <= 0 || !Number.isFinite(timeSec)) continue;
+    out.push({
+      venue: 'Kraken',
+      pair: pair === 'PAXGUSD' ? 'PAXG/USD' : 'XAUT/USD',
+      id: `kr-${pair}-${row[6] ?? `${timeSec}-${i}`}`,
+      side: sideRaw === 'b' ? 'BUY' : 'SELL',
+      price,
+      qtyOz,
+      timeMs: Math.round(timeSec * 1000),
+    });
+  }
+  if (out.length === 0) throw new Error('No valid Kraken trades');
+  return out;
+}
+
+async function fetchCoinbaseTrades(): Promise<RawVenueTrade[]> {
+  const json = (await fetchJsonWithTimeout(
+    'https://api.exchange.coinbase.com/products/PAXG-USD/trades?limit=30',
+    2500,
+  )) as Array<{ trade_id?: number | string; price?: string; size?: string; side?: string; time?: string }>;
+  if (!Array.isArray(json)) throw new Error('Empty Coinbase trades');
+  const out: RawVenueTrade[] = [];
+  for (const r of json) {
+    const price = Number(r?.price);
+    const qtyOz = Number(r?.size);
+    const timeMs = r?.time ? Date.parse(r.time) : NaN;
+    if (!Number.isFinite(price) || price <= 500 || !Number.isFinite(qtyOz) || qtyOz <= 0 || !Number.isFinite(timeMs)) continue;
+    // Coinbase `side` is the MAKER side: maker=sell => taker=BUY
+    out.push({
+      venue: 'Coinbase',
+      pair: 'PAXG/USD',
+      id: `cb-${String(r.trade_id ?? `${timeMs}-${price}`)}`,
+      side: String(r.side ?? '').toLowerCase() === 'sell' ? 'BUY' : 'SELL',
+      price,
+      qtyOz,
+      timeMs,
+    });
+  }
+  if (out.length === 0) throw new Error('No valid Coinbase trades');
+  return out;
+}
+
+async function fetchOkxTrades(): Promise<RawVenueTrade[]> {
+  const json = (await fetchJsonWithTimeout(
+    'https://www.okx.com/api/v5/market/trades?instId=XAUT-USDT&limit=30',
+    2500,
+  )) as { data?: Array<{ tradeId?: string; px?: string; sz?: string; side?: string; ts?: string }> };
+  const rows = json?.data ?? [];
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error('Empty OKX trades');
+  const out: RawVenueTrade[] = [];
+  for (const r of rows) {
+    const price = Number(r?.px);
+    const qtyOz = Number(r?.sz);
+    const timeMs = Number(r?.ts);
+    if (!Number.isFinite(price) || price <= 500 || !Number.isFinite(qtyOz) || qtyOz <= 0 || !Number.isFinite(timeMs)) continue;
+    out.push({
+      venue: 'OKX',
+      pair: 'XAUT/USDT',
+      id: `okx-${String(r.tradeId ?? `${timeMs}-${price}`)}`,
+      side: String(r.side ?? '').toLowerCase() === 'buy' ? 'BUY' : 'SELL',
+      price,
+      qtyOz,
+      timeMs,
+    });
+  }
+  if (out.length === 0) throw new Error('No valid OKX trades');
+  return out;
+}
+
+async function fetchBybitTrades(): Promise<RawVenueTrade[]> {
+  const json = (await fetchJsonWithTimeout(
+    'https://api.bybit.com/v5/market/recent-trade?category=spot&symbol=XAUTUSDT&limit=30',
+    2500,
+  )) as { result?: { list?: Array<{ execId?: string; price?: string; size?: string; side?: string; time?: string }> } };
+  const rows = json?.result?.list ?? [];
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error('Empty Bybit trades');
+  const out: RawVenueTrade[] = [];
+  for (const r of rows) {
+    const price = Number(r?.price);
+    const qtyOz = Number(r?.size);
+    const timeMs = Number(r?.time);
+    if (!Number.isFinite(price) || price <= 500 || !Number.isFinite(qtyOz) || qtyOz <= 0 || !Number.isFinite(timeMs)) continue;
+    out.push({
+      venue: 'Bybit',
+      pair: 'XAUT/USDT',
+      id: `bb-${String(r.execId ?? `${timeMs}-${price}`)}`,
+      side: String(r.side ?? '').toLowerCase() === 'buy' ? 'BUY' : 'SELL',
+      price,
+      qtyOz,
+      timeMs,
+    });
+  }
+  if (out.length === 0) throw new Error('No valid Bybit trades');
+  return out;
+}
+
+export async function handleTradesRequest(
+  symbolParam: string | null | undefined,
+  apiKeys?: MarketApiKeys,
+): Promise<{ status: number; body: MarketTradesPayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }> {
+  const symbolRaw = String(symbolParam ?? 'XAUUSD').toUpperCase() as SymbolKey;
+  if (!VALID_SYMBOLS.has(symbolRaw)) {
+    return { status: 400, body: { error: 'Unsupported symbol. Use XAUUSD.' }, cacheSeconds: 0 };
+  }
+
+  const cached = tradesCache.get(symbolRaw);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { status: 200, body: cached.data, cacheSeconds: 2 };
+  }
+
+  const existingFlight = inFlightTrades.get(symbolRaw);
+  if (existingFlight) return existingFlight;
+
+  const tdKey = normalizeApiKey(apiKeys?.twelveDataApiKey);
+
+  const flight = (async () => {
+    try {
+      const [spotRes, tdSpotRes, ...tradeResults] = await Promise.allSettled([
+        fetchGoldSpotPrice(),
+        tdKey ? fetchTwelveDataPrice('XAUUSD', tdKey) : Promise.resolve(null),
+        fetchBinanceTrades(),
+        fetchKrakenTrades('PAXGUSD'),
+        fetchCoinbaseTrades(),
+        fetchKrakenTrades('XAUTUSD'),
+        fetchOkxTrades(),
+        fetchBybitTrades(),
+      ]);
+
+      const rawSpot = spotRes.status === 'fulfilled' ? spotRes.value : null;
+      const tdSpot = tdSpotRes.status === 'fulfilled' ? tdSpotRes.value : null;
+      const spotPrice = tdSpot?.price ?? rawSpot?.price ?? null;
+
+      const venueBatches: RawVenueTrade[][] = [];
+      for (const res of tradeResults) {
+        if (res.status === 'fulfilled' && res.value.length > 0) {
+          venueBatches.push(res.value);
+        }
+      }
+      if (venueBatches.length === 0) {
+        throw new Error('All gold exchange trade feeds unreachable');
+      }
+
+      // Compute median venue anchor price when spot price is unavailable
+      const venueMedians = venueBatches
+        .map((batch) => {
+          const sorted = batch.map((t) => t.price).sort((a, b) => a - b);
+          return sorted[Math.floor(sorted.length / 2)];
+        })
+        .filter((p) => Number.isFinite(p) && p > 500)
+        .sort((a, b) => a - b);
+      const anchorPrice =
+        spotPrice ?? (venueMedians.length > 0 ? venueMedians[Math.floor(venueMedians.length / 2)] : null);
+
+      const WHALE_USD_THRESHOLD = 18_000;
+      const WHALE_OZ_THRESHOLD = 5.0;
+
+      const alignedPrints: LiveTradePrint[] = [];
+      const activeVenueSet = new Set<string>();
+      let basisAligned = false;
+
+      for (const batch of venueBatches) {
+        const prices = batch.map((t) => t.price).sort((a, b) => a - b);
+        const venueMed = prices[Math.floor(prices.length / 2)];
+        const canAlign = anchorPrice !== null && Math.abs(anchorPrice - venueMed) / venueMed <= 0.035;
+        if (anchorPrice !== null && !canAlign) continue;
+        const offset = canAlign && anchorPrice !== null ? anchorPrice - venueMed : 0;
+        if (canAlign && spotPrice !== null) basisAligned = true;
+
+        activeVenueSet.add(batch[0].venue);
+        for (const t of batch) {
+          const pAligned = Number((t.price + offset).toFixed(2));
+          if (!Number.isFinite(pAligned) || pAligned <= 0) continue;
+          const usd = Math.round(pAligned * t.qtyOz);
+          alignedPrints.push({
+            id: t.id,
+            venue: t.venue,
+            pair: t.pair,
+            side: t.side,
+            price: pAligned,
+            qtyOz: Number(t.qtyOz.toFixed(3)),
+            usd,
+            timeMs: t.timeMs,
+            isWhale: usd >= WHALE_USD_THRESHOLD || t.qtyOz >= WHALE_OZ_THRESHOLD,
+          });
+        }
+      }
+
+      if (alignedPrints.length === 0) throw new Error('No basis-aligned trades available');
+
+      // Sort newest -> oldest and keep top 120 for flow metrics, top 40 for UI tape
+      alignedPrints.sort((a, b) => b.timeMs - a.timeMs);
+      const windowTrades = alignedPrints.slice(0, 120);
+
+      let buyOz = 0;
+      let sellOz = 0;
+      let buyUsd = 0;
+      let sellUsd = 0;
+      let pvSum = 0;
+      let totalOz = 0;
+      let whaleBuyOz = 0;
+      let whaleSellOz = 0;
+      let largeTradesCount = 0;
+
+      for (const t of windowTrades) {
+        pvSum += t.price * t.qtyOz;
+        totalOz += t.qtyOz;
+        if (t.side === 'BUY') {
+          buyOz += t.qtyOz;
+          buyUsd += t.usd;
+          if (t.isWhale) whaleBuyOz += t.qtyOz;
+        } else {
+          sellOz += t.qtyOz;
+          sellUsd += t.usd;
+          if (t.isWhale) whaleSellOz += t.qtyOz;
+        }
+        if (t.isWhale) largeTradesCount += 1;
+      }
+
+      const deltaOz = buyOz - sellOz;
+      const deltaPct = totalOz > 0 ? Math.round((deltaOz / totalOz) * 100) : 0;
+      const buyAggressionPct = totalOz > 0 ? Math.round((buyOz / totalOz) * 100) : 50;
+      const vwap = totalOz > 0 ? Number((pvSum / totalOz).toFixed(2)) : windowTrades[0].price;
+
+      const oldestMs = windowTrades[windowTrades.length - 1].timeMs;
+      const newestMs = windowTrades[0].timeMs;
+      const spanMin = Math.max(0.25, (newestMs - oldestMs) / 60_000);
+      const tradeVelocityPerMin = Number(Math.min(999, windowTrades.length / spanMin).toFixed(1));
+
+      const whaleTotal = whaleBuyOz + whaleSellOz;
+      const whaleBias: MarketTradesPayload['whaleBias'] =
+        whaleTotal <= 0
+          ? 'NEUTRAL'
+          : whaleBuyOz > whaleSellOz * 1.35
+            ? 'BUY'
+            : whaleSellOz > whaleBuyOz * 1.35
+              ? 'SELL'
+              : 'NEUTRAL';
+
+      const payload: MarketTradesPayload = {
+        symbol: symbolRaw,
+        spotConsensus: spotPrice !== null ? Number(spotPrice.toFixed(2)) : null,
+        venueCount: activeVenueSet.size,
+        venues: Array.from(activeVenueSet),
+        basisAligned,
+        tradeCount: windowTrades.length,
+        buyOz: Number(buyOz.toFixed(2)),
+        sellOz: Number(sellOz.toFixed(2)),
+        buyUsd: Math.round(buyUsd),
+        sellUsd: Math.round(sellUsd),
+        deltaOz: Number(deltaOz.toFixed(2)),
+        deltaPct,
+        buyAggressionPct,
+        vwap,
+        tradeVelocityPerMin,
+        largeTradesCount,
+        whaleBias,
+        trades: windowTrades.slice(0, 40),
+        isLive: true,
+        fetchedAt: new Date().toISOString(),
+      };
+
+      pruneCache(tradesCache, 8);
+      tradesCache.set(symbolRaw, { expiresAt: Date.now() + 1_500, data: payload });
+      return { status: 200, body: payload, cacheSeconds: 2 };
+    } catch {
+      return {
+        status: 503,
+        body: {
+          symbol: symbolRaw,
+          isLive: false,
+          error: 'Exchange gold live trade tape temporarily unavailable',
+        },
+        cacheSeconds: 0,
+      };
+    } finally {
+      inFlightTrades.delete(symbolRaw);
+    }
+  })();
+
+  inFlightTrades.set(symbolRaw, flight);
+  return flight;
+}
+

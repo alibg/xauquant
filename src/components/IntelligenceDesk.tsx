@@ -34,6 +34,7 @@ import type {
   MarketDepthSnapshot,
   MarketRegime,
   MarketSymbol,
+  MarketTapeSnapshot,
   QuantSignal,
 } from '../quant/types';
 import type { UnifiedBrainSummary } from '../quant/unifiedBrain';
@@ -49,6 +50,7 @@ interface IntelligenceDeskProps {
   symbol: MarketSymbol;
   livePrice: number | null;
   depth?: MarketDepthSnapshot | null;
+  tape?: MarketTapeSnapshot | null;
   snapshot: AnalysisSnapshot | null;
   backtest: BacktestResult | null;
   signal: QuantSignal | null;
@@ -155,6 +157,7 @@ export function IntelligenceDesk({
   symbol,
   livePrice,
   depth = null,
+  tape = null,
   snapshot,
   backtest,
   signal,
@@ -183,7 +186,7 @@ export function IntelligenceDesk({
   lang,
 }: IntelligenceDeskProps) {
   const [deskTab, setDeskTab] = useState<DeskTab>('overview');
-  const [depthView, setDepthView] = useState<'ladder' | 'venues'>('ladder');
+  const [depthView, setDepthView] = useState<'ladder' | 'venues' | 'tape'>('ladder');
   const [savedId, setSavedId] = useState<string | null>(null);
   const [intelOpen, setIntelOpen] = useState<{ factors: boolean; regime: boolean; log: boolean; cognitive: boolean }>({
     factors: false,
@@ -716,6 +719,17 @@ export function IntelligenceDesk({
                   >
                     {lang === 'ar' ? 'البورصات' : 'Venues'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setDepthView('tape')}
+                    className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      depthView === 'tape'
+                        ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs'
+                        : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                    }`}
+                  >
+                    {lang === 'ar' ? 'السجل الحي' : 'Tape'}
+                  </button>
                 </div>
               </div>
 
@@ -832,6 +846,87 @@ export function IntelligenceDesk({
                         </div>
                       ))}
                     </div>
+                  ) : depthView === 'tape' ? (
+                    tape && tape.isLive && tape.trades.length > 0 ? (
+                      <div className="flex flex-col gap-2">
+                        <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px] tabular-nums">
+                          <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] py-1.5 px-1">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">{lang === 'ar' ? 'دلتا التنفيذ' : 'Tape Δ'}</div>
+                            <div className={`font-bold ${tape.deltaPct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                              {tape.deltaPct >= 0 ? '+' : ''}{tape.deltaPct}%
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] py-1.5 px-1">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">VWAP</div>
+                            <div className="font-bold text-[var(--agq-gold)]">
+                              {formatPrice(tape.vwap, symbol)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card-soft)] py-1.5 px-1">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">{lang === 'ar' ? 'سرعة / حيتان' : 'Vel / Whale'}</div>
+                            <div className="font-bold text-[var(--agq-ink)]">
+                              {tape.tradeVelocityPerMin.toFixed(0)}/m · {tape.largeTradesCount}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-surface)]">
+                          <div className="h-full bg-[var(--agq-bull)] transition-all" style={{ width: `${tape.buyAggressionPct}%` }} />
+                          <div className="h-full bg-[var(--agq-bear)] transition-all" style={{ width: `${100 - tape.buyAggressionPct}%` }} />
+                        </div>
+
+                        <div className="max-h-56 overflow-y-auto overflow-x-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
+                          <table dir="ltr" className="w-full border-collapse font-mono text-[10px] tabular-nums">
+                            <thead className="sticky top-0 bg-[var(--agq-card-soft)]">
+                              <tr className="border-b border-[var(--agq-border)] text-[9px] text-[var(--agq-subtle)]">
+                                <th className="px-2 py-1.5 text-left font-medium">TIME</th>
+                                <th className="px-1.5 py-1.5 text-left font-medium">VENUE</th>
+                                <th className="px-1.5 py-1.5 text-right font-medium">PRICE</th>
+                                <th className="px-2 py-1.5 text-right font-medium">OZ</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tape.trades.slice(0, 24).map((tr) => {
+                                const timeStr = new Date(tr.timeMs).toLocaleTimeString('en-GB', {
+                                  hour12: false,
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  second: '2-digit',
+                                });
+                                return (
+                                  <tr
+                                    key={tr.id}
+                                    className={`border-b border-[var(--agq-border)]/40 last:border-b-0 ${
+                                      tr.isWhale
+                                        ? tr.side === 'BUY'
+                                          ? 'bg-[var(--agq-bull-soft)]/70'
+                                          : 'bg-[var(--agq-bear-soft)]/70'
+                                        : ''
+                                    }`}
+                                  >
+                                    <td className="px-2 py-1 text-left text-[var(--agq-subtle)]">{timeStr}</td>
+                                    <td className="px-1.5 py-1 text-left text-[var(--agq-muted)]">
+                                      {tr.venue}
+                                      {tr.isWhale && (
+                                        <span className="ms-1 font-bold text-[var(--agq-gold)]">●</span>
+                                      )}
+                                    </td>
+                                    <td className={`px-1.5 py-1 text-right font-semibold ${tr.side === 'BUY' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                                      {tr.price.toFixed(2)}
+                                    </td>
+                                    <td className="px-2 py-1 text-right text-[var(--agq-ink)]">
+                                      {tr.qtyOz.toFixed(2)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-24 animate-pulse rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50" />
+                    )
                   ) : (
                     <div className="overflow-x-auto rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
                       <table dir="ltr" className="w-full border-collapse font-mono text-[10px] tabular-nums">
@@ -1082,6 +1177,20 @@ export function IntelligenceDesk({
                         }
                       >
                         {lang === 'ar' ? unifiedBrain.depthNoteAr : unifiedBrain.depthNoteEn}
+                      </div>
+                      <div
+                        className={
+                          unifiedBrain.tapeBias === 'ALIGNED' || unifiedBrain.tapeBias === 'ABSORPTION_SUPPORT'
+                            ? 'text-[var(--agq-bull)] font-medium'
+                            : unifiedBrain.tapeBias === 'OPPOSING'
+                              ? 'text-[var(--agq-bear)] font-medium'
+                              : ''
+                        }
+                      >
+                        {lang === 'ar' ? unifiedBrain.tapeNoteAr : unifiedBrain.tapeNoteEn}
+                      </div>
+                      <div className="text-[var(--agq-gold)]">
+                        {lang === 'ar' ? unifiedBrain.strategyAdaptNoteAr : unifiedBrain.strategyAdaptNoteEn}
                       </div>
                       <div className="flex justify-between font-mono text-[10px] pt-1 border-t border-[var(--agq-border)]">
                         <span>{lang === 'ar' ? 'حرارة المحفظة المفتوحة' : 'Open Portfolio Heat'}</span>

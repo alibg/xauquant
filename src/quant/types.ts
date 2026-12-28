@@ -501,3 +501,39 @@ export interface MarketDepthSnapshot {
   isLive: boolean;
   fetchedAt: string;
 }
+
+export interface LiveTradePrint {
+  id: string;
+  venue: string;
+  pair: string;
+  side: 'BUY' | 'SELL';
+  price: number;
+  qtyOz: number;
+  usd: number;
+  timeMs: number;
+  isWhale: boolean;
+}
+
+export interface MarketTapeSnapshot {
+  symbol: MarketSymbol;
+  spotConsensus: number | null;
+  venueCount: number;
+  venues: string[];
+  basisAligned: boolean;
+  tradeCount: number;
+  buyOz: number;
+  sellOz: number;
+  buyUsd: number;
+  sellUsd: number;
+  deltaOz: number;
+  deltaPct: number;
+  buyAggressionPct: number;
+  vwap: number;
+  tradeVelocityPerMin: number;
+  largeTradesCount: number;
+  whaleBias: 'BUY' | 'SELL' | 'NEUTRAL';
+  trades: LiveTradePrint[];
+  isLive: boolean;
+  fetchedAt: string;
+}
+

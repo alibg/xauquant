@@ -12,6 +12,7 @@ import type {
   JournalEntry,
   MarketDepthSnapshot,
   MarketSymbol,
+  MarketTapeSnapshot,
   QuantSignal,
   RadarOpportunity,
   SessionEdgeRow,
@@ -48,6 +49,12 @@ export interface UnifiedBrainSummary {
   depthBias: 'ALIGNED' | 'OPPOSING' | 'NEUTRAL';
   depthNoteAr: string;
   depthNoteEn: string;
+  tapeBias: 'ALIGNED' | 'OPPOSING' | 'ABSORPTION_SUPPORT' | 'NEUTRAL';
+  tapeNoteAr: string;
+  tapeNoteEn: string;
+  strategyAdaptNoteAr: string;
+  strategyAdaptNoteEn: string;
+  strategyAdaptScale: number;
   exitGuard: LiveExitGuard | null;
   workspace: GlobalWorkspaceState | null;
 }
@@ -200,9 +207,10 @@ export function evaluateUnifiedBrain(params: {
   radarItems: RadarOpportunity[];
   sessionRows?: SessionEdgeRow[];
   depth?: MarketDepthSnapshot | null;
+  tape?: MarketTapeSnapshot | null;
   backtestTrades?: BacktestTrade[];
 }): UnifiedBrainSummary {
-  const { snapshot, signal, livePrice, settings, journal, sessionRows, depth, backtestTrades = [] } = params;
+  const { snapshot, signal, livePrice, settings, journal, sessionRows, depth, tape = null, backtestTrades = [] } = params;
 
   // 1. Portfolio Heat from OPEN or active PLANNED journal positions
   const activeEntries = journal.filter((j) => j.status === 'OPEN' || j.status === 'PLANNED');
@@ -272,6 +280,107 @@ export function evaluateUnifiedBrain(params: {
     }
   }
 
+  // 3c. Live Multi-Exchange Trade Tape (Time & Sales) + L2 Order Book Absorption
+  let tapeBias: UnifiedBrainSummary['tapeBias'] = 'NEUTRAL';
+  let tapeScale = 1.0;
+  let tapeNoteAr = 'سجل التنفيذ الحي: جارٍ تجميع الصفقات الفعلية من البورصات.';
+  let tapeNoteEn = 'Live Trade Tape: connecting real executed prints.';
+
+  if (tape && tape.isLive && tape.tradeCount > 0) {
+    const dSign = tape.deltaPct >= 0 ? '+' : '';
+    const whaleTagAr =
+      tape.whaleBias === 'BUY' ? ' · حيتان شراء' : tape.whaleBias === 'SELL' ? ' · حيتان بيع' : '';
+    const whaleTagEn =
+      tape.whaleBias === 'BUY' ? ' · Whale BUY' : tape.whaleBias === 'SELL' ? ' · Whale SELL' : '';
+
+    if (!signal) {
+      tapeNoteAr = `سجل ${tape.venueCount} بورصات (${tape.tradeCount} صفقة · دلتا ${dSign}${tape.deltaPct}% · VWAP $${tape.vwap.toFixed(2)}${whaleTagAr}).`;
+      tapeNoteEn = `${tape.venueCount}-venue tape (${tape.tradeCount} prints · Δ ${dSign}${tape.deltaPct}% · VWAP $${tape.vwap.toFixed(2)}${whaleTagEn}).`;
+    } else {
+      const isLong = signal.direction === 'BOTTOM_LONG';
+      const aggressiveBuy = tape.deltaPct >= 14 || tape.whaleBias === 'BUY';
+      const aggressiveSell = tape.deltaPct <= -14 || tape.whaleBias === 'SELL';
+      const bookStrongBid = Boolean(depth?.isLive && depth.imbalance >= 0.12);
+      const bookStrongAsk = Boolean(depth?.isLive && depth.imbalance <= -0.12);
+
+      // Absorption: aggressive market orders hit the resting wall without breaking through
+      if (isLong && aggressiveSell && bookStrongBid) {
+        tapeBias = 'ABSORPTION_SUPPORT';
+        tapeScale = 1.06;
+        tapeNoteAr = `امتصاص مؤسساتي شرائي: بيع سوقي (${dSign}${tape.deltaPct}%) يُمتَص داخل جدار شراء حي${whaleTagAr}.`;
+        tapeNoteEn = `Bullish absorption: aggressive sells (${dSign}${tape.deltaPct}%) absorbed into resting bid wall${whaleTagEn}.`;
+      } else if (!isLong && aggressiveBuy && bookStrongAsk) {
+        tapeBias = 'ABSORPTION_SUPPORT';
+        tapeScale = 1.06;
+        tapeNoteAr = `امتصاص مؤسساتي بيعي: شراء سوقي (${dSign}${tape.deltaPct}%) يُمتَص داخل جدار بيع حي${whaleTagAr}.`;
+        tapeNoteEn = `Bearish absorption: aggressive buys (${dSign}${tape.deltaPct}%) absorbed into resting ask wall${whaleTagEn}.`;
+      } else if ((isLong && aggressiveBuy) || (!isLong && aggressiveSell)) {
+        tapeBias = 'ALIGNED';
+        tapeScale = 1.05;
+        tapeNoteAr = `تدفق التنفيذ الحي داعم للاتجاه (دلتا ${dSign}${tape.deltaPct}% · ${tape.tradeVelocityPerMin.toFixed(0)} صفقة/د${whaleTagAr}).`;
+        tapeNoteEn = `Live tape flow aligned (Δ ${dSign}${tape.deltaPct}% · ${tape.tradeVelocityPerMin.toFixed(0)}/min${whaleTagEn}).`;
+      } else if ((isLong && aggressiveSell) || (!isLong && aggressiveBuy)) {
+        tapeBias = 'OPPOSING';
+        tapeScale = 0.88;
+        tapeNoteAr = `تحذير سجل التنفيذ: تدفق سوقي معاكس (دلتا ${dSign}${tape.deltaPct}%${whaleTagAr}) — تخفيف الحجم.`;
+        tapeNoteEn = `Live tape warning: opposing aggressive flow (Δ ${dSign}${tape.deltaPct}%${whaleTagEn}) — damped.`;
+      } else {
+        tapeNoteAr = `سجل ${tape.venueCount} بورصات متوازن (دلتا ${dSign}${tape.deltaPct}% · VWAP $${tape.vwap.toFixed(2)}).`;
+        tapeNoteEn = `${tape.venueCount}-venue tape balanced (Δ ${dSign}${tape.deltaPct}% · VWAP $${tape.vwap.toFixed(2)}).`;
+      }
+    }
+  }
+
+  // 3d. Real Journal Strategy Adaptation (adapts directly to user's closed Firebase/local trades)
+  const closedJournal = journal.filter(
+    (j) =>
+      (j.status === 'WIN' || j.status === 'LOSS' || j.status === 'BREAKEVEN') &&
+      typeof j.realizedR === 'number' &&
+      Number.isFinite(j.realizedR),
+  );
+  let strategyAdaptScale = 1.0;
+  let strategyAdaptNoteAr = 'التكيّف مع سجلك الشخصي: سجّل 3 صفقات مغلقة على الأقل لتفعيل المعايرة التلقائية.';
+  let strategyAdaptNoteEn = 'Journal adaptation: log at least 3 closed trades to enable automatic calibration.';
+
+  if (closedJournal.length >= 3) {
+    const recent = [...closedJournal]
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, 12);
+    const avgR = recent.reduce((acc, j) => acc + (j.realizedR ?? 0), 0) / recent.length;
+    const wins = recent.filter((j) => (j.realizedR ?? 0) > 0).length;
+    const wrPct = Math.round((wins / recent.length) * 100);
+
+    // Direction-specific shrinkage adaptation when signal active
+    let dirAdj = 0;
+    if (signal) {
+      const sameDir = recent.filter((j) => j.direction === signal.direction);
+      if (sameDir.length >= 2) {
+        const dirAvg = sameDir.reduce((acc, j) => acc + (j.realizedR ?? 0), 0) / sameDir.length;
+        const shrink = sameDir.length / (sameDir.length + 4);
+        dirAdj = (dirAvg - avgR) * shrink * 0.14;
+      }
+    }
+
+    // Streak damping on consecutive losses (protects capital during strategy drawdown)
+    let lossStreak = 0;
+    for (const j of recent) {
+      if ((j.realizedR ?? 0) < 0) lossStreak += 1;
+      else break;
+    }
+    const streakAdj = lossStreak >= 3 ? -0.18 : lossStreak === 2 ? -0.09 : 0;
+
+    const rawScale = 1 + Math.max(-0.14, Math.min(0.14, avgR * 0.12)) + dirAdj + streakAdj;
+    strategyAdaptScale = Number(Math.max(0.72, Math.min(1.16, rawScale)).toFixed(2));
+    strategyAdaptNoteAr =
+      lossStreak >= 2
+        ? `تكيّف وقائي (${recent.length} صفقات · ${wrPct}% نجاح · ${lossStreak} خسائر متتالية) — تخفيض إلى ${strategyAdaptScale.toFixed(2)}×.`
+        : `تكيّف فعلي مع سجلك (${recent.length} صفقات · ${wrPct}% نجاح · متوسط ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)}R) ← ${strategyAdaptScale.toFixed(2)}×.`;
+    strategyAdaptNoteEn =
+      lossStreak >= 2
+        ? `Protective adaptation (${recent.length} trades · ${wrPct}% WR · ${lossStreak} loss streak) → ${strategyAdaptScale.toFixed(2)}×.`
+        : `Adapted to your journal (${recent.length} trades · ${wrPct}% WR · ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)}R) → ${strategyAdaptScale.toFixed(2)}×.`;
+  }
+
   // 4. Cognitive Architecture (BOCPD + Predictive Coding + Causal Gate + Active Inference + Global Workspace)
   let workspace: GlobalWorkspaceState | null = null;
   if (snapshot && snapshot.candles.length > 0) {
@@ -301,12 +410,13 @@ export function evaluateUnifiedBrain(params: {
       policy,
       causal,
       depthBias,
+      tapeBias,
     });
   }
 
   // 5. Unified Position Sizing Multiplier
   let mult = signal?.ifca?.sizeMultiplier ?? 1.0;
-  mult *= sessionScale * depthScale;
+  mult *= sessionScale * depthScale * tapeScale * strategyAdaptScale;
   if (workspace) {
     mult *= workspace.cognitiveSizeScale === 0 ? 0 : workspace.cognitiveSizeScale;
   }
@@ -340,6 +450,12 @@ export function evaluateUnifiedBrain(params: {
     depthBias,
     depthNoteAr,
     depthNoteEn,
+    tapeBias,
+    tapeNoteAr,
+    tapeNoteEn,
+    strategyAdaptNoteAr,
+    strategyAdaptNoteEn,
+    strategyAdaptScale,
     exitGuard,
     workspace,
   };

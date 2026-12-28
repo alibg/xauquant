@@ -1,4 +1,4 @@
-import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest } from './shared/marketApi.ts';
+import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest, handleTradesRequest } from './shared/marketApi.ts';
 
 interface WorkerEnv {
   TWELVEDATA_API_KEY?: string;
@@ -54,6 +54,21 @@ export default {
 
       if (url.pathname === '/api/market/depth') {
         const result = await handleDepthRequest(url.searchParams.get('symbol'), {
+          twelveDataApiKey: env.TWELVEDATA_API_KEY,
+        });
+        return Response.json(result.body, {
+          status: result.status,
+          headers: {
+            'Cache-Control': result.cacheSeconds > 0
+              ? `public, max-age=${result.cacheSeconds}, s-maxage=${result.cacheSeconds}`
+              : 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+
+      if (url.pathname === '/api/market/trades') {
+        const result = await handleTradesRequest(url.searchParams.get('symbol'), {
           twelveDataApiKey: env.TWELVEDATA_API_KEY,
         });
         return Response.json(result.body, {

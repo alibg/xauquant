@@ -139,6 +139,7 @@ export default function App() {
     liveTick,
     livePriceOverride,
     depth,
+    tape,
     resetLiveTick,
     setDatasetIsFallback,
   } = useLiveMarketFeed({
@@ -851,6 +852,7 @@ export default function App() {
         radarItems,
         sessionRows: ifcaComparison?.sessionBreakdown,
         depth,
+        tape,
         backtestTrades,
       }),
     [
@@ -863,6 +865,7 @@ export default function App() {
       radarItems,
       ifcaComparison,
       depth,
+      tape,
       backtestTrades,
     ],
   );
@@ -874,6 +877,7 @@ export default function App() {
       symbol={symbol}
       livePrice={livePrice}
       depth={depth}
+      tape={tape}
       snapshot={displaySnapshot}
       backtest={backtest}
       signal={selectedSignal}

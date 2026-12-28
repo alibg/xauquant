@@ -22,7 +22,8 @@ export type WorkspaceModuleKey =
   | 'ACTIVE_INF'
   | 'CAUSAL'
   | 'IFCA'
-  | 'DEPTH';
+  | 'DEPTH'
+  | 'TAPE';
 
 export interface WorkspaceAttentionItem {
   key: WorkspaceModuleKey;
@@ -59,6 +60,7 @@ const LABELS: Record<WorkspaceModuleKey, { ar: string; en: string }> = {
   CAUSAL: { ar: 'البوابة السببية', en: 'Causal Gate' },
   IFCA: { ar: 'المحكمة التنافسية', en: 'IFCA Court' },
   DEPTH: { ar: 'عمق السيولة', en: 'L2 Liquidity' },
+  TAPE: { ar: 'سجل التنفيذ الحي', en: 'Live Tape Flow' },
 };
 
 export function coordinateGlobalWorkspace(params: {
@@ -68,8 +70,9 @@ export function coordinateGlobalWorkspace(params: {
   policy: ActiveInferencePolicySummary;
   causal: CausalGateSummary;
   depthBias: 'ALIGNED' | 'OPPOSING' | 'NEUTRAL';
+  tapeBias?: 'ALIGNED' | 'OPPOSING' | 'ABSORPTION_SUPPORT' | 'NEUTRAL';
 }): GlobalWorkspaceState {
-  const { signal, predictive, bocpd, policy, causal, depthBias } = params;
+  const { signal, predictive, bocpd, policy, causal, depthBias, tapeBias = 'NEUTRAL' } = params;
 
   const ifcaVerdict = signal?.ifca?.verdict ?? null;
   const ifcaAlert = ifcaVerdict === 'SCAR_VETO' || ifcaVerdict === 'DEFENDER_SURVIVES';
@@ -127,6 +130,23 @@ export function coordinateGlobalWorkspace(params: {
       salience: depthBias === 'OPPOSING' ? 1.65 : depthBias === 'ALIGNED' ? 1.15 : 0.45,
       stance: depthBias === 'OPPOSING' ? 'ALERT' : depthBias === 'ALIGNED' ? 'SUPPORT' : 'CAUTION',
     },
+    {
+      key: 'TAPE',
+      salience:
+        tapeBias === 'OPPOSING'
+          ? 1.8
+          : tapeBias === 'ABSORPTION_SUPPORT'
+            ? 1.55
+            : tapeBias === 'ALIGNED'
+              ? 1.2
+              : 0.42,
+      stance:
+        tapeBias === 'OPPOSING'
+          ? 'ALERT'
+          : tapeBias === 'ALIGNED' || tapeBias === 'ABSORPTION_SUPPORT'
+            ? 'SUPPORT'
+            : 'CAUTION',
+    },
   ];
 
   // Softmax competition across the Global Workspace bottleneck
@@ -178,6 +198,10 @@ export function coordinateGlobalWorkspace(params: {
   if (depthBias === 'OPPOSING') {
     igniteReasonsAr.push('ضغط عمق سيولة معاكس');
     igniteReasonsEn.push('opposing L2 depth');
+  }
+  if (tapeBias === 'OPPOSING') {
+    igniteReasonsAr.push('تدفق تنفيذ حي معاكس');
+    igniteReasonsEn.push('opposing live tape flow');
   }
 
   const mode: GlobalWorkspaceState['mode'] =
