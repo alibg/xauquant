@@ -1,7 +1,6 @@
 import { Minimize2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from './components/AppHeader';
-import { BacktestView } from './components/BacktestView';
 import { ChartRadarOverlay } from './components/ChartRadarOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IntelligenceDesk } from './components/IntelligenceDesk';
@@ -23,12 +22,10 @@ import { runAnalysisAndBacktest } from './quant/engine';
 import { playSniperTone } from './quant/format';
 import { annotateSnapshotWithIfca, runIfcaComparison } from './quant/ifcaEngine';
 import { buildMTFContext, getHigherTimeframes, summarizeHigherTimeframe } from './quant/mtf';
-import { runInSampleOptimizer } from './quant/optimizer';
 import { resolveSignalOutcome } from './quant/tradeMap';
 import { evaluateUnifiedBrain } from './quant/unifiedBrain';
 import type {
   ActiveTab,
-  BacktestResult,
   BacktestTrade,
   Candle,
   EngineMode,
@@ -38,7 +35,6 @@ import type {
   MarketDataset,
   MarketSymbol,
   MTFContext,
-  OptimizerCandidate,
   QuantSignal,
   RadarOpportunity,
   Timeframe,
@@ -100,8 +96,6 @@ export default function App() {
 
   const [mtfContext, setMtfContext] = useState<MTFContext | null>(null);
   const [htfCandles, setHtfCandles] = useState<Partial<Record<Timeframe, Candle[]>>>({});
-  const [optimizerResults, setOptimizerResults] = useState<OptimizerCandidate[]>([]);
-  const [optimizing, setOptimizing] = useState<boolean>(false);
 
   const [dataset, setDataset] = useState<MarketDataset | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -134,10 +128,6 @@ export default function App() {
   const [migratingLocal, setMigratingLocal] = useState<boolean>(false);
 
   const journal = cloudUid ? cloudJournal : localJournal;
-
-  const [savedReports, setSavedReports] = useState<BacktestResult[]>(() =>
-    readJsonStorage<BacktestResult[]>(STORAGE_KEYS.reports, []),
-  );
 
   const fetchSeqRef = useRef<number>(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
@@ -282,10 +272,6 @@ export default function App() {
   }, [cloudUid]);
 
   useEffect(() => {
-    writeJsonStorage(STORAGE_KEYS.reports, savedReports);
-  }, [savedReports]);
-
-  useEffect(() => {
     writeJsonStorage(STORAGE_KEYS.settings, settingsBySymbol);
   }, [settingsBySymbol]);
 
@@ -295,8 +281,6 @@ export default function App() {
       try {
         if (e.key === STORAGE_KEYS.journal) {
           setLocalJournal(JSON.parse(e.newValue) as JournalEntry[]);
-        } else if (e.key === STORAGE_KEYS.reports) {
-          setSavedReports(JSON.parse(e.newValue) as BacktestResult[]);
         } else if (e.key === STORAGE_KEYS.settings) {
           setSettingsBySymbol(
             hydrateSettingsMap(
@@ -311,10 +295,6 @@ export default function App() {
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
-
-  useEffect(() => {
-    setOptimizerResults((prev) => (prev.length === 0 ? prev : []));
-  }, [symbol, interval]);
 
   const updateSettings = useCallback(
     (patch: Partial<EngineSettings>) => {
@@ -682,19 +662,6 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [tab, symbol, interval, lookbackBars, fetchMarketData, runRadarScan]);
 
-  const handleRunOptimizer = useCallback(() => {
-    if (!dataset || dataset.candles.length < 120) return;
-    setOptimizing(true);
-    window.setTimeout(() => {
-      try {
-        const res = runInSampleOptimizer(symbol, interval, dataset.candles, currentSettings, mtfContext, htfCandles);
-        setOptimizerResults(res);
-      } finally {
-        setOptimizing(false);
-      }
-    }, 30);
-  }, [dataset, symbol, interval, currentSettings, mtfContext, htfCandles]);
-
   const handleOpenFromRadar = (sym: MarketSymbol, iv: Timeframe, sigTime: number) => {
     setSymbol(sym);
     setInterval(iv);
@@ -1052,39 +1019,6 @@ export default function App() {
               {renderIntelligenceDesk(false)}
             </div>
           </div>
-        )}
-
-        {tab === 'backtest' && (
-          <BacktestView
-            symbol={symbol}
-            interval={interval}
-            lookbackBars={lookbackBars}
-            onChangeLookback={setLookbackBars}
-            onChangeSymbol={setSymbol}
-            onChangeInterval={setInterval}
-            settings={currentSettings}
-            onUpdateSettings={updateSettings}
-            snapshot={snapshot}
-            result={backtest}
-            savedReports={savedReports}
-            optimizerResults={optimizerResults}
-            optimizing={optimizing}
-            onRunOptimizer={handleRunOptimizer}
-            onApplyCandidate={(c) =>
-              updateSettings({
-                minPosterior: c.minPosterior,
-                atrStopBuffer: c.atrStopBuffer,
-                targetTp: c.targetTp,
-              })
-            }
-            onSaveReport={(rep) => setSavedReports((prev) => [rep, ...prev])}
-            onDeleteReport={(id) => setSavedReports((prev) => prev.filter((r) => r.id !== id))}
-            onRunRefresh={() => void fetchMarketData(symbol, interval, lookbackBars, true)}
-            journal={journal}
-            loading={loading}
-            t={t}
-            lang={lang}
-          />
         )}
 
         {tab === 'journal' && (

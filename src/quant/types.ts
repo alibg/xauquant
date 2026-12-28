@@ -1,7 +1,7 @@
 export type MarketSymbol = 'XAUUSD';
 export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 export type Language = 'ar' | 'en';
-export type ActiveTab = 'terminal' | 'backtest' | 'journal';
+export type ActiveTab = 'terminal' | 'journal';
 
 export interface Candle {
   time: number; // Unix timestamp in seconds (UTC)

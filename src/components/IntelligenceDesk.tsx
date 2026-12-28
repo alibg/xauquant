@@ -323,7 +323,6 @@ export function IntelligenceDesk({
 
   const appNavItems: Array<{ key: ActiveTab; label: string; icon: typeof TrendingUp }> = [
     { key: 'terminal', label: t.navTerminal, icon: TrendingUp },
-    { key: 'backtest', label: t.navBacktest, icon: BarChart3 },
     { key: 'journal', label: t.navJournal, icon: BookOpen },
   ];
 
@@ -436,7 +435,7 @@ export function IntelligenceDesk({
         {/* Navigation Section: Floating App Switcher Capsule + Elevated Sub-Tab Rail */}
         <div className="flex flex-col gap-2 border-y border-[var(--agq-border)] bg-[var(--agq-surface)]/55 px-3 py-2.5">
           {/* App Pages Capsule */}
-          <div className="grid grid-cols-3 gap-1 rounded-2xl border border-[var(--agq-border)] bg-[var(--agq-bg)]/85 p-1">
+          <div className="grid grid-cols-2 gap-1 rounded-2xl border border-[var(--agq-border)] bg-[var(--agq-bg)]/85 p-1">
             {appNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.key;
@@ -1460,13 +1459,6 @@ export function IntelligenceDesk({
             ) : (
               <p className="py-6 text-center text-[var(--agq-muted)]">—</p>
             )}
-            <button
-              type="button"
-              onClick={() => onNavigateTab('backtest')}
-              className="w-full rounded-xl bg-[var(--agq-gold)] px-4 py-2.5 text-xs font-bold text-white cursor-pointer hover:opacity-90"
-            >
-              {lang === 'ar' ? 'فتح مختبر الباكتيست الكامل' : 'Open Full Backtest Lab'}
-            </button>
           </div>
         )}
 

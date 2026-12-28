@@ -1,5 +1,4 @@
 import {
-  BarChart3,
   BookOpen,
   ChevronDown,
   Maximize2,
@@ -108,7 +107,6 @@ export function AppHeader({
 
   const navItems: Array<{ key: ActiveTab; label: string; icon: typeof TrendingUp }> = [
     { key: 'terminal', label: t.navTerminal, icon: TrendingUp },
-    { key: 'backtest', label: t.navBacktest, icon: BarChart3 },
     { key: 'journal', label: t.navJournal, icon: BookOpen },
   ];
 
