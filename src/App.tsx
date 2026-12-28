@@ -138,7 +138,7 @@ export default function App() {
   );
   const [tab, setTab] = useState<ActiveTab>('terminal');
   const [symbol, setSymbol] = useState<MarketSymbol>('XAUUSD');
-  const [interval, setInterval] = useState<Timeframe>('1h');
+  const [interval, setInterval] = useState<Timeframe>('15m');
   const [deskOpen, setDeskOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false,
   );
