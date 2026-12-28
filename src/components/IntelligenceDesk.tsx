@@ -1378,6 +1378,92 @@ export function IntelligenceDesk({
                     </div>
                   )}
 
+                  {/* Cross-Scale Stochastic Physics & Macro <-> Micro Resonance */}
+                  {(signal.crossScale ?? snapshot?.crossScaleLatest) && (() => {
+                    const cs = (signal.crossScale ?? snapshot?.crossScaleLatest)!;
+                    const modeText =
+                      cs.mode === 'MACRO_TO_MICRO'
+                        ? isAr
+                          ? 'كلي ← قناص'
+                          : 'Macro → Micro'
+                        : cs.mode === 'MICRO_TO_MACRO'
+                          ? isAr
+                            ? 'مايكرو ← كلي'
+                            : 'Micro → Macro'
+                          : isAr
+                            ? 'متوازن'
+                            : 'Balanced';
+                    const modeTone =
+                      cs.mode === 'BALANCED'
+                        ? 'text-[var(--agq-muted)]'
+                        : 'text-[var(--agq-bull)]';
+                    return (
+                      <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/30 p-3.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[var(--agq-ink)]">
+                            {isAr ? 'فيزياء الرنين متعدد الأطر' : 'Cross-Scale Physics'}
+                          </span>
+                          <span className={`font-mono text-[10px] font-bold ${modeTone}`}>
+                            {modeText} · {cs.crossScaleScore >= 0 ? '+' : ''}
+                            {cs.crossScaleScore}
+                          </span>
+                        </div>
+
+                        <div
+                          dir="ltr"
+                          className="mt-2.5 grid grid-cols-4 divide-x divide-[var(--agq-border)] overflow-hidden rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)]/70 text-center font-mono tabular-nums"
+                        >
+                          <div className="px-1 py-1.5">
+                            <div className="text-[8.5px] text-[var(--agq-subtle)]">Hurst H</div>
+                            <div
+                              className={`text-[11px] font-bold ${
+                                cs.hurst < 0.48
+                                  ? 'text-[var(--agq-bull)]'
+                                  : cs.hurst > 0.58
+                                    ? 'text-[var(--agq-bear)]'
+                                    : 'text-[var(--agq-ink)]'
+                              }`}
+                            >
+                              {cs.hurst.toFixed(2)}
+                            </div>
+                          </div>
+                          <div className="px-1 py-1.5">
+                            <div className="text-[8.5px] text-[var(--agq-subtle)]">OU Z / τ</div>
+                            <div className="text-[11px] font-bold text-[var(--agq-gold)]">
+                              {cs.ouZScore >= 0 ? '+' : ''}
+                              {cs.ouZScore.toFixed(1)}
+                              <span className="text-[9px] text-[var(--agq-subtle)]">
+                                /{cs.ouHalfLife.toFixed(0)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="px-1 py-1.5">
+                            <div className="text-[8.5px] text-[var(--agq-subtle)]">Hawkes</div>
+                            <div
+                              className={`text-[11px] font-bold ${
+                                cs.hawkesExhaustion >= 0.45
+                                  ? 'text-[var(--agq-bull)]'
+                                  : 'text-[var(--agq-ink)]'
+                              }`}
+                            >
+                              {Math.round(cs.hawkesExhaustion * 100)}%
+                            </div>
+                          </div>
+                          <div className="px-1 py-1.5">
+                            <div className="text-[8.5px] text-[var(--agq-subtle)]">VPIN</div>
+                            <div className="text-[11px] font-bold text-[var(--agq-ink)]">
+                              {Math.round(cs.vpin * 100)}%
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--agq-muted)]">
+                          {isAr ? cs.summaryAr : cs.summaryEn}
+                        </p>
+                      </div>
+                    );
+                  })()}
+
                   {/* Unified Exit & Risk Guard */}
                   {unifiedBrain && (
                     <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/30 p-3.5 text-[11px]">
@@ -1447,6 +1533,17 @@ export function IntelligenceDesk({
                         </div>
                         <div className="font-medium text-[var(--agq-gold)]">
                           {isAr ? unifiedBrain.strategyAdaptNoteAr : unifiedBrain.strategyAdaptNoteEn}
+                        </div>
+                        <div
+                          className={
+                            unifiedBrain.crossScaleScale > 1.02
+                              ? 'font-medium text-[var(--agq-bull)]'
+                              : unifiedBrain.crossScaleScale < 0.95
+                                ? 'font-medium text-[var(--agq-bear)]'
+                                : 'text-[var(--agq-muted)]'
+                          }
+                        >
+                          {isAr ? unifiedBrain.crossScaleNoteAr : unifiedBrain.crossScaleNoteEn}
                         </div>
                       </div>
 

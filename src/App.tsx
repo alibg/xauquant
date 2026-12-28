@@ -26,7 +26,12 @@ import {
 } from './quant/autoJournal';
 import { playSniperTone } from './quant/format';
 import { annotateSnapshotWithIfca, runIfcaComparison } from './quant/ifcaEngine';
-import { buildMTFContext, getHigherTimeframes, summarizeHigherTimeframe } from './quant/mtf';
+import {
+  buildMTFContext,
+  getCrossScaleFetchTimeframes,
+  getHigherTimeframes,
+  summarizeHigherTimeframe,
+} from './quant/mtf';
 import { resolveSignalOutcome } from './quant/tradeMap';
 import { evaluateUnifiedBrain } from './quant/unifiedBrain';
 import type {
@@ -351,7 +356,8 @@ export default function App() {
 
       const primaryKey = `${sym}:${iv}:${limit}`;
       const htfList = getHigherTimeframes(iv);
-      const htfLimit = Math.min(480, Math.max(260, Math.ceil(limit * 0.45)));
+      const crossList = getCrossScaleFetchTimeframes(iv);
+      const htfLimit = Math.min(480, Math.max(320, Math.ceil(limit * 0.6)));
       const freshPrimaryMs = iv === '1m' ? 12_000 : iv === '5m' ? 18_000 : 28_000;
       const freshHtfMs = 45_000;
       const now = Date.now();
@@ -361,18 +367,21 @@ export default function App() {
         htfFetched: Array<{ htf: Timeframe; data: MarketDataset | null }>,
       ) => {
         const htfMap: Partial<Record<Timeframe, Candle[]>> = {};
-        const summaries = htfList.map((htf) => {
-          const fetchedItem = htfFetched.find((x) => x.htf === htf)?.data ?? null;
+        for (const tf of crossList) {
+          const fetchedItem = htfFetched.find((x) => x.htf === tf)?.data ?? null;
           if (fetchedItem?.candles?.length && !fetchedItem.isFallback) {
-            clientHtfCacheRef.current.set(`${sym}:${htf}`, { candles: fetchedItem.candles, cachedAt: Date.now() });
+            clientHtfCacheRef.current.set(`${sym}:${tf}`, {
+              candles: fetchedItem.candles,
+              cachedAt: Date.now(),
+            });
           }
-          const cachedHtf = clientHtfCacheRef.current.get(`${sym}:${htf}`)?.candles;
+          const cachedTf = clientHtfCacheRef.current.get(`${sym}:${tf}`)?.candles;
           const useFetched =
             Boolean(fetchedItem?.candles?.length) && (primaryData.isFallback || !fetchedItem?.isFallback);
-          const htfBars = useFetched && fetchedItem ? fetchedItem.candles : (cachedHtf ?? []);
-          if (htfBars.length > 0) htfMap[htf] = htfBars;
-          return summarizeHigherTimeframe(htf, htfBars);
-        });
+          const tfBars = useFetched && fetchedItem ? fetchedItem.candles : (cachedTf ?? []);
+          if (tfBars.length > 0) htfMap[tf] = tfBars;
+        }
+        const summaries = htfList.map((htf) => summarizeHigherTimeframe(htf, htfMap[htf] ?? []));
         setHtfCandles(htfMap);
         setMtfContext(buildMTFContext(summaries));
       };
@@ -400,7 +409,7 @@ export default function App() {
       }
 
       try {
-        const htfNeedFetch = htfList.filter((htf) => {
+        const htfNeedFetch = crossList.filter((htf) => {
           const hit = clientHtfCacheRef.current.get(`${sym}:${htf}`);
           return !hit || now - hit.cachedAt > freshHtfMs;
         });
@@ -640,7 +649,7 @@ export default function App() {
       const nowRadar = Date.now();
       await Promise.allSettled(
         (['XAUUSD'] as const).flatMap((sym) =>
-          (['15m', '1h', '4h', '1d'] as const).map(async (iv) => {
+          (['5m', '15m', '1h', '4h', '1d'] as const).map(async (iv) => {
             const cached = clientHtfCacheRef.current.get(`${sym}:${iv}`);
             if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
               htfBySymbol[sym][iv] = cached.candles;

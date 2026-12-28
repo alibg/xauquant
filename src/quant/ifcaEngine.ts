@@ -4,6 +4,7 @@ import type {
   AnalogSummary,
   BacktestResult,
   BacktestTrade,
+  CrossScaleTelemetry,
   IfcaVerdict,
   JournalEntry,
   QuantSignal,
@@ -598,6 +599,7 @@ interface CourtInput {
   hasDivergenceFactor: boolean;
   hasZoneFactor: boolean;
   analog: AnalogSummary | null;
+  crossScale?: CrossScaleTelemetry | null;
 }
 
 interface CourtEvaluation {
@@ -969,8 +971,29 @@ function evaluateSignalInCourt(
     }
   }
 
+  let pCrossScale = 0;
+  let dCrossScaleDrift = 0;
+  if (input.crossScale) {
+    const cs = input.crossScale;
+    const alignedOu = input.direction === 'TOP_SHORT' ? cs.ouZScore : -cs.ouZScore;
+    if (cs.macroExtremeMatch) pCrossScale += 5.5;
+    if (cs.ltfMicroConfirm) pCrossScale += 5.5;
+    if (cs.hurst < 0.48 && alignedOu >= 1.0) pCrossScale += 3.5;
+    if (cs.hawkesExhaustion >= 0.45) pCrossScale += 3.0;
+    if (cs.crossScaleScore >= 25) pCrossScale += 2.5;
+    pCrossScale = clamp(pCrossScale, 0, 14);
+
+    if (cs.hurst > 0.58 && !cs.ltfMicroConfirm && !cs.macroExtremeMatch) {
+      dCrossScaleDrift += clamp((cs.hurst - 0.56) * 65, 4, 13);
+    }
+    if (cs.crossScaleScore <= -18) {
+      dCrossScaleDrift += clamp(Math.abs(cs.crossScaleScore) * 0.22, 3, 9);
+    }
+    dCrossScaleDrift = clamp(dCrossScaleDrift, 0, 16);
+  }
+
   const prosecutorScore = clamp(
-    pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho + pSessionEdge + pAnalogEdge,
+    pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho + pSessionEdge + pAnalogEdge + pCrossScale,
     0,
     100,
   );
@@ -980,6 +1003,19 @@ function evaluateSignalInCourt(
     { score: pSweep, ar: 'كسر وإغلاق بعد سحب سيولة', en: 'Sweep rupture & reclaim' },
     { score: pAbsorption, ar: 'امتصاص عالٍ مع ضعف كفاءة الإزاحة', en: 'High-tension absorption' },
     { score: pExhaustion, ar: 'تشبع النطاق وتوافق الهيكل', en: 'Structural exhaustion & zone' },
+    {
+      score: pCrossScale,
+      ar: input.crossScale?.macroExtremeMatch
+        ? 'رنين قمة/قاع كبرى مع فريم التنفيذ (Hurst/OU)'
+        : input.crossScale?.ltfMicroConfirm
+          ? 'تأكيد مايكرو LTF Sweep/CHoCH للانعكاس الكلي'
+          : 'رنين فيزيائي ارتدادي (Hurst/Hawkes/OU)',
+      en: input.crossScale?.macroExtremeMatch
+        ? 'Macro peak/trough resonance (Hurst/OU)'
+        : input.crossScale?.ltfMicroConfirm
+          ? 'LTF Sweep/CHoCH macro turn confirmation'
+          : 'Cross-scale mean-reversion physics (Hurst/Hawkes)',
+    },
     { score: pAnalogEdge, ar: 'تطابق أشباه تاريخية رابحة (k-NN)', en: 'Favorable historical k-NN analogs' },
     { score: pSessionEdge, ar: 'أفضلية الجلسة الموثقة سببياً', en: 'Positive causal session edge' },
   ].sort((a, b) => b.score - a.score);
@@ -1026,7 +1062,8 @@ function evaluateSignalInCourt(
       dFastChopPenalty +
       dMtfFight +
       dSessionDanger +
-      dAnalogDanger,
+      dAnalogDanger +
+      dCrossScaleDrift,
     0,
     100,
   );
@@ -1039,6 +1076,7 @@ function evaluateSignalInCourt(
     { score: dSessionDanger, ar: 'سجل سلبي في هذه الجلسة', en: 'Adverse causal session edge' },
     { score: dSurpriseBrake, ar: 'تفعيل مكبح المفاجآت بعد خسائر متتالية', en: 'Surprise brake active after misses' },
     { score: dMomentum, ar: 'زخم الاستمرار لم ينكسر', en: 'Continuation momentum intact' },
+    { score: dCrossScaleDrift, ar: 'زخم اتجاهي مستمر (Hurst > 0.58) بلا تأكيد عكسي', en: 'Persistent Hurst drift without LTF confirm' },
     { score: dMidNoMansLand, ar: 'السعر وسط النطاق بلا حافة', en: 'Mid-range ambiguity' },
     { score: dDeadAir, ar: 'توتّر ضعيف وضجيج ركود', en: 'Low-tension chop noise' },
     { score: dStageCaution, ar: 'حذر ما بعد هدم فرضية المرحلة', en: 'Post-collapse stage rigor' },
@@ -1222,6 +1260,7 @@ export function runIfcaComparison(
       hasZoneFactor:
         sig?.factors.some((f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active) ?? false,
       analog: sig?.analog ?? null,
+      crossScale: sig?.crossScale ?? null,
     });
 
     if (ev.verdict === 'SCAR_VETO') {
@@ -1459,6 +1498,7 @@ export function annotateSnapshotWithIfca(
         (f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active,
       ),
       analog: sig.analog ?? null,
+      crossScale: sig.crossScale ?? null,
     });
 
     if (ev.verdict === 'SCAR_VETO') {

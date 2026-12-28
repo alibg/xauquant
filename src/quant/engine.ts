@@ -6,6 +6,7 @@ import {
   scoreBayesianPosterior,
   updateBayesianState,
 } from './bayesianMarkov';
+import { buildCrossScaleResolver, computePhysicsSeries } from './crossScalePhysics';
 import {
   computeADX,
   computeApproxDeltaAndCVD,
@@ -234,10 +235,15 @@ function gradeSignal(
   zScoreAbs: number,
   isShort: boolean,
   rangePos: number,
+  crossScaleScore = 0,
 ): SignalGrade {
   const zoneStrong = isShort ? rangePos >= 62 : rangePos <= 38;
-  if (posterior >= 68 && confluenceCount >= 7 && mtfScore >= 20 && zoneStrong) return 'A+';
-  if (posterior >= 61 && confluenceCount >= 6 && (mtfScore >= 0 || zScoreAbs >= 1.5)) return 'A';
+  if (posterior >= 68 && confluenceCount >= 7 && (mtfScore >= 20 || crossScaleScore >= 36) && zoneStrong) {
+    return 'A+';
+  }
+  if (posterior >= 61 && confluenceCount >= 6 && (mtfScore >= 0 || zScoreAbs >= 1.5 || crossScaleScore >= 26)) {
+    return 'A';
+  }
   if (posterior >= 54 && confluenceCount >= 4) return 'B';
   return 'C';
 }
@@ -433,6 +439,13 @@ export function runAnalysisAndBacktest(
   const breaks = detectStructureBreaks(candles, swings);
   const fvgs = detectFVGs(candles, atr);
   const orderBlocks = detectOrderBlocks(candles, atr);
+  const physics = computePhysicsSeries(candles, atr);
+  const crossResolver = buildCrossScaleResolver({
+    primaryInterval: interval,
+    primaryCandles: candles,
+    physics,
+    externalCandles: externalHtfCandles,
+  });
 
   // Causal Heikin-Ashi directional state (+1 bull, -1 bear) computed strictly sequentially
   const haDir: number[] = new Array(candles.length).fill(0);
@@ -780,6 +793,16 @@ export function runAnalysisAndBacktest(
     const mtfScore = activeMtf ? (isShort ? activeMtf.alignmentShort : activeMtf.alignmentLong) : 0;
     const hasMtfAlignment = activeMtf ? mtfScore >= 16 : false;
 
+    const crossScale = crossResolver.evaluateAtSignal({
+      barIndex: i,
+      timeSec: c.time,
+      direction: trap.direction,
+      barHigh: c.high,
+      barLow: c.low,
+      barClose: c.close,
+      localAtr,
+    });
+
     const activeFactors: Record<FactorKey, boolean> = {
       zoneAlignment: inOptimalZone,
       liquidityTrap: trap.strength >= 0.85,
@@ -844,13 +867,18 @@ export function runAnalysisAndBacktest(
       },
     };
 
-    const scored = scoreBayesianPosterior(
+    const scoredRaw = scoreBayesianPosterior(
       bayesian,
       activeFactors,
       details,
       trap.direction,
       markov.currentRegime,
     );
+    const crossPosteriorShift = Math.max(-4.5, Math.min(6.5, crossScale.crossScaleScore * 0.08));
+    const scored = {
+      ...scoredRaw,
+      posterior: Number(Math.max(5, Math.min(95, scoredRaw.posterior + crossPosteriorShift)).toFixed(1)),
+    };
     const confluenceCount = Object.values(activeFactors).filter(Boolean).length;
 
     // Dynamic post-stop cooldown: avoid repeatedly catching the same knife
@@ -937,23 +965,43 @@ export function runAnalysisAndBacktest(
         (isShort ? localZ >= Math.max(0.65, profile.minStretchZ) : localZ <= -Math.max(0.65, profile.minStretchZ)) &&
         hasStructuralProof;
 
-      // 2. Higher-Timeframe Orderflow Alignment:
-      //    Supportive HTF by default; permit Sweep + CHoCH or stretched intraday extremes even into slow HTF trend
+      // 2. Higher-Timeframe & Bidirectional Cross-Scale Resonance:
+      //    Allow LTF sniper execution directly on 4H/1D Major Tops & Bottoms (MACRO_TO_MICRO)
+      //    and boost HTF turns confirmed by closed LTF CHoCH/Sweep/Hawkes (MICRO_TO_MACRO).
+      const macroAnchoredSniper =
+        crossScale.macroExtremeMatch &&
+        crossScale.crossScaleScore >= 24 &&
+        (isShort ? crossScale.ouZScore >= 0.75 : crossScale.ouZScore <= -0.75) &&
+        hasStructuralProof;
       const majorExtremeSweep =
-        (isShort ? dealingRange.positionPct >= 66 : dealingRange.positionPct <= 34) &&
-        trap.strength >= 0.85 &&
-        hasMajorTurnProof;
+        ((isShort ? dealingRange.positionPct >= 66 : dealingRange.positionPct <= 34) &&
+          trap.strength >= 0.85 &&
+          hasMajorTurnProof) ||
+        (macroAnchoredSniper && (recentChoch || (hasCvdDiv && trap.hasDivergence)));
       if (activeMtf) {
         const minMtfAllowed = majorExtremeSweep ? -30 : stretchedIntradayExtreme ? -28 : -4;
         if (mtfScore < minMtfAllowed) continue;
       }
 
-      // 3. Filter dead chop & runaway trends
-      if (localAdx < profile.minAdx && !majorExtremeSweep) continue;
-      if (localAdx >= 35 && (isIntradayReversalTf || interval === '1m' ? !recentChoch : !adxRollingOver && !recentChoch)) {
+      // 2b. Anti-Blind-Fade Hurst Filter:
+      //     When Hurst H > 0.62 signals strong persistent drift without macro extreme, LTF CHoCH,
+      //     local CHoCH, or Hawkes exhaustion, avoid fading persistent breakouts blindly.
+      if (
+        crossScale.hurst > 0.62 &&
+        !crossScale.macroExtremeMatch &&
+        !crossScale.ltfMicroConfirm &&
+        !recentChoch &&
+        crossScale.hawkesExhaustion < 0.35
+      ) {
         continue;
       }
-      if (opposingTrendStrong && !hasMajorTurnProof) continue;
+
+      // 3. Filter dead chop & runaway trends
+      if (localAdx < profile.minAdx && !majorExtremeSweep) continue;
+      if (localAdx >= 35 && (isIntradayReversalTf || interval === '1m' ? !recentChoch && !crossScale.ltfMicroConfirm : !adxRollingOver && !recentChoch && !crossScale.ltfMicroConfirm)) {
+        continue;
+      }
+      if (opposingTrendStrong && !hasMajorTurnProof && !macroAnchoredSniper) continue;
 
       // 4. Institutional Top/Bottom & Trend Structure:
       //    Enforce true local AND major range polarity so small-TF trades come from genuine peaks/troughs,
@@ -1009,10 +1057,17 @@ export function runAnalysisAndBacktest(
       const strongDivTurn = hasCvdDiv && trap.hasDivergence;
       const confirmedExtremeReversal =
         inQualityRevZone &&
-        closeStrength >= 0.54 &&
+        closeStrength >= (crossScale.ltfMicroConfirm ? 0.51 : 0.54) &&
         (!fightingMacro
-          ? (recentChoch || strongDivTurn || (trap.strength >= 0.88 && (nearOb || nearFvg)) || stretchedIntradayExtreme)
-          : (majorExtremeSweep || (inStrongZone && hasMajorTurnProof) || (stretchedIntradayExtreme && !opposingTrendStrong)));
+          ? (recentChoch ||
+            strongDivTurn ||
+            crossScale.ltfMicroConfirm ||
+            (trap.strength >= 0.88 && (nearOb || nearFvg)) ||
+            stretchedIntradayExtreme)
+          : (majorExtremeSweep ||
+            crossScale.ltfMicroConfirm ||
+            (inStrongZone && hasMajorTurnProof) ||
+            (stretchedIntradayExtreme && !opposingTrendStrong)));
 
       // Prevent knife-catching / fading fresh vertical breakouts at range edges without CHoCH
       const counterLocalTrend = e21 !== null && e50 !== null ? (isShort ? e21 > e50 : e21 < e50) : false;
@@ -1112,6 +1167,7 @@ export function runAnalysisAndBacktest(
       Math.abs(localZ),
       isShort,
       dealingRange.positionPct,
+      crossScale.crossScaleScore,
     );
 
     const signal: QuantSignal = {
@@ -1153,6 +1209,7 @@ export function runAnalysisAndBacktest(
       atrAtSignal: roundPrice(localAtr, symbol),
       summaryAr: trap.summaryAr,
       summaryEn: trap.summaryEn,
+      crossScale,
     };
 
     signals.push(signal);
@@ -1242,6 +1299,21 @@ export function runAnalysisAndBacktest(
     );
   }
 
+  let crossScaleLatest: AnalysisSnapshot['crossScaleLatest'] = null;
+  if (candles.length >= 25) {
+    const lastBar = candles[lastIdx];
+    const lastAtrVal = atr[lastIdx] ?? Math.max(0.5, lastBar.high - lastBar.low);
+    crossScaleLatest = crossResolver.evaluateAtSignal({
+      barIndex: lastIdx,
+      timeSec: lastBar.time,
+      direction: dealingRange.positionPct >= 50 ? 'TOP_SHORT' : 'BOTTOM_LONG',
+      barHigh: lastBar.high,
+      barLow: lastBar.low,
+      barClose: lastBar.close,
+      localAtr: lastAtrVal,
+    });
+  }
+
   const snapshot: AnalysisSnapshot = {
     symbol,
     interval,
@@ -1266,6 +1338,7 @@ export function runAnalysisAndBacktest(
     cvd,
     mtf: mtf ?? (mtfResolver.latest.timeframes.some((tf) => tf.available) ? mtfResolver.latest : null),
     keyLevels: candles.length > 0 ? computeKeyLevels(candles, lastIdx) : { pdh: null, pdl: null, pwh: null, pwl: null },
+    crossScaleLatest,
   };
 
   const backtest: BacktestResult = {

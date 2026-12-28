@@ -252,6 +252,34 @@ export interface QuantSignal {
   summaryAr: string;
   summaryEn: string;
   ifca?: SignalIfcaAssessment;
+  crossScale?: CrossScaleTelemetry;
+}
+
+export interface CrossScaleTelemetry {
+  /** Multi-scale Fractal Hurst Exponent H (0.15..0.85; <0.48 mean-reverting, >0.55 trending). */
+  hurst: number;
+  /** Ornstein-Uhlenbeck elastic Z-score from equilibrium anchor (-5..+5). */
+  ouZScore: number;
+  /** Ornstein-Uhlenbeck half-life in bars (capped 1..99). */
+  ouHalfLife: number;
+  /** Volume-Synchronized Probability of Informed Trading toxicity proxy (0..1). */
+  vpin: number;
+  /** Hawkes self-exciting exhaustion index for active direction (0..1, >0.55 = peak & decay). */
+  hawkesExhaustion: number;
+  /** LPPL-inspired log-periodic super-exponential curvature (-3..+3). */
+  lpplCurvature: number;
+  /** True when LTF signal triggers directly inside/at a Macro (4h/1d) Major Top or Bottom. */
+  macroExtremeMatch: boolean;
+  /** Macro level or zone description when aligned (e.g., 4H/1D Peak/Trough/PDH/PWH). */
+  macroAnchorLabel: string | null;
+  /** True when HTF Major Top/Bottom is confirmed by LTF (5m/15m) sweep/CHoCH/absorption. */
+  ltfMicroConfirm: boolean;
+  /** Cross-scale mode active for this evaluation. */
+  mode: 'MACRO_TO_MICRO' | 'MICRO_TO_MACRO' | 'BALANCED';
+  /** Composite cross-scale edge score (-100..+100). */
+  crossScaleScore: number;
+  summaryAr: string;
+  summaryEn: string;
 }
 
 export interface EngineSettings {
@@ -293,6 +321,7 @@ export interface AnalysisSnapshot {
   cvd: number[];
   mtf: MTFContext | null;
   keyLevels: KeyLevels;
+  crossScaleLatest?: CrossScaleTelemetry | null;
 }
 
 export interface KeyLevels {

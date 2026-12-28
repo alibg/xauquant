@@ -14,7 +14,7 @@ import type { ActiveInferencePolicySummary, ActivePolicyAction } from './activeI
 import type { BocpdSummary } from './bayesianChangepoint';
 import type { CausalGateSummary } from './causalGate';
 import type { PredictiveCodingSummary } from './predictiveCoding';
-import type { QuantSignal } from './types';
+import type { CrossScaleTelemetry, QuantSignal } from './types';
 
 export type WorkspaceModuleKey =
   | 'PREDICTIVE'
@@ -22,6 +22,7 @@ export type WorkspaceModuleKey =
   | 'ACTIVE_INF'
   | 'CAUSAL'
   | 'IFCA'
+  | 'CROSS_SCALE'
   | 'DEPTH'
   | 'TAPE';
 
@@ -59,6 +60,7 @@ const LABELS: Record<WorkspaceModuleKey, { ar: string; en: string }> = {
   ACTIVE_INF: { ar: 'الاستدلال النشط', en: 'Active Inference' },
   CAUSAL: { ar: 'البوابة السببية', en: 'Causal Gate' },
   IFCA: { ar: 'المحكمة التنافسية', en: 'IFCA Court' },
+  CROSS_SCALE: { ar: 'الرنين متعدد الأطر', en: 'Cross-Scale Physics' },
   DEPTH: { ar: 'عمق السيولة', en: 'L2 Liquidity' },
   TAPE: { ar: 'سجل التنفيذ الحي', en: 'Live Tape Flow' },
 };
@@ -71,12 +73,31 @@ export function coordinateGlobalWorkspace(params: {
   causal: CausalGateSummary;
   depthBias: 'ALIGNED' | 'OPPOSING' | 'NEUTRAL';
   tapeBias?: 'ALIGNED' | 'OPPOSING' | 'ABSORPTION_SUPPORT' | 'NEUTRAL';
+  crossScale?: CrossScaleTelemetry | null;
 }): GlobalWorkspaceState {
-  const { signal, predictive, bocpd, policy, causal, depthBias, tapeBias = 'NEUTRAL' } = params;
+  const {
+    signal,
+    predictive,
+    bocpd,
+    policy,
+    causal,
+    depthBias,
+    tapeBias = 'NEUTRAL',
+    crossScale = signal?.crossScale ?? null,
+  } = params;
 
   const ifcaVerdict = signal?.ifca?.verdict ?? null;
   const ifcaAlert = ifcaVerdict === 'SCAR_VETO' || ifcaVerdict === 'DEFENDER_SURVIVES';
   const ifcaSupport = ifcaVerdict === 'COLLAPSE_CONVICTION';
+
+  const csStrongSupport = Boolean(
+    crossScale && (crossScale.macroExtremeMatch || crossScale.ltfMicroConfirm || crossScale.crossScaleScore >= 24),
+  );
+  const csAlert = Boolean(
+    crossScale &&
+      (crossScale.crossScaleScore <= -15 ||
+        (crossScale.hurst > 0.6 && !crossScale.ltfMicroConfirm && !crossScale.macroExtremeMatch)),
+  );
 
   // Compute competitive salience s_i driven by surprise, precision, and conflict
   const proposals: Array<{ key: WorkspaceModuleKey; salience: number; stance: WorkspaceAttentionItem['stance'] }> = [
@@ -124,6 +145,15 @@ export function coordinateGlobalWorkspace(params: {
       key: 'IFCA',
       salience: Math.min(2.9, ifcaAlert ? 2.35 : ifcaSupport ? 1.45 : 0.65),
       stance: ifcaAlert ? 'ALERT' : ifcaSupport ? 'SUPPORT' : 'CAUTION',
+    },
+    {
+      key: 'CROSS_SCALE',
+      salience: csAlert
+        ? 1.9
+        : csStrongSupport && crossScale
+          ? Math.min(2.25, 1.2 + Math.max(0, crossScale.crossScaleScore) * 0.015)
+          : 0.62,
+      stance: csAlert ? 'ALERT' : csStrongSupport ? 'SUPPORT' : 'CAUTION',
     },
     {
       key: 'DEPTH',
@@ -203,6 +233,10 @@ export function coordinateGlobalWorkspace(params: {
     igniteReasonsAr.push('تدفق تنفيذ حي معاكس');
     igniteReasonsEn.push('opposing live tape flow');
   }
+  if (csAlert) {
+    igniteReasonsAr.push('انحراف زخم متعدد الأطر (Hurst)');
+    igniteReasonsEn.push('cross-scale Hurst drift');
+  }
 
   const mode: GlobalWorkspaceState['mode'] =
     igniteReasonsAr.length > 0 || policy.bestAction === 'ABSTAIN' || policy.bestAction === 'WAIT'
@@ -230,6 +264,8 @@ export function coordinateGlobalWorkspace(params: {
   cogScale *= causal.causalMultiplier;
   if (bocpd.status === 'SHIFT_DETECTED') cogScale *= 0.82;
   if (predictive.status === 'SURPRISE') cogScale *= 0.82;
+  if (csAlert) cogScale *= 0.9;
+  else if (csStrongSupport && crossScale && crossScale.crossScaleScore >= 32) cogScale *= 1.05;
 
   const cognitiveSizeScale =
     ifcaVerdict === 'SCAR_VETO'

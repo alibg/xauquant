@@ -20,6 +20,27 @@ export function getHigherTimeframes(interval: Timeframe): Timeframe[] {
   return [];
 }
 
+/**
+ * Bidirectional Cross-Scale frames to fetch alongside primary chart:
+ * includes higher macro anchors (4H/1D) for lower frames AND lower micro frames (5m/15m) for higher frames.
+ */
+export function getCrossScaleFetchTimeframes(interval: Timeframe): Timeframe[] {
+  switch (interval) {
+    case '1m':
+      return ['5m', '15m', '4h', '1d'];
+    case '5m':
+      return ['15m', '1h', '4h', '1d'];
+    case '15m':
+      return ['5m', '1h', '4h', '1d'];
+    case '1h':
+      return ['15m', '4h', '1d'];
+    case '4h':
+      return ['5m', '15m', '1d'];
+    case '1d':
+      return ['15m', '1h', '4h'];
+  }
+}
+
 export function summarizeHigherTimeframe(interval: Timeframe, candles: Candle[]): MTFTimeframeSummary {
   if (candles.length < 40) {
     return {
@@ -120,7 +141,7 @@ export function buildMTFContext(summaries: MTFTimeframeSummary[]): MTFContext {
   };
 }
 
-function intervalSeconds(iv: Timeframe): number {
+export function intervalSeconds(iv: Timeframe): number {
   switch (iv) {
     case '1m':
       return 60;

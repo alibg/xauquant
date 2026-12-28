@@ -55,6 +55,9 @@ export interface UnifiedBrainSummary {
   strategyAdaptNoteAr: string;
   strategyAdaptNoteEn: string;
   strategyAdaptScale: number;
+  crossScaleNoteAr: string;
+  crossScaleNoteEn: string;
+  crossScaleScale: number;
   exitGuard: LiveExitGuard | null;
   workspace: GlobalWorkspaceState | null;
 }
@@ -381,6 +384,30 @@ export function evaluateUnifiedBrain(params: {
         : `Adapted to your journal (${recent.length} trades · ${wrPct}% WR · ${avgR >= 0 ? '+' : ''}${avgR.toFixed(2)}R) → ${strategyAdaptScale.toFixed(2)}×.`;
   }
 
+  // 3e. Cross-Scale Fractal Physics & Macro<->Micro Resonance
+  const activeCrossScale = signal?.crossScale ?? snapshot?.crossScaleLatest ?? null;
+  let crossScaleScale = 1.0;
+  let crossScaleNoteAr = 'الرنين متعدد الأطر (Hurst / OU / Hawkes): جارٍ التقييم.';
+  let crossScaleNoteEn = 'Cross-Scale Physics (Hurst / OU / Hawkes): evaluating.';
+
+  if (activeCrossScale) {
+    crossScaleNoteAr = activeCrossScale.summaryAr;
+    crossScaleNoteEn = activeCrossScale.summaryEn;
+    if (
+      activeCrossScale.crossScaleScore >= 36 &&
+      (activeCrossScale.macroExtremeMatch || activeCrossScale.ltfMicroConfirm)
+    ) {
+      crossScaleScale = 1.1;
+    } else if (activeCrossScale.crossScaleScore >= 20) {
+      crossScaleScale = 1.05;
+    } else if (
+      activeCrossScale.crossScaleScore <= -15 ||
+      (activeCrossScale.hurst > 0.6 && !activeCrossScale.ltfMicroConfirm && !activeCrossScale.macroExtremeMatch)
+    ) {
+      crossScaleScale = 0.84;
+    }
+  }
+
   // 4. Cognitive Architecture (BOCPD + Predictive Coding + Causal Gate + Active Inference + Global Workspace)
   let workspace: GlobalWorkspaceState | null = null;
   if (snapshot && snapshot.candles.length > 0) {
@@ -411,12 +438,13 @@ export function evaluateUnifiedBrain(params: {
       causal,
       depthBias,
       tapeBias,
+      crossScale: activeCrossScale,
     });
   }
 
   // 5. Unified Position Sizing Multiplier
   let mult = signal?.ifca?.sizeMultiplier ?? 1.0;
-  mult *= sessionScale * depthScale * tapeScale * strategyAdaptScale;
+  mult *= sessionScale * depthScale * tapeScale * strategyAdaptScale * crossScaleScale;
   if (workspace) {
     mult *= workspace.cognitiveSizeScale === 0 ? 0 : workspace.cognitiveSizeScale;
   }
@@ -456,6 +484,9 @@ export function evaluateUnifiedBrain(params: {
     strategyAdaptNoteAr,
     strategyAdaptNoteEn,
     strategyAdaptScale,
+    crossScaleNoteAr,
+    crossScaleNoteEn,
+    crossScaleScale,
     exitGuard,
     workspace,
   };
