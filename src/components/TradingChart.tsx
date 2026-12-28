@@ -358,6 +358,7 @@ export const TradingChart = memo(function TradingChart({
 
   // Store latest props in refs so canvas draw callback avoids tearing down the chart
   const snapshotRef = useRef<AnalysisSnapshot | null>(snapshot);
+  const liveTickRef = useRef<Candle | null>(liveTick);
   const selectedRef = useRef<QuantSignal | null>(selectedSignal);
   const tradesRef = useRef<BacktestTrade[]>(trades);
   const isExplicitSelectionRef = useRef<boolean>(isExplicitSelection);
@@ -388,6 +389,7 @@ export const TradingChart = memo(function TradingChart({
   const lastDataThemeRef = useRef<'light' | 'dark'>(theme);
 
   snapshotRef.current = snapshot;
+  liveTickRef.current = liveTick;
   selectedRef.current = selectedSignal;
   tradesRef.current = trades;
   isExplicitSelectionRef.current = isExplicitSelection;
@@ -2458,6 +2460,28 @@ export const TradingChart = memo(function TradingChart({
         },
       });
       series.setData(data);
+
+      const pendingLive = liveTickRef.current;
+      const lastHist = snapshot.candles[snapshot.candles.length - 1];
+      if (
+        pendingLive &&
+        lastHist &&
+        pendingLive.time >= lastHist.time &&
+        lastHist.close > 0 &&
+        Math.abs(pendingLive.close - lastHist.close) / lastHist.close < 0.05
+      ) {
+        try {
+          series.update({
+            time: pendingLive.time as UTCTimestamp,
+            open: pendingLive.open,
+            high: pendingLive.high,
+            low: pendingLive.low,
+            close: pendingLive.close,
+          });
+        } catch {
+          // Ignore out-of-order tick
+        }
+      }
     }
 
     if (candlesChanged || cvdChanged) {
@@ -2597,8 +2621,9 @@ export const TradingChart = memo(function TradingChart({
   useEffect(() => {
     const series = candleSeriesRef.current;
     const deltaS = deltaSeriesRef.current;
-    if (!series || !liveTick || !snapshot || snapshot.candles.length === 0) return;
-    const lastHistTime = snapshot.candles[snapshot.candles.length - 1].time;
+    const snap = snapshotRef.current;
+    if (!series || !liveTick || !snap || snap.candles.length === 0) return;
+    const lastHistTime = snap.candles[snap.candles.length - 1].time;
     if (liveTick.time < lastHistTime) return;
 
     try {
@@ -2624,15 +2649,23 @@ export const TradingChart = memo(function TradingChart({
     } catch {
       // Ignore out-of-order tick
     }
-  }, [liveTick, snapshot, overlays.cvd, theme]);
+  }, [liveTick, overlays.cvd, theme]);
 
+  const lastIdx = snapshot && snapshot.candles.length > 0 ? snapshot.candles.length - 1 : null;
   const activeIdx =
     hoveredIdx !== null && snapshot && hoveredIdx < snapshot.candles.length
       ? hoveredIdx
-      : snapshot && snapshot.candles.length > 0
-        ? snapshot.candles.length - 1
-        : null;
-  const readoutCandle: Candle | null = activeIdx !== null && snapshot ? snapshot.candles[activeIdx] : null;
+      : lastIdx;
+  const baseReadoutCandle: Candle | null =
+    activeIdx !== null && snapshot ? snapshot.candles[activeIdx] : null;
+  const readoutCandle: Candle | null =
+    baseReadoutCandle &&
+    lastIdx !== null &&
+    activeIdx === lastIdx &&
+    liveTick &&
+    liveTick.time >= baseReadoutCandle.time
+      ? liveTick
+      : baseReadoutCandle;
   const symbol = snapshot?.symbol ?? 'XAUUSD';
   const isUp = readoutCandle ? readoutCandle.close >= readoutCandle.open : true;
   const barPct =

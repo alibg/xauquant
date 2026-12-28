@@ -8,7 +8,7 @@ import {
   Sun,
   TrendingUp,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice } from '../quant/format';
 import type { ResolvedTradeOutcome } from '../quant/tradeMap';
@@ -46,7 +46,7 @@ interface AppHeaderProps {
   lang: Language;
 }
 
-export function AppHeader({
+export const AppHeader = memo(function AppHeader({
   tab,
   onChangeTab,
   symbol,
@@ -82,7 +82,7 @@ export function AppHeader({
     prevPriceRef.current = livePrice;
     if (prev === null || livePrice === prev) return;
     setTickDir(livePrice > prev ? 'up' : 'down');
-    const timer = window.setTimeout(() => setTickDir(null), 420);
+    const timer = window.setTimeout(() => setTickDir(null), 200);
     return () => window.clearTimeout(timer);
   }, [livePrice]);
 
@@ -193,7 +193,7 @@ export function AppHeader({
         {/* Zone 2: Clean Live Instrument Telemetry Strip */}
         <div
           dir="ltr"
-          className={`flex items-center justify-self-center gap-1.5 sm:gap-2.5 rounded-lg px-2 py-1 sm:px-3 transition-colors duration-200 motion-reduce:transition-none whitespace-nowrap ${
+          className={`flex items-center justify-self-center gap-1.5 sm:gap-2.5 rounded-lg px-2 py-1 sm:px-3 transition-colors duration-75 motion-reduce:transition-none whitespace-nowrap ${
             tickDir === 'up'
               ? 'bg-[var(--agq-bull-soft)]'
               : tickDir === 'down'
@@ -210,7 +210,7 @@ export function AppHeader({
           </span>
 
           <span
-            className={`font-mono text-[12.5px] sm:text-[13.5px] font-bold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
+            className={`font-mono text-[12.5px] sm:text-[13.5px] font-bold leading-none tracking-tight tabular-nums transition-colors duration-75 motion-reduce:transition-none ${
               tickDir === 'up'
                 ? 'text-[var(--agq-bull)]'
                 : tickDir === 'down'
@@ -374,4 +374,4 @@ export function AppHeader({
       </div>
     </header>
   );
-}
+});

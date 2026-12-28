@@ -444,14 +444,14 @@ interface SpotQuoteResult {
 async function fetchGoldSpotPrice(): Promise<SpotQuoteResult | null> {
   const checks: Array<Promise<{ price: number; source: string }>> = [
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://api.gold-api.com/price/XAU', 2200)) as { price?: number };
+      const json = (await fetchJsonWithTimeout('https://api.gold-api.com/price/XAU', 1300)) as { price?: number };
       if (typeof json?.price === 'number' && Number.isFinite(json.price) && json.price > 1000) {
         return { price: json.price, source: 'Gold-API Spot (XAU)' };
       }
       throw new Error('Invalid Gold-API price');
     })(),
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://api.metalcharts.org/v1/gold', 2200)) as {
+      const json = (await fetchJsonWithTimeout('https://api.metalcharts.org/v1/gold', 1300)) as {
         price?: number;
         stale?: boolean;
       };
@@ -461,7 +461,7 @@ async function fetchGoldSpotPrice(): Promise<SpotQuoteResult | null> {
       throw new Error('Invalid MetalCharts price');
     })(),
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://xaus.com/api/v1/spot', 2200)) as { spot_usd_oz?: number };
+      const json = (await fetchJsonWithTimeout('https://xaus.com/api/v1/spot', 1300)) as { spot_usd_oz?: number };
       if (typeof json?.spot_usd_oz === 'number' && Number.isFinite(json.spot_usd_oz) && json.spot_usd_oz > 1000) {
         return { price: json.spot_usd_oz, source: 'XAUS Spot (XAU)' };
       }
@@ -858,10 +858,15 @@ export async function handleQuoteRequest(
           };
         } else {
           const paxg = (await fetchJsonWithTimeout(
-            'https://data-api.binance.vision/api/v3/ticker/price?symbol=PAXGUSDT',
-            2200,
-          )) as { price?: string };
-          const price = Number(paxg?.price);
+            'https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol=PAXGUSDT',
+            1300,
+          )) as { bidPrice?: string; askPrice?: string };
+          const bid = Number(paxg?.bidPrice);
+          const ask = Number(paxg?.askPrice);
+          const price =
+            Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask > 0
+              ? (bid + ask) / 2
+              : NaN;
           if (!Number.isFinite(price) || price <= 0) throw new Error('No gold quote available');
           payload = {
             symbol: 'XAUUSD',
@@ -870,15 +875,15 @@ export async function handleQuoteRequest(
             isLive: true,
             fetchedAt: new Date().toISOString(),
             consensusCount: 1,
-            spotSpreadUsd: 0,
+            spotSpreadUsd: Number(Math.max(0, ask - bid).toFixed(2)),
           };
         }
       }
 
-      const ttlMs = usedTwelveData ? 6_000 : 1_000;
+      const ttlMs = usedTwelveData ? 2_500 : 450;
       pruneCache(quoteCache, 16);
       quoteCache.set(symbolRaw, { expiresAt: Date.now() + ttlMs, data: payload });
-      return { status: 200, body: payload, cacheSeconds: Math.max(1, Math.round(ttlMs / 1000)) };
+      return { status: 200, body: payload, cacheSeconds: usedTwelveData ? 2 : 0 };
     } catch {
       return {
         status: 503,

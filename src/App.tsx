@@ -53,6 +53,57 @@ import { fetchBrowserLiveDataset, isPriceCompatible, RADAR_PAIRS, TIMEFRAMES } f
 
 const EMPTY_TRADES: BacktestTrade[] = [];
 
+function useThrottledValue<T>(value: T, intervalMs: number): T {
+  const [throttled, setThrottled] = useState<T>(value);
+  const latestRef = useRef<T>(value);
+  const timerRef = useRef<number | null>(null);
+  const lastCommittedAtRef = useRef<number>(0);
+
+  latestRef.current = value;
+
+  useEffect(() => {
+    if (value === null || value === undefined) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastCommittedAtRef.current = Date.now();
+      setThrottled(value);
+      return;
+    }
+
+    const now = Date.now();
+    const elapsed = now - lastCommittedAtRef.current;
+    if (elapsed >= intervalMs) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastCommittedAtRef.current = now;
+      setThrottled(value);
+      return;
+    }
+
+    if (timerRef.current === null) {
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        lastCommittedAtRef.current = Date.now();
+        setThrottled(latestRef.current);
+      }, intervalMs - elapsed);
+    }
+  }, [value, intervalMs]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  return throttled;
+}
+
 const DEFAULT_OVERLAYS: ChartOverlays = {
   zones: true,
   smcFull: true,
@@ -146,6 +197,8 @@ export default function App() {
   );
 
   const journal = cloudUid ? cloudJournal : localJournal;
+  const journalRef = useRef<JournalEntry[]>(journal);
+  journalRef.current = journal;
 
   const fetchSeqRef = useRef<number>(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
@@ -167,6 +220,10 @@ export default function App() {
     symbol,
     dataset,
   });
+
+  const slowLiveOverride = useThrottledValue(livePriceOverride, 750);
+  const slowDepth = useThrottledValue(depth, 750);
+  const slowTape = useThrottledValue(tape, 750);
 
   const t = TRANSLATIONS[lang];
   const currentSettings = settingsBySymbol[symbol];
@@ -513,10 +570,10 @@ export default function App() {
     if (autoSyncInFlightRef.current) return;
 
     const liveSpot =
-      livePriceOverride !== null &&
+      slowLiveOverride !== null &&
       dataset.candles.length > 0 &&
-      isPriceCompatible(livePriceOverride, dataset.candles[dataset.candles.length - 1].close)
-        ? livePriceOverride
+      isPriceCompatible(slowLiveOverride, dataset.candles[dataset.candles.length - 1].close)
+        ? slowLiveOverride
         : dataset.spotPrice;
 
     const candidates = buildAutoJournalCandidates({
@@ -595,7 +652,7 @@ export default function App() {
     displaySnapshot,
     backtestTrades,
     currentSettings,
-    livePriceOverride,
+    slowLiveOverride,
     lang,
     journal,
     dismissedAutoIds,
@@ -707,12 +764,12 @@ export default function App() {
             s,
             pairMtf,
             symHtf,
-            journal,
+            journalRef.current,
           );
           const { snapshot: snap } = annotateSnapshotWithIfca(
             rawSnap,
             bt,
-            journal,
+            journalRef.current,
           );
           const lastBar = snap.candles[snap.candles.length - 1];
           const lastAtr = snap.atr[snap.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
@@ -778,7 +835,7 @@ export default function App() {
     } finally {
       setRadarScanning(false);
     }
-  }, [settingsBySymbol, soundAlerts, engineMode, journal]);
+  }, [settingsBySymbol, soundAlerts, engineMode]);
 
   useEffect(() => {
     void runRadarScan();
@@ -953,6 +1010,7 @@ export default function App() {
       ? livePriceOverride
       : null;
   const livePrice = safeLiveOverride ?? dataset?.spotPrice ?? datasetLastClose;
+  const slowLivePrice = useThrottledValue(livePrice, 600);
   const changePct = dataset?.change24hPct ?? 0;
 
   const selectedTrade = useMemo(
@@ -965,9 +1023,9 @@ export default function App() {
   const selectedOutcome = useMemo(
     () =>
       selectedSignal && displaySnapshot
-        ? resolveSignalOutcome(selectedSignal, displaySnapshot.candles, selectedTrade, currentSettings, livePrice)
+        ? resolveSignalOutcome(selectedSignal, displaySnapshot.candles, selectedTrade, currentSettings, slowLivePrice)
         : null,
-    [selectedSignal, displaySnapshot, selectedTrade, currentSettings, livePrice],
+    [selectedSignal, displaySnapshot, selectedTrade, currentSettings, slowLivePrice],
   );
   const selectedTradeClosed = Boolean(selectedOutcome?.isClosed);
   const selectedTradeStatus = selectedOutcome ? selectedOutcome.statusTag : '';
@@ -981,26 +1039,26 @@ export default function App() {
         symbol,
         snapshot: displaySnapshot,
         signal: selectedSignal,
-        livePrice,
+        livePrice: slowLivePrice,
         settings: currentSettings,
         journal,
         radarItems,
         sessionRows: ifcaComparison?.sessionBreakdown,
-        depth,
-        tape,
+        depth: slowDepth,
+        tape: slowTape,
         backtestTrades,
       }),
     [
       symbol,
       displaySnapshot,
       selectedSignal,
-      livePrice,
+      slowLivePrice,
       currentSettings,
       journal,
       radarItems,
       ifcaComparison,
-      depth,
-      tape,
+      slowDepth,
+      slowTape,
       backtestTrades,
     ],
   );
@@ -1010,9 +1068,9 @@ export default function App() {
       open={deskOpen}
       onClose={() => setDeskOpen(false)}
       symbol={symbol}
-      livePrice={livePrice}
-      depth={depth}
-      tape={tape}
+      livePrice={deskOpen ? livePrice : slowLivePrice}
+      depth={deskOpen ? depth : slowDepth}
+      tape={deskOpen ? tape : slowTape}
       snapshot={displaySnapshot}
       backtest={backtest}
       signal={selectedSignal}
@@ -1126,7 +1184,7 @@ export default function App() {
                         jumpLatestKey={jumpLatestKey}
                         riskUsd={currentSettings.accountBalance * (currentSettings.riskPerTradePct / 100)}
                         settings={currentSettings}
-                        livePrice={livePrice}
+                        livePrice={slowLivePrice}
                         isLiveFeed={Boolean(dataset?.isLive)}
                         engineMode={engineMode}
                         onToggleEngineMode={handleToggleEngineMode}

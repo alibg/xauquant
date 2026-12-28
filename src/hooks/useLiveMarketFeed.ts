@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { intervalSeconds } from '../quant/mtf';
 import { isPriceCompatible } from '../services/marketClient';
 import type {
   ActiveTab,
   Candle,
+  LiveTradePrint,
   MarketDataset,
   MarketDepthSnapshot,
   MarketSymbol,
   MarketTapeSnapshot,
+  Timeframe,
 } from '../quant/types';
 
 interface UseLiveMarketFeedOptions {
@@ -25,10 +28,12 @@ interface UseLiveMarketFeedResult {
   setDatasetIsFallback: (value: boolean) => void;
 }
 
+type VenueId = 'binance' | 'okx' | 'bybit';
+
 async function fetchDirectBinanceTradesFallback(symbol: MarketSymbol): Promise<MarketTapeSnapshot | null> {
   try {
     const res = await fetch('https://data-api.binance.vision/api/v3/trades?symbol=PAXGUSDT&limit=40', {
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(2200),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as Array<{
@@ -124,7 +129,7 @@ async function fetchDirectBinanceTradesFallback(symbol: MarketSymbol): Promise<M
 async function fetchDirectBinanceDepthFallback(symbol: MarketSymbol): Promise<MarketDepthSnapshot | null> {
   try {
     const res = await fetch('https://data-api.binance.vision/api/v3/depth?symbol=PAXGUSDT&limit=50', {
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(2200),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { bids?: Array<[string, string]>; asks?: Array<[string, string]> };
@@ -240,33 +245,378 @@ export function useLiveMarketFeed({
   symbol,
   dataset,
 }: UseLiveMarketFeedOptions): UseLiveMarketFeedResult {
+  const [wsLive, setWsLive] = useState(false);
   const [liveTick, setLiveTick] = useState<Candle | null>(null);
   const [livePriceOverride, setLivePriceOverride] = useState<number | null>(null);
   const [depth, setDepth] = useState<MarketDepthSnapshot | null>(null);
   const [tape, setTape] = useState<MarketTapeSnapshot | null>(null);
 
-  const lastCandleRef = useRef<{ symbol: MarketSymbol; candle: Candle } | null>(null);
+  const lastCandleRef = useRef<{ symbol: MarketSymbol; interval: Timeframe; candle: Candle } | null>(null);
+  const liveBarRef = useRef<Candle | null>(null);
   const datasetIsFallbackRef = useRef<boolean>(false);
+
+  // Real-time Spot Basis Calibration (spotAnchor - rawVenuePrice) so sub-100ms WS ticks track true XAU/USD
+  const spotAnchorRef = useRef<{ price: number; updatedAt: number } | null>(null);
+  const venueRawMidRef = useRef<Record<VenueId, number>>({ binance: 0, okx: 0, bybit: 0 });
+  const venueBasisRef = useRef<Record<VenueId, number>>({ binance: 0, okx: 0, bybit: 0 });
+  const pendingPriceRef = useRef<{ price: number; addVol: number } | null>(null);
+  const flushTimerRef = useRef<number | null>(null);
+  const liveTradeQueueRef = useRef<LiveTradePrint[]>([]);
+  const lastTradeUiFlushMsRef = useRef<number>(0);
 
   useEffect(() => {
     datasetIsFallbackRef.current = Boolean(dataset?.isFallback);
     if (dataset && dataset.candles.length > 0) {
+      const last = dataset.candles[dataset.candles.length - 1];
+      const changedPair =
+        !lastCandleRef.current ||
+        lastCandleRef.current.symbol !== dataset.symbol ||
+        lastCandleRef.current.interval !== dataset.interval;
       lastCandleRef.current = {
         symbol: dataset.symbol,
-        candle: dataset.candles[dataset.candles.length - 1],
+        interval: dataset.interval,
+        candle: last,
       };
+      if (changedPair) {
+        liveBarRef.current = { ...last };
+      } else if (liveBarRef.current && liveBarRef.current.time < last.time) {
+        liveBarRef.current = { ...last };
+      }
+      if (!dataset.isFallback && dataset.spotPrice && Number.isFinite(dataset.spotPrice)) {
+        spotAnchorRef.current = { price: dataset.spotPrice, updatedAt: Date.now() };
+      }
     } else {
       lastCandleRef.current = null;
+      liveBarRef.current = null;
     }
   }, [dataset]);
 
-  // Lightweight live quote polling + Multi-Exchange L2 Depth polling for XAUUSD terminal
+  const recalibrateVenueBases = useCallback((spotPrice: number) => {
+    spotAnchorRef.current = { price: spotPrice, updatedAt: Date.now() };
+    (['binance', 'okx', 'bybit'] as VenueId[]).forEach((v) => {
+      const raw = venueRawMidRef.current[v];
+      if (raw > 500 && Math.abs(spotPrice - raw) / raw <= 0.035) {
+        const nextOffset = spotPrice - raw;
+        const prev = venueBasisRef.current[v];
+        venueBasisRef.current[v] = prev === 0 ? nextOffset : prev * 0.35 + nextOffset * 0.65;
+      }
+    });
+  }, []);
+
+  // Coalesced ~60ms (up to ~16–20 Hz) state flush so ultra-fast exchange ticks never lag React
+  const commitPriceTick = useCallback((price: number, addVol = 0) => {
+    if (!Number.isFinite(price) || price <= 0 || datasetIsFallbackRef.current) return;
+    const ref = lastCandleRef.current;
+    if (ref && ref.symbol === symbol && !isPriceCompatible(price, ref.candle.close)) return;
+
+    const prev = pendingPriceRef.current;
+    pendingPriceRef.current = {
+      price,
+      addVol: (prev?.addVol ?? 0) + addVol,
+    };
+
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = window.setTimeout(() => {
+      flushTimerRef.current = null;
+      const batch = pendingPriceRef.current;
+      pendingPriceRef.current = null;
+      if (!batch) return;
+
+      const roundedPrice = Number(batch.price.toFixed(2));
+      setLivePriceOverride((p) => (p === roundedPrice ? p : roundedPrice));
+
+      const baseRef = lastCandleRef.current;
+      if (baseRef && baseRef.symbol === symbol) {
+        const stepSec = intervalSeconds(baseRef.interval);
+        const nowBucket = Math.floor(Date.now() / 1000 / stepSec) * stepSec;
+        const currentLive = liveBarRef.current ?? baseRef.candle;
+
+        let nextBar: Candle;
+        if (nowBucket > currentLive.time && nowBucket > baseRef.candle.time) {
+          // Seamless rollover into a brand new live timeframe candle without waiting 60s!
+          const openPrice = currentLive.close;
+          nextBar = {
+            time: nowBucket,
+            open: openPrice,
+            high: Math.max(openPrice, roundedPrice),
+            low: Math.min(openPrice, roundedPrice),
+            close: roundedPrice,
+            volume: Math.max(0, Number(batch.addVol.toFixed(3))),
+          };
+        } else {
+          nextBar = {
+            time: currentLive.time,
+            open: currentLive.open,
+            high: Math.max(currentLive.high, roundedPrice),
+            low: Math.min(currentLive.low, roundedPrice),
+            close: roundedPrice,
+            volume: Number((currentLive.volume + batch.addVol).toFixed(3)),
+          };
+        }
+        liveBarRef.current = nextBar;
+        setLiveTick(nextBar);
+      }
+    }, 55);
+  }, [symbol]);
+
+  // Multi-Exchange Real-Time WebSockets (Binance + OKX + Bybit) + Fast HTTP Spot Basis Sync
   useEffect(() => {
     if (tab !== 'terminal') return;
     let active = true;
     let quoteInFlight = false;
     let depthInFlight = false;
     let tapeInFlight = false;
+
+    const activeSockets = new Set<VenueId>();
+    const syncWsStatus = () => {
+      if (active) setWsLive(activeSockets.size > 0);
+    };
+
+    const pushCalibratedVenueTick = (venue: VenueId, rawPrice: number, addVol = 0) => {
+      if (!active || !Number.isFinite(rawPrice) || rawPrice <= 500) return;
+      venueRawMidRef.current[venue] = rawPrice;
+      const anchor = spotAnchorRef.current;
+      if (anchor && venueBasisRef.current[venue] === 0 && Math.abs(anchor.price - rawPrice) / rawPrice <= 0.035) {
+        venueBasisRef.current[venue] = anchor.price - rawPrice;
+      }
+      const calibrated = rawPrice + venueBasisRef.current[venue];
+      commitPriceTick(calibrated, addVol);
+    };
+
+    const pushLiveTradePrint = (print: LiveTradePrint) => {
+      const q = liveTradeQueueRef.current;
+      q.unshift(print);
+      if (q.length > 40) q.length = 40;
+      const nowMs = performance.now();
+      if (nowMs - lastTradeUiFlushMsRef.current < 180) return;
+      lastTradeUiFlushMsRef.current = nowMs;
+
+      setTape((prev) => {
+        if (!prev) return prev;
+        const merged = [...q, ...prev.trades.filter((t) => !q.some((n) => n.id === t.id))].slice(0, 40);
+        return {
+          ...prev,
+          trades: merged,
+          fetchedAt: new Date().toISOString(),
+        };
+      });
+    };
+
+    const reconnectTimers: number[] = [];
+    const pingTimers: number[] = [];
+    const sockets: WebSocket[] = [];
+
+    const scheduleReconnect = (fn: () => void, delayMs: number) => {
+      if (!active) return;
+      const id = window.setTimeout(fn, delayMs);
+      reconnectTimers.push(id);
+    };
+
+    // 1. Binance Combined Live Stream (bookTicker + aggTrade)
+    const connectBinance = (attempt = 0) => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const ws = new WebSocket(
+          'wss://stream.binance.com:9443/stream?streams=paxgusdt@bookTicker/paxgusdt@aggTrade',
+        );
+        sockets.push(ws);
+        ws.onopen = () => {
+          activeSockets.add('binance');
+          syncWsStatus();
+        };
+        ws.onmessage = (ev) => {
+          if (!active) return;
+          try {
+            const msg = JSON.parse(String(ev.data)) as {
+              stream?: string;
+              data?: {
+                b?: string;
+                a?: string;
+                p?: string;
+                q?: string;
+                m?: boolean;
+                T?: number;
+                a_id?: number;
+                l?: number;
+              };
+            };
+            const d = msg?.data;
+            if (!d) return;
+            if (msg.stream?.includes('bookTicker')) {
+              const bid = Number(d.b);
+              const ask = Number(d.a);
+              if (bid > 500 && ask > bid) {
+                pushCalibratedVenueTick('binance', (bid + ask) / 2, 0);
+              }
+            } else if (msg.stream?.includes('aggTrade')) {
+              const p = Number(d.p);
+              const q = Number(d.q);
+              const timeMs = Number(d.T) || Date.now();
+              if (p > 500 && q > 0) {
+                pushCalibratedVenueTick('binance', p, q);
+                const aligned = Number((p + venueBasisRef.current.binance).toFixed(2));
+                const usd = Math.round(aligned * q);
+                pushLiveTradePrint({
+                  id: `ws-bn-${timeMs}-${aligned}-${q}`,
+                  venue: 'Binance',
+                  pair: 'PAXG/USDT',
+                  side: d.m === false ? 'BUY' : 'SELL',
+                  price: aligned,
+                  qtyOz: Number(q.toFixed(3)),
+                  usd,
+                  timeMs,
+                  isWhale: usd >= 18_000 || q >= 5,
+                });
+              }
+            }
+          } catch {
+            // ignore malformed ws frame
+          }
+        };
+        ws.onclose = () => {
+          activeSockets.delete('binance');
+          syncWsStatus();
+          scheduleReconnect(() => connectBinance(attempt + 1), Math.min(6000, 900 * Math.pow(1.4, attempt)));
+        };
+        ws.onerror = () => ws.close();
+      } catch {
+        // WS blocked fallback handled by HTTP poller
+      }
+    };
+
+    // 2. OKX Public Live Stream (XAUT-USDT tickers + trades)
+    const connectOkx = (attempt = 0) => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const ws = new WebSocket('wss://ws.okx.com:8443/ws/v5/public');
+        sockets.push(ws);
+        let pingId = 0;
+        ws.onopen = () => {
+          activeSockets.add('okx');
+          syncWsStatus();
+          ws.send(
+            JSON.stringify({
+              op: 'subscribe',
+              args: [
+                { channel: 'tickers', instId: 'XAUT-USDT' },
+                { channel: 'trades', instId: 'XAUT-USDT' },
+              ],
+            }),
+          );
+          pingId = window.setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) ws.send('ping');
+          }, 20_000);
+          pingTimers.push(pingId);
+        };
+        ws.onmessage = (ev) => {
+          if (!active || ev.data === 'pong') return;
+          try {
+            const msg = JSON.parse(String(ev.data)) as {
+              arg?: { channel?: string };
+              data?: Array<{
+                bidPx?: string;
+                askPx?: string;
+                last?: string;
+                px?: string;
+                sz?: string;
+                side?: string;
+                ts?: string;
+                tradeId?: string;
+              }>;
+            };
+            const row = msg?.data?.[0];
+            if (!row) return;
+            if (msg.arg?.channel === 'tickers') {
+              const bid = Number(row.bidPx);
+              const ask = Number(row.askPx);
+              const last = Number(row.last);
+              const mid = bid > 500 && ask > bid ? (bid + ask) / 2 : last;
+              if (mid > 500) pushCalibratedVenueTick('okx', mid, 0);
+            } else if (msg.arg?.channel === 'trades') {
+              const p = Number(row.px);
+              const q = Number(row.sz);
+              const timeMs = Number(row.ts) || Date.now();
+              if (p > 500 && q > 0) {
+                pushCalibratedVenueTick('okx', p, q);
+                const aligned = Number((p + venueBasisRef.current.okx).toFixed(2));
+                const usd = Math.round(aligned * q);
+                pushLiveTradePrint({
+                  id: `ws-okx-${row.tradeId ?? `${timeMs}-${aligned}`}`,
+                  venue: 'OKX',
+                  pair: 'XAUT/USDT',
+                  side: String(row.side ?? '').toLowerCase() === 'buy' ? 'BUY' : 'SELL',
+                  price: aligned,
+                  qtyOz: Number(q.toFixed(3)),
+                  usd,
+                  timeMs,
+                  isWhale: usd >= 18_000 || q >= 5,
+                });
+              }
+            }
+          } catch {
+            // ignore
+          }
+        };
+        ws.onclose = () => {
+          if (pingId) window.clearInterval(pingId);
+          activeSockets.delete('okx');
+          syncWsStatus();
+          scheduleReconnect(() => connectOkx(attempt + 1), Math.min(6000, 1100 * Math.pow(1.4, attempt)));
+        };
+        ws.onerror = () => ws.close();
+      } catch {
+        // ignore
+      }
+    };
+
+    // 3. Bybit Public Live Stream (tickers.XAUTUSDT)
+    const connectBybit = (attempt = 0) => {
+      if (!active) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const ws = new WebSocket('wss://stream.bybit.com/v5/public/spot');
+        sockets.push(ws);
+        let pingId = 0;
+        ws.onopen = () => {
+          activeSockets.add('bybit');
+          syncWsStatus();
+          ws.send(JSON.stringify({ op: 'subscribe', args: ['tickers.XAUTUSDT'] }));
+          pingId = window.setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ op: 'ping' }));
+          }, 20_000);
+          pingTimers.push(pingId);
+        };
+        ws.onmessage = (ev) => {
+          if (!active) return;
+          try {
+            const msg = JSON.parse(String(ev.data)) as {
+              topic?: string;
+              data?: { lastPrice?: string; bid1Price?: string; ask1Price?: string };
+            };
+            const d = msg?.data;
+            if (!d || !msg.topic?.startsWith('tickers.')) return;
+            const bid = Number(d.bid1Price);
+            const ask = Number(d.ask1Price);
+            const last = Number(d.lastPrice);
+            const mid = bid > 500 && ask > bid ? (bid + ask) / 2 : last;
+            if (mid > 500) pushCalibratedVenueTick('bybit', mid, 0);
+          } catch {
+            // ignore
+          }
+        };
+        ws.onclose = () => {
+          if (pingId) window.clearInterval(pingId);
+          activeSockets.delete('bybit');
+          syncWsStatus();
+          scheduleReconnect(() => connectBybit(attempt + 1), Math.min(6000, 1200 * Math.pow(1.4, attempt)));
+        };
+        ws.onerror = () => ws.close();
+      } catch {
+        // ignore
+      }
+    };
 
     const pollQuote = async () => {
       if (!active || quoteInFlight || datasetIsFallbackRef.current) return;
@@ -275,21 +625,12 @@ export function useLiveMarketFeed({
       try {
         const res = await fetch(`/api/market/quote?symbol=${encodeURIComponent(symbol)}`);
         if (!res.ok || !active) return;
-        const q = (await res.json()) as { symbol: MarketSymbol; price: number; isLive: boolean };
+        const q = (await res.json()) as { symbol: MarketSymbol; price: number; isLive: boolean; source?: string };
         if (!active || !q.isLive || !Number.isFinite(q.price) || q.symbol !== symbol) return;
-        const ref = lastCandleRef.current;
-        if (ref && ref.symbol === symbol && !isPriceCompatible(q.price, ref.candle.close)) return;
-        setLivePriceOverride(q.price);
-        if (ref && ref.symbol === symbol) {
-          const last = ref.candle;
-          setLiveTick({
-            time: last.time,
-            open: last.open,
-            high: Math.max(last.high, q.price),
-            low: Math.min(last.low, q.price),
-            close: q.price,
-            volume: last.volume,
-          });
+        recalibrateVenueBases(q.price);
+        // Always update directly if no active WS stream OR if spot feed is a true XAU consensus feed
+        if (activeSockets.size === 0 || !q.source?.includes('Binance')) {
+          commitPriceTick(q.price, 0);
         }
       } catch {
         // Silent background tick error
@@ -308,6 +649,9 @@ export function useLiveMarketFeed({
           const d = (await res.json()) as MarketDepthSnapshot;
           if (active && d?.isLive && Array.isArray(d.venues) && d.venues.length > 0) {
             setDepth(d);
+            if (d.spotConsensus && Number.isFinite(d.spotConsensus)) {
+              recalibrateVenueBases(d.spotConsensus);
+            }
             return;
           }
         }
@@ -349,31 +693,57 @@ export function useLiveMarketFeed({
         void pollQuote();
         void pollDepth();
         void pollTape();
+        if (!activeSockets.has('binance')) connectBinance(0);
+        if (!activeSockets.has('okx')) connectOkx(0);
+        if (!activeSockets.has('bybit')) connectBybit(0);
       }
     };
 
+    // Start WebSockets + immediate HTTP quote/depth/tape immediately on mount!
+    connectBinance(0);
+    connectOkx(0);
+    connectBybit(0);
+    void pollQuote();
     void pollDepth();
     void pollTape();
+
     const quoteTimer = window.setInterval(() => {
       void pollQuote();
-    }, 1500);
+    }, 950);
     const depthTimer = window.setInterval(() => {
       void pollDepth();
-    }, 2500);
+    }, 2200);
     const tapeTimer = window.setInterval(() => {
       void pollTape();
-    }, 2500);
+    }, 2200);
     document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       active = false;
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      reconnectTimers.forEach((id) => window.clearTimeout(id));
+      pingTimers.forEach((id) => window.clearInterval(id));
+      sockets.forEach((ws) => {
+        try {
+          ws.onclose = null;
+          ws.onerror = null;
+          ws.close();
+        } catch {
+          // ignore
+        }
+      });
       window.clearInterval(quoteTimer);
       window.clearInterval(depthTimer);
       window.clearInterval(tapeTimer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [symbol, tab]);
+  }, [symbol, tab, commitPriceTick, recalibrateVenueBases]);
 
   const resetLiveTick = useCallback(() => {
+    pendingPriceRef.current = null;
     setLiveTick((prev) => (prev === null ? prev : null));
     setLivePriceOverride((prev) => (prev === null ? prev : null));
   }, []);
@@ -384,7 +754,7 @@ export function useLiveMarketFeed({
 
   return useMemo(
     () => ({
-      wsConnected: Boolean(depth?.isLive || tape?.isLive),
+      wsConnected: Boolean(wsLive || depth?.isLive || tape?.isLive),
       liveTick,
       livePriceOverride,
       depth,
@@ -392,6 +762,6 @@ export function useLiveMarketFeed({
       resetLiveTick,
       setDatasetIsFallback,
     }),
-    [depth, tape, liveTick, livePriceOverride, resetLiveTick, setDatasetIsFallback],
+    [wsLive, depth, tape, liveTick, livePriceOverride, resetLiveTick, setDatasetIsFallback],
   );
 }
