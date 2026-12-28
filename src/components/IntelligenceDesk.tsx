@@ -3,7 +3,6 @@ import {
   BarChart3,
   BookmarkPlus,
   BookOpen,
-  Calculator,
   Check,
   ChevronDown,
   Clock,
@@ -24,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { Translations } from '../i18n/translations';
-import { formatPrice, formatTimestamp, formatUsd } from '../quant/format';
+import { formatPrice, formatTimestamp } from '../quant/format';
 import type {
   ActiveTab,
   AnalysisSnapshot,
@@ -42,7 +41,7 @@ import { BrandMark } from './BrandMark';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { ChartOverlays } from './TradingChart';
 
-export type DeskTab = 'overview' | 'intel' | 'perf' | 'layers' | 'risk';
+export type DeskTab = 'overview' | 'intel' | 'perf' | 'layers';
 
 interface IntelligenceDeskProps {
   open: boolean;
@@ -207,8 +206,6 @@ export function IntelligenceDesk({
   const riskUsd = settings.accountBalance * (settings.riskPerTradePct / 100) * effectiveMult;
   const stopDist = signal ? signal.riskAmount : 0;
   const units = stopDist > 0 ? riskUsd / stopDist : 0;
-  const goldLots = stopDist > 0 ? units / 100 : 0;
-  const lotDisplay = goldLots.toFixed(2);
 
   const isLong = signal ? signal.direction === 'BOTTOM_LONG' : true;
   const regime = snapshot?.markov.currentRegime ?? 'RANGING';
@@ -228,7 +225,6 @@ export function IntelligenceDesk({
     { key: 'intel', label: lang === 'ar' ? 'الذكاء' : 'Intel', icon: Sparkles, dot: Boolean(signal) },
     { key: 'perf', label: lang === 'ar' ? 'الأداء' : 'Perf', icon: BarChart3 },
     { key: 'layers', label: lang === 'ar' ? 'الطبقات' : 'Layers', icon: Layers },
-    { key: 'risk', label: lang === 'ar' ? 'المخاطرة' : 'Risk', icon: Calculator },
   ];
 
   const overlayRows: Array<{
@@ -461,8 +457,8 @@ export function IntelligenceDesk({
             })}
           </div>
 
-          {/* 5-Tab Elevated Icon Rail */}
-          <div className="grid grid-cols-5 gap-1">
+          {/* 4-Tab Elevated Icon Rail */}
+          <div className="grid grid-cols-4 gap-1">
             {tabItems.map((item) => {
               const Icon = item.icon;
               const active = deskTab === item.key;
@@ -502,8 +498,8 @@ export function IntelligenceDesk({
         {/* TAB 1: MARKET PULSE */}
         {deskTab === 'overview' && (
           <div className="flex flex-col gap-3.5">
-            {/* 4 Rounded KPI Cards */}
-            <div className="grid grid-cols-4 gap-2">
+            {/* 3 Rounded KPI Cards */}
+            <div className="grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-2 py-2.5 text-center">
                 <div className="text-[10px] text-[var(--agq-muted)]">{lang === 'ar' ? 'الإشارة' : 'Signal'}</div>
                 <div
@@ -524,12 +520,6 @@ export function IntelligenceDesk({
                 <div className="text-[10px] text-[var(--agq-muted)]">{lang === 'ar' ? 'التوافق' : 'Align'}</div>
                 <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--agq-gold)]">
                   {signal ? `${signal.confluenceCount}/${signal.maxConfluences}` : '—'}
-                </div>
-              </div>
-              <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-2 py-2.5 text-center">
-                <div className="text-[10px] text-[var(--agq-muted)]">{lang === 'ar' ? 'اللوت' : 'Size'}</div>
-                <div className="mt-1 font-mono text-xs font-bold tabular-nums text-[var(--agq-gold)]">
-                  {signal ? lotDisplay : '0.00'}
                 </div>
               </div>
             </div>
@@ -1472,71 +1462,27 @@ export function IntelligenceDesk({
           </div>
         )}
 
-        {/* TAB 5: RISK & LOT CALCULATOR */}
-        {deskTab === 'risk' && (
-          <div className="flex flex-col gap-3.5 text-xs">
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
-                <span>{t.accountBalance}</span>
-                <input
-                  type="number"
-                  min={100}
-                  step={100}
-                  value={settings.accountBalance}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 0) onUpdateSettings({ accountBalance: v });
-                  }}
-                  className="rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-3 py-2 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
-                <span>{t.riskPct}</span>
-                <input
-                  type="number"
-                  min={0.1}
-                  max={10}
-                  step={0.25}
-                  value={settings.riskPerTradePct}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 0.1 && v <= 20) onUpdateSettings({ riskPerTradePct: v });
-                  }}
-                  className="rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-3 py-2 font-mono text-xs tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
-                />
-              </label>
-            </div>
-            <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] p-3 flex flex-col gap-2 text-[11px]">
-              <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.riskUsd}</span><strong className="font-mono text-[var(--agq-ink)]">{formatUsd(riskUsd)}</strong></div>
-              <div className="flex justify-between"><span className="text-[var(--agq-muted)]">{t.stopDistance}</span><strong className="font-mono text-[var(--agq-ink)]">{stopDist > 0 ? formatPrice(stopDist, symbol) : '—'}</strong></div>
-              <div className="flex justify-between border-t border-[var(--agq-border)] pt-2">
-                <span className="text-[var(--agq-muted)]">{t.goldLots}</span>
-                <strong className="font-mono text-sm text-[var(--agq-gold)]">
-                  {stopDist > 0 ? `${goldLots.toFixed(2)} lot (${units.toFixed(1)} oz)` : '—'}
-                </strong>
-              </div>
-            </div>
+        {/* Quick Journal Actions, PWA Install & Desktop Shortcut Guide */}
+        <div className="mt-4 flex flex-col gap-2.5 border-t border-[var(--agq-border)] pt-3">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={handleSave}
               disabled={!signal}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--agq-gold)] px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--agq-gold)] px-3 py-2 text-[11px] font-bold text-white disabled:opacity-45 cursor-pointer"
             >
-              {savedId === signal?.id ? <Check className="h-3.5 w-3.5" /> : <BookmarkPlus className="h-3.5 w-3.5" />}
-              <span>{savedId === signal?.id ? t.savedToast : t.saveToJournal}</span>
+              {savedId === signal?.id ? <Check className="h-3.5 w-3.5 shrink-0" /> : <BookmarkPlus className="h-3.5 w-3.5 shrink-0" />}
+              <span className="truncate">{savedId === signal?.id ? t.savedToast : t.saveToJournal}</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigateTab('journal')}
-              className="w-full rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-4 py-2 text-xs font-semibold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3 py-2 text-[11px] font-semibold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
             >
-              {lang === 'ar' ? 'فتح سجل الصفقات' : 'Open Trade Journal'}
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{lang === 'ar' ? 'سجل الصفقات' : 'Journal'}</span>
             </button>
           </div>
-        )}
-
-        {/* PWA Install Action & Desktop Shortcut Guide */}
-        <div className="mt-4 flex flex-col gap-2.5 border-t border-[var(--agq-border)] pt-3">
           <PWAInstallButton lang={lang} />
           <div className="hidden lg:flex flex-col gap-1.5 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/55 p-2.5 text-[10px]">
             <div className="font-bold text-[var(--agq-muted)]">
