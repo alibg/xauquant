@@ -8,9 +8,17 @@ import { IntelligenceDesk } from './components/IntelligenceDesk';
 import { JournalView } from './components/JournalView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
+import { useFirebaseAuth } from './contexts/FirebaseContext';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
 import { TRANSLATIONS } from './i18n/translations';
 import { hydrateSettingsMap, readJsonStorage, STORAGE_KEYS, writeJsonStorage } from './lib/storage';
+import {
+  createCloudJournalEntry,
+  deleteCloudJournalEntry,
+  importCloudJournalEntries,
+  subscribeJournalEntries,
+  updateCloudJournalEntry,
+} from './services/journalStore';
 import { runAnalysisAndBacktest } from './quant/engine';
 import { playSniperTone } from './quant/format';
 import { annotateSnapshotWithIfca, runIfcaComparison } from './quant/ifcaEngine';
@@ -105,9 +113,28 @@ export default function App() {
   const [radarScanning, setRadarScanning] = useState<boolean>(false);
   const [soundAlerts, setSoundAlerts] = useState<boolean>(false);
 
-  const [journal, setJournal] = useState<JournalEntry[]>(() =>
+  const {
+    user,
+    authReady,
+    profileReady,
+    authBusy,
+    authError,
+    signInWithGoogle,
+    signOutUser,
+  } = useFirebaseAuth();
+  const isCloudJournalActive = Boolean(authReady && user && user.emailVerified && profileReady);
+  const cloudUid = isCloudJournalActive && user ? user.uid : null;
+
+  const [localJournal, setLocalJournal] = useState<JournalEntry[]>(() =>
     readJsonStorage<JournalEntry[]>(STORAGE_KEYS.journal, []),
   );
+  const [cloudJournal, setCloudJournal] = useState<JournalEntry[]>([]);
+  const [cloudLoading, setCloudLoading] = useState<boolean>(false);
+  const [journalSyncError, setJournalSyncError] = useState<string | null>(null);
+  const [migratingLocal, setMigratingLocal] = useState<boolean>(false);
+
+  const journal = cloudUid ? cloudJournal : localJournal;
+
   const [savedReports, setSavedReports] = useState<BacktestResult[]>(() =>
     readJsonStorage<BacktestResult[]>(STORAGE_KEYS.reports, []),
   );
@@ -228,8 +255,31 @@ export default function App() {
   }, [engineMode]);
 
   useEffect(() => {
-    writeJsonStorage(STORAGE_KEYS.journal, journal);
-  }, [journal]);
+    writeJsonStorage(STORAGE_KEYS.journal, localJournal);
+  }, [localJournal]);
+
+  useEffect(() => {
+    if (!cloudUid) {
+      setCloudJournal([]);
+      setCloudLoading(false);
+      setJournalSyncError(null);
+      return;
+    }
+    setCloudLoading(true);
+    setJournalSyncError(null);
+    const unsubscribe = subscribeJournalEntries(
+      cloudUid,
+      (items) => {
+        setCloudJournal(items);
+        setCloudLoading(false);
+      },
+      (err) => {
+        setCloudLoading(false);
+        setJournalSyncError(err.message);
+      },
+    );
+    return unsubscribe;
+  }, [cloudUid]);
 
   useEffect(() => {
     writeJsonStorage(STORAGE_KEYS.reports, savedReports);
@@ -244,7 +294,7 @@ export default function App() {
       if (!e.newValue) return;
       try {
         if (e.key === STORAGE_KEYS.journal) {
-          setJournal(JSON.parse(e.newValue) as JournalEntry[]);
+          setLocalJournal(JSON.parse(e.newValue) as JournalEntry[]);
         } else if (e.key === STORAGE_KEYS.reports) {
           setSavedReports(JSON.parse(e.newValue) as BacktestResult[]);
         } else if (e.key === STORAGE_KEYS.settings) {
@@ -652,6 +702,94 @@ export default function App() {
     setTab('terminal');
   };
 
+  const handleJournalAdd = useCallback(
+    async (entry: JournalEntry) => {
+      if (cloudUid) {
+        setJournalSyncError(null);
+        try {
+          await createCloudJournalEntry(cloudUid, entry);
+        } catch (err) {
+          setJournalSyncError(err instanceof Error ? err.message : 'Failed to save trade.');
+        }
+        return;
+      }
+      setLocalJournal((prev) => [entry, ...prev]);
+    },
+    [cloudUid],
+  );
+
+  const handleJournalUpdate = useCallback(
+    async (id: string, patch: Partial<JournalEntry>) => {
+      if (cloudUid) {
+        const existing = cloudJournal.find((e) => e.id === id);
+        if (!existing) return;
+        setJournalSyncError(null);
+        try {
+          await updateCloudJournalEntry(cloudUid, id, existing, patch);
+        } catch (err) {
+          setJournalSyncError(err instanceof Error ? err.message : 'Failed to update trade.');
+        }
+        return;
+      }
+      setLocalJournal((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+    },
+    [cloudUid, cloudJournal],
+  );
+
+  const handleJournalDelete = useCallback(
+    async (id: string) => {
+      if (cloudUid) {
+        setJournalSyncError(null);
+        try {
+          await deleteCloudJournalEntry(cloudUid, id);
+        } catch (err) {
+          setJournalSyncError(err instanceof Error ? err.message : 'Failed to delete trade.');
+        }
+        return;
+      }
+      setLocalJournal((prev) => prev.filter((e) => e.id !== id));
+    },
+    [cloudUid],
+  );
+
+  const handleJournalImport = useCallback(
+    async (imported: JournalEntry[]) => {
+      if (cloudUid) {
+        setJournalSyncError(null);
+        try {
+          await importCloudJournalEntries(
+            cloudUid,
+            imported,
+            new Set(cloudJournal.map((e) => e.id)),
+          );
+        } catch (err) {
+          setJournalSyncError(err instanceof Error ? err.message : 'Failed to import trades.');
+        }
+        return;
+      }
+      setLocalJournal(imported);
+    },
+    [cloudUid, cloudJournal],
+  );
+
+  const handleMigrateLocalToCloud = useCallback(async () => {
+    if (!cloudUid || localJournal.length === 0) return;
+    setMigratingLocal(true);
+    setJournalSyncError(null);
+    try {
+      await importCloudJournalEntries(
+        cloudUid,
+        localJournal,
+        new Set(cloudJournal.map((e) => e.id)),
+      );
+      setLocalJournal([]);
+    } catch (err) {
+      setJournalSyncError(err instanceof Error ? err.message : 'Failed to sync local trades.');
+    } finally {
+      setMigratingLocal(false);
+    }
+  }, [cloudUid, localJournal, cloudJournal]);
+
   const handleSaveSignalToJournal = (sig: QuantSignal, positionUnits: number, riskUsd: number) => {
     const dirSign = sig.direction === 'TOP_SHORT' ? -1 : 1;
     const clampVal = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -683,7 +821,7 @@ export default function App() {
       ifcaFingerprint,
       notes: lang === 'ar' ? sig.summaryAr : sig.summaryEn,
     };
-    setJournal((prev) => [entry, ...prev]);
+    void handleJournalAdd(entry);
   };
 
   const handleToggleFullscreen = () => {
@@ -950,12 +1088,21 @@ export default function App() {
         {tab === 'journal' && (
           <JournalView
             entries={journal}
-            onAdd={(entry) => setJournal((prev) => [entry, ...prev])}
-            onUpdate={(id, patch) =>
-              setJournal((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)))
-            }
-            onDelete={(id) => setJournal((prev) => prev.filter((e) => e.id !== id))}
-            onImport={(imported) => setJournal(imported)}
+            onAdd={(entry) => void handleJournalAdd(entry)}
+            onUpdate={(id, patch) => void handleJournalUpdate(id, patch)}
+            onDelete={(id) => void handleJournalDelete(id)}
+            onImport={(imported) => void handleJournalImport(imported)}
+            cloudUser={user ? { displayName: user.displayName ?? user.email ?? 'Trader', email: user.email, emailVerified: user.emailVerified } : null}
+            authBusy={authBusy}
+            cloudActive={isCloudJournalActive}
+            cloudLoading={cloudLoading}
+            syncError={journalSyncError ?? authError}
+            localDraftCount={cloudUid ? localJournal.length : 0}
+            migratingLocal={migratingLocal}
+            onSignIn={() => void signInWithGoogle()}
+            onSignOut={() => void signOutUser()}
+            onMigrateLocal={() => void handleMigrateLocalToCloud()}
+            defaultEntryPrice={livePrice ?? undefined}
             t={t}
             lang={lang}
           />

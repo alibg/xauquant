@@ -1,8 +1,15 @@
-import { Download, Plus, Trash2, Upload } from 'lucide-react';
+import { Cloud, CloudOff, Download, LogIn, LogOut, Plus, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice, formatUsd } from '../quant/format';
 import type { JournalEntry, Language, MarketSymbol, SignalDirection, Timeframe } from '../quant/types';
+import { isTerminalJournalStatus } from '../services/journalStore';
+
+interface CloudUserSummary {
+  displayName: string;
+  email: string | null;
+  emailVerified: boolean;
+}
 
 interface JournalViewProps {
   entries: JournalEntry[];
@@ -10,6 +17,17 @@ interface JournalViewProps {
   onUpdate: (id: string, patch: Partial<JournalEntry>) => void;
   onDelete: (id: string) => void;
   onImport: (entries: JournalEntry[]) => void;
+  cloudUser?: CloudUserSummary | null;
+  authBusy?: boolean;
+  cloudActive?: boolean;
+  cloudLoading?: boolean;
+  syncError?: string | null;
+  localDraftCount?: number;
+  migratingLocal?: boolean;
+  onSignIn?: () => void;
+  onSignOut?: () => void;
+  onMigrateLocal?: () => void;
+  defaultEntryPrice?: number;
   t: Translations;
   lang: Language;
 }
@@ -22,6 +40,17 @@ export function JournalView({
   onUpdate,
   onDelete,
   onImport,
+  cloudUser = null,
+  authBusy = false,
+  cloudActive = false,
+  cloudLoading = false,
+  syncError = null,
+  localDraftCount = 0,
+  migratingLocal = false,
+  onSignIn,
+  onSignOut,
+  onMigrateLocal,
+  defaultEntryPrice,
   t,
   lang,
 }: JournalViewProps) {
@@ -237,7 +266,19 @@ export function JournalView({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setShowAdd((v) => !v)}
+            onClick={() => {
+              if (!showAdd && defaultEntryPrice && defaultEntryPrice > 0) {
+                const rounded = Number(defaultEntryPrice.toFixed(2));
+                const stopDist = Math.max(5, Number((rounded * 0.005).toFixed(2)));
+                setForm((prev) => ({
+                  ...prev,
+                  entry: rounded,
+                  stopLoss: prev.direction === 'TOP_SHORT' ? Number((rounded + stopDist).toFixed(2)) : Number((rounded - stopDist).toFixed(2)),
+                  takeProfit: prev.direction === 'TOP_SHORT' ? Number((rounded - stopDist * 2.5).toFixed(2)) : Number((rounded + stopDist * 2.5).toFixed(2)),
+                }));
+              }
+              setShowAdd((v) => !v);
+            }}
             className="flex items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 whitespace-nowrap cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -262,6 +303,95 @@ export function JournalView({
           <input ref={fileRef} type="file" accept="application/json" onChange={handleImportJson} className="hidden" />
         </div>
       </div>
+
+      {/* Cloud Database Account Bar */}
+      {(onSignIn || onSignOut) && (
+        <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5 text-xs">
+            {cloudActive ? (
+              <Cloud className="h-4 w-4 shrink-0 text-[var(--agq-bull)]" />
+            ) : (
+              <CloudOff className="h-4 w-4 shrink-0 text-[var(--agq-muted)]" />
+            )}
+            <div className="flex flex-col">
+              <span className="font-semibold text-[var(--agq-ink)]">
+                {cloudActive
+                  ? lang === 'ar'
+                    ? `السحابة متصلة · ${cloudUser?.displayName ?? ''}`
+                    : `Cloud synced · ${cloudUser?.displayName ?? ''}`
+                  : lang === 'ar'
+                    ? 'وضع محلي — سجّل الدخول لحفظ الصفقات في قاعدة البيانات السحابية'
+                    : 'Local mode — sign in to save trades to cloud database'}
+              </span>
+              {cloudLoading && (
+                <span className="text-[11px] text-[var(--agq-muted)]">
+                  {lang === 'ar' ? 'جارٍ مزامنة سجل الصفقات...' : 'Syncing trade journal...'}
+                </span>
+              )}
+              {cloudUser && !cloudUser.emailVerified && (
+                <span className="text-[11px] text-[var(--agq-bear)]">
+                  {lang === 'ar' ? 'يرجى تأكيد بريدك الإلكتروني لتفعيل الحفظ السحابي.' : 'Please verify your email to enable cloud sync.'}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {cloudActive && localDraftCount > 0 && onMigrateLocal && (
+              <button
+                type="button"
+                disabled={migratingLocal}
+                onClick={onMigrateLocal}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--agq-gold)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>
+                  {migratingLocal
+                    ? lang === 'ar'
+                      ? 'جارٍ الرفع...'
+                      : 'Uploading...'
+                    : lang === 'ar'
+                      ? `نقل ${localDraftCount} صفقة محلية للسحابة`
+                      : `Upload ${localDraftCount} local trades`}
+                </span>
+              </button>
+            )}
+            {cloudUser ? (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={onSignOut}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-3 py-1.5 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-bear)] hover:text-[var(--agq-bear)] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={onSignIn}
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-gold)] bg-[var(--agq-gold-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--agq-gold)] transition-colors hover:bg-[var(--agq-gold)] hover:text-white disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>{authBusy ? (lang === 'ar' ? 'جارٍ الدخول...' : 'Signing in...') : lang === 'ar' ? 'دخول بحساب Google' : 'Sign in with Google'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {syncError && (
+        <div className="rounded-xl border border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] px-4 py-2.5 text-xs text-[var(--agq-bear)]">
+          {syncError.includes('Quota exceeded')
+            ? lang === 'ar'
+              ? 'تم تجاوز الحصة اليومية المجانية لقاعدة البيانات. تُعاد تلقائياً في اليوم التالي.'
+              : 'Database free daily quota exceeded. It resets automatically tomorrow.'
+            : lang === 'ar'
+              ? 'تعذّر إتمام المزامنة السحابية. يرجى المحاولة مجدداً.'
+              : 'Cloud sync failed. Please try again.'}
+        </div>
+      )}
 
       {/* Summary KPIs */}
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-border)] sm:grid-cols-4">
@@ -501,7 +631,7 @@ export function JournalView({
                         )}
                       </td>
                       <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(entry.status)}`}>
-                        {isEditing ? (
+                        {isEditing && !isTerminalJournalStatus(entry.status) ? (
                           <select
                             value={editDraft.status}
                             onChange={(e) => setEditDraft({ ...editDraft, status: e.target.value as JournalEntry['status'] })}
@@ -524,7 +654,7 @@ export function JournalView({
                         {formatPrice(entry.stopLoss, entry.symbol)}
                       </td>
                       <td className="px-3 py-2.5 text-end font-mono tabular-nums">
-                        {isEditing ? (
+                        {isEditing && !isTerminalJournalStatus(entry.status) ? (
                           <input
                             type="number"
                             step={0.1}
@@ -542,7 +672,7 @@ export function JournalView({
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-end font-mono tabular-nums">
-                        {isEditing ? (
+                        {isEditing && !isTerminalJournalStatus(entry.status) ? (
                           <input
                             type="number"
                             value={editDraft.realizedPnl}
@@ -564,6 +694,11 @@ export function JournalView({
                             <button
                               type="button"
                               onClick={() => {
+                                if (isTerminalJournalStatus(entry.status)) {
+                                  onUpdate(entry.id, { notes: editDraft.notes });
+                                  setEditingId(null);
+                                  return;
+                                }
                                 const parsedR = editDraft.realizedR === '' ? undefined : Number(editDraft.realizedR);
                                 const r = parsedR !== undefined && Number.isFinite(parsedR) ? parsedR : undefined;
                                 const parsedPnl = editDraft.realizedPnl === '' ? undefined : Number(editDraft.realizedPnl);
@@ -608,7 +743,7 @@ export function JournalView({
                               }}
                               className="rounded border border-[var(--agq-border-strong)] px-2 py-1 text-[11px] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
                             >
-                              {t.closeTrade}
+                              {isTerminalJournalStatus(entry.status) ? (lang === 'ar' ? 'ملاحظة' : 'Note') : t.closeTrade}
                             </button>
                             <button
                               type="button"

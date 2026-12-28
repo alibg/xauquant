@@ -1,0 +1,146 @@
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase';
+
+const MAX_DISPLAY_NAME = 80;
+
+interface FirebaseContextValue {
+  user: User | null;
+  authReady: boolean;
+  profileReady: boolean;
+  authBusy: boolean;
+  authError: string | null;
+  signInWithGoogle: () => Promise<void>;
+  signOutUser: () => Promise<void>;
+  clearAuthError: () => void;
+}
+
+const FirebaseContext = createContext<FirebaseContextValue | null>(null);
+
+function sanitizeDisplayName(user: User): string {
+  const raw = (user.displayName ?? user.email?.split('@')[0] ?? 'Trader').trim();
+  const clipped = raw.slice(0, MAX_DISPLAY_NAME);
+  return clipped.length >= 1 ? clipped : 'Trader';
+}
+
+async function ensureUserProfile(user: User): Promise<void> {
+  if (!user.emailVerified) return;
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: user.uid,
+        displayName: sanitizeDisplayName(user),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function FirebaseProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [profileReady, setProfileReady] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (!active) return;
+      setUser(nextUser);
+      setProfileReady(false);
+      if (nextUser) {
+        try {
+          await ensureUserProfile(nextUser);
+          if (active) setProfileReady(true);
+        } catch (err) {
+          if (active) {
+            setAuthError(err instanceof Error ? err.message : 'Profile sync error');
+            setProfileReady(false);
+          }
+        }
+      } else {
+        setProfileReady(false);
+      }
+      if (active) setAuthReady(true);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthError(msg);
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const signOutUser = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signOut(auth);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+
+  const value = useMemo<FirebaseContextValue>(
+    () => ({
+      user,
+      authReady,
+      profileReady,
+      authBusy,
+      authError,
+      signInWithGoogle,
+      signOutUser,
+      clearAuthError,
+    }),
+    [user, authReady, profileReady, authBusy, authError, signInWithGoogle, signOutUser, clearAuthError],
+  );
+
+  return <FirebaseContext.Provider value={value}>{children}</FirebaseContext.Provider>;
+}
+
+export function useFirebaseAuth(): FirebaseContextValue {
+  const ctx = useContext(FirebaseContext);
+  if (!ctx) {
+    throw new Error('useFirebaseAuth must be used inside FirebaseProvider');
+  }
+  return ctx;
+}
