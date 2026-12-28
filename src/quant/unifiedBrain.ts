@@ -1,7 +1,13 @@
+import { evaluateActiveInferencePolicy } from './activeInferencePolicy';
+import { summarizeLatestBocpd } from './bayesianChangepoint';
+import { evaluateCausalGate } from './causalGate';
+import { coordinateGlobalWorkspace, type GlobalWorkspaceState } from './globalWorkspace';
 import { computeVolumeRatio } from './indicators';
+import { evaluatePredictiveCoding } from './predictiveCoding';
 import { detectReversalTrapAtBar } from './traps';
 import type {
   AnalysisSnapshot,
+  BacktestTrade,
   EngineSettings,
   JournalEntry,
   MarketDepthSnapshot,
@@ -43,6 +49,7 @@ export interface UnifiedBrainSummary {
   depthNoteAr: string;
   depthNoteEn: string;
   exitGuard: LiveExitGuard | null;
+  workspace: GlobalWorkspaceState | null;
 }
 
 function getCurrentUtcSessionKey(unixSeconds: number): SessionEdgeRow['session'] {
@@ -193,8 +200,9 @@ export function evaluateUnifiedBrain(params: {
   radarItems: RadarOpportunity[];
   sessionRows?: SessionEdgeRow[];
   depth?: MarketDepthSnapshot | null;
+  backtestTrades?: BacktestTrade[];
 }): UnifiedBrainSummary {
-  const { snapshot, signal, livePrice, settings, journal, sessionRows, depth } = params;
+  const { snapshot, signal, livePrice, settings, journal, sessionRows, depth, backtestTrades = [] } = params;
 
   // 1. Portfolio Heat from OPEN or active PLANNED journal positions
   const activeEntries = journal.filter((j) => j.status === 'OPEN' || j.status === 'PLANNED');
@@ -264,19 +272,56 @@ export function evaluateUnifiedBrain(params: {
     }
   }
 
-  // 4. Unified Position Sizing Multiplier
+  // 4. Cognitive Architecture (BOCPD + Predictive Coding + Causal Gate + Active Inference + Global Workspace)
+  let workspace: GlobalWorkspaceState | null = null;
+  if (snapshot && snapshot.candles.length > 0) {
+    const closesForSignal =
+      signal && signal.barIndex >= 0 && signal.barIndex < snapshot.candles.length
+        ? snapshot.candles.slice(0, signal.barIndex + 1).map((c) => c.close)
+        : snapshot.candles.map((c) => c.close);
+
+    const bocpd = summarizeLatestBocpd(closesForSignal);
+    const predictive = evaluatePredictiveCoding(snapshot, signal);
+    const causal = evaluateCausalGate({
+      signals: snapshot.signals,
+      trades: backtestTrades,
+      activeSignal: signal,
+      journal,
+    });
+    const policy = evaluateActiveInferencePolicy({
+      signal,
+      predictive,
+      bocpd,
+      causalInvariantScore: causal.invariantScore,
+    });
+    workspace = coordinateGlobalWorkspace({
+      signal,
+      predictive,
+      bocpd,
+      policy,
+      causal,
+      depthBias,
+    });
+  }
+
+  // 5. Unified Position Sizing Multiplier
   let mult = signal?.ifca?.sizeMultiplier ?? 1.0;
   mult *= sessionScale * depthScale;
+  if (workspace) {
+    mult *= workspace.cognitiveSizeScale === 0 ? 0 : workspace.cognitiveSizeScale;
+  }
 
   // Cap single trade if total portfolio heat already >= 2.5%
   if (openPortfolioHeatPct >= 2.5) {
     mult *= 0.55;
   }
 
-  const unifiedSizeMultiplier =
-    signal && (signal.ifca?.sizeMultiplier ?? 1) === 0
-      ? 0
-      : Number(Math.max(0.35, Math.min(1.45, mult)).toFixed(2));
+  const hardVeto =
+    (signal && (signal.ifca?.sizeMultiplier ?? 1) === 0) ||
+    workspace?.cognitiveSizeScale === 0;
+  const unifiedSizeMultiplier = hardVeto
+    ? 0
+    : Number(Math.max(0.30, Math.min(1.45, mult)).toFixed(2));
   const riskAdjustedPct = Number((settings.riskPerTradePct * unifiedSizeMultiplier).toFixed(2));
 
   const exitGuard =
@@ -296,5 +341,6 @@ export function evaluateUnifiedBrain(params: {
     depthNoteAr,
     depthNoteEn,
     exitGuard,
+    workspace,
   };
 }

@@ -1,3 +1,4 @@
+import { computeBocpdSeries } from './bayesianChangepoint';
 import type { AnalysisSnapshot, BacktestResult, BacktestTrade, FactorKey, QuantSignal } from './types';
 
 export interface SrpcSideMetrics {
@@ -55,6 +56,9 @@ export interface SrpcComparisonResult {
   memoryCount: number;
   lastLambda: number;
   lastBrier: number;
+  avgChangepointProb?: number;
+  lastChangepointProb?: number;
+  detectedShifts?: number;
 }
 
 interface EpisodicMemoryItem {
@@ -242,6 +246,7 @@ export function runSrpcComparison(
 ): SrpcComparisonResult {
   const closes = snapshot.candles.map((c) => c.close);
   const surpriseSeries = computeKalmanSurpriseSeries(closes);
+  const bocpdSeries = computeBocpdSeries(closes);
 
   const signalById = new Map<string, QuantSignal>();
   for (const s of snapshot.signals) signalById.set(s.id, s);
@@ -304,6 +309,7 @@ export function runSrpcComparison(
     activeFactors: FactorKey[];
     features: [number, number, number, number, number];
     surpriseZ: number;
+    changepointProb: number;
     isShadow: boolean;
   }
   const pending: PendingEntry[] = [];
@@ -315,10 +321,12 @@ export function runSrpcComparison(
     recentNetRs.push(entry.netR);
     if (recentNetRs.length > 20) recentNetRs.shift();
 
-    // Adaptive forgetting factor (changepoint plasticity): drop λ when errors surge
+    // Adaptive forgetting factor (BOCPD changepoint plasticity + rolling Brier surge)
     errorEwma = 0.82 * errorEwma + 0.18 * brierErr;
     const errorRatio = errorEwma / 0.23;
-    rollingLambda = Math.max(0.86, Math.min(0.975, 0.97 - Math.max(0, errorRatio - 0.95) * 0.14));
+    const errorLambda = 0.97 - Math.max(0, errorRatio - 0.95) * 0.14;
+    const bocpdLambda = 0.972 - entry.changepointProb * 0.17;
+    rollingLambda = Math.max(0.82, Math.min(0.975, 0.55 * errorLambda + 0.45 * bocpdLambda));
 
     // Shadow learning uses slightly gentler weight (0.65) so virtual trials accelerate adaptation safely
     const sampleWeight = entry.isShadow ? 0.65 : 1.0;
@@ -382,6 +390,8 @@ export function runSrpcComparison(
   let shadowLearnedCount = 0;
   let lambdaSum = 0;
   let surpriseSum = 0;
+  let cpProbSum = 0;
+  let detectedShifts = 0;
 
   for (const tr of chronTrades) {
     // Strictly causal resolution of all previously completed real & shadow trades
@@ -399,6 +409,12 @@ export function runSrpcComparison(
       barIdx > 0 ? (surpriseSeries[barIdx - 1] ?? 0) : 0,
       barIdx > 1 ? (surpriseSeries[barIdx - 2] ?? 0) : 0,
     );
+    const localCpProb = Math.max(
+      bocpdSeries[barIdx]?.changepointProb ?? 0,
+      barIdx > 0 ? (bocpdSeries[barIdx - 1]?.changepointProb ?? 0) : 0,
+    );
+    cpProbSum += localCpProb;
+    if (localCpProb >= 0.34) detectedShifts += 1;
 
     const activeFactors: FactorKey[] = sig
       ? sig.factors.filter((f) => f.active).map((f) => f.key)
@@ -544,6 +560,7 @@ export function runSrpcComparison(
       activeFactors,
       features,
       surpriseZ: localSurprise,
+      changepointProb: localCpProb,
       isShadow,
     });
   }
@@ -600,5 +617,10 @@ export function runSrpcComparison(
       recentBrier.length > 0
         ? Number((recentBrier.reduce((a, b) => a + b, 0) / recentBrier.length).toFixed(4))
         : 0.24,
+    avgChangepointProb:
+      chronTrades.length > 0 ? Number((cpProbSum / chronTrades.length).toFixed(3)) : 0,
+    lastChangepointProb:
+      bocpdSeries.length > 0 ? bocpdSeries[bocpdSeries.length - 1].changepointProb : 0,
+    detectedShifts,
   };
 }

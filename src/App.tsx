@@ -884,6 +884,7 @@ export default function App() {
         radarItems,
         sessionRows: ifcaComparison?.sessionBreakdown,
         depth,
+        backtestTrades,
       }),
     [
       symbol,
@@ -895,6 +896,7 @@ export default function App() {
       radarItems,
       ifcaComparison,
       depth,
+      backtestTrades,
     ],
   );
 

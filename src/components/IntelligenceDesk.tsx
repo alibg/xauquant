@@ -185,10 +185,11 @@ export function IntelligenceDesk({
   const [deskTab, setDeskTab] = useState<DeskTab>('overview');
   const [depthView, setDepthView] = useState<'ladder' | 'venues'>('ladder');
   const [savedId, setSavedId] = useState<string | null>(null);
-  const [intelOpen, setIntelOpen] = useState<{ factors: boolean; regime: boolean; log: boolean }>({
+  const [intelOpen, setIntelOpen] = useState<{ factors: boolean; regime: boolean; log: boolean; cognitive: boolean }>({
     factors: false,
     regime: false,
     log: false,
+    cognitive: false,
   });
 
   const metrics = useMemo(() => computeRealSessionMetrics(snapshot), [snapshot]);
@@ -1092,6 +1093,152 @@ export function IntelligenceDesk({
                     </div>
                   </div>
                 )}
+
+                {/* Dual-Process Cognitive Architecture: FEP + BOCPD + Causal Gate + Global Workspace */}
+                {unifiedBrain?.workspace && (() => {
+                  const ws = unifiedBrain.workspace;
+                  const isSys2 = ws.mode === 'SYSTEM_2_IGNITION';
+                  const actionTone =
+                    ws.dominantAction === 'ENTER'
+                      ? 'text-[var(--agq-bull)]'
+                      : ws.dominantAction === 'ABSTAIN'
+                        ? 'text-[var(--agq-bear)]'
+                        : 'text-[var(--agq-gold)]';
+                  const actionLabelAr: Record<typeof ws.dominantAction, string> = {
+                    ENTER: 'دخول كامل',
+                    REDUCE: 'تخفيف حجم',
+                    WAIT: 'انتظار تأكيد',
+                    ABSTAIN: 'امتناع',
+                  };
+                  return (
+                    <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)] overflow-hidden text-[11px]">
+                      <div className="p-3 flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[var(--agq-ink)]">
+                            {lang === 'ar' ? 'الإدراك الرياضي · FEP / GWT' : 'Cognitive Core · FEP / GWT'}
+                          </span>
+                          <span
+                            className={`font-mono text-[9.5px] font-bold px-2 py-0.5 rounded-md border ${
+                              isSys2
+                                ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                                : 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                            }`}
+                          >
+                            {isSys2 ? 'SYS 2 · IGNITION' : 'SYS 1 · FAST'}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-1.5 text-center font-mono tabular-nums">
+                          <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)] py-1.5 px-1">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">F (FEP)</div>
+                            <div className={`text-[11px] font-bold ${ws.predictive.status === 'SURPRISE' ? 'text-[var(--agq-bear)]' : ws.predictive.status === 'COHERENT' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-gold)]'}`}>
+                              {ws.predictive.freeEnergy.toFixed(2)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)] py-1.5 px-1">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">BOCPD</div>
+                            <div className={`text-[11px] font-bold ${ws.bocpd.status === 'SHIFT_DETECTED' ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-ink)]'}`}>
+                              {Math.round(ws.bocpd.latest.changepointProb * 100)}%
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)] py-1.5 px-1">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">{lang === 'ar' ? 'سببي' : 'Causal'}</div>
+                            <div className="text-[11px] font-bold text-[var(--agq-ink)]">
+                              {ws.causal.invariantScore}%
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)] py-1.5 px-1">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">G(π)</div>
+                            <div className={`text-[10.5px] font-bold truncate ${actionTone}`}>
+                              {lang === 'ar' ? actionLabelAr[ws.dominantAction] : ws.dominantAction}
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="text-[10.5px] leading-snug text-[var(--agq-muted)]">
+                          {lang === 'ar' ? ws.ignitionReasonAr : ws.ignitionReasonEn}
+                        </p>
+
+                        <div className="flex flex-col gap-0.5 text-[10px] text-[var(--agq-muted)]">
+                          <div>{lang === 'ar' ? ws.predictive.noteAr : ws.predictive.noteEn}</div>
+                          <div>{lang === 'ar' ? ws.bocpd.noteAr : ws.bocpd.noteEn}</div>
+                          <div>{lang === 'ar' ? ws.causal.noteAr : ws.causal.noteEn}</div>
+                          {ws.causal.journalCounterfactualNoteAr && (
+                            <div className="text-[var(--agq-gold)]">
+                              {lang === 'ar' ? ws.causal.journalCounterfactualNoteAr : ws.causal.journalCounterfactualNoteEn}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setIntelOpen((p) => ({ ...p, cognitive: !p.cognitive }))}
+                        aria-expanded={intelOpen.cognitive}
+                        className="flex w-full items-center justify-between border-t border-[var(--agq-border)] px-3 py-2 text-[10.5px] font-semibold text-[var(--agq-ink)] hover:bg-[var(--agq-card)]/70 transition-colors cursor-pointer"
+                      >
+                        <span>
+                          {lang === 'ar'
+                            ? `أوزان الانتباه GWT · القائد: ${ws.winningLabelAr}`
+                            : `GWT Attention · Winner: ${ws.winningLabelEn}`}
+                        </span>
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${intelOpen.cognitive ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {intelOpen.cognitive && (
+                        <div className="border-t border-[var(--agq-border)] px-3 py-2.5 flex flex-col gap-2.5 bg-[var(--agq-card)]/40">
+                          <div className="flex flex-col gap-1.5">
+                            {ws.attention.map((a) => {
+                              const pct = Math.round(a.weight * 100);
+                              const barColor =
+                                a.stance === 'ALERT'
+                                  ? 'bg-[var(--agq-bear)]'
+                                  : a.stance === 'SUPPORT'
+                                    ? 'bg-[var(--agq-bull)]'
+                                    : 'bg-[var(--agq-gold)]';
+                              return (
+                                <div key={a.key} className="flex flex-col gap-0.5 text-[10px]">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[var(--agq-ink)] font-medium">
+                                      {lang === 'ar' ? a.labelAr : a.labelEn}
+                                    </span>
+                                    <span className="font-mono tabular-nums text-[var(--agq-muted)]">
+                                      {pct}%
+                                    </span>
+                                  </div>
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-surface)]">
+                                    <div className={`h-full ${barColor}`} style={{ width: `${pct}%` }} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="border-t border-[var(--agq-border)] pt-2">
+                            <div className="mb-1 text-[9.5px] font-bold text-[var(--agq-muted)]">
+                              {lang === 'ar' ? 'سياسات الطاقة الحرة المتوقعة G(π) — الأقل أفضل' : 'Expected Free Energy G(π) — lower is better'}
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 font-mono text-[9.5px] tabular-nums">
+                              {ws.policy.policies.map((pol) => (
+                                <div
+                                  key={pol.action}
+                                  className={`flex items-center justify-between rounded-md border px-2 py-1 ${
+                                    pol.action === ws.policy.bestAction
+                                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)] font-bold'
+                                      : 'border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                                  }`}
+                                >
+                                  <span>{lang === 'ar' ? actionLabelAr[pol.action] : pol.action}</span>
+                                  <span>G={pol.expectedFreeEnergy.toFixed(2)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Collapsible: Bayesian Factor Breakdown */}
                 <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 overflow-hidden">
