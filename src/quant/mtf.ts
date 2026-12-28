@@ -209,7 +209,7 @@ function summarizePrecomputedAt(htf: PrecomputedHTF, idx: number): MTFTimeframeS
   const bar = htf.candles[idx];
   const localAtr = htf.atr[idx] ?? Math.max(0.01, bar.high - bar.low);
   const bias = classifyRegimeAtBar(htf.candles, htf.ema21, htf.ema50, htf.atr, idx);
-  const dr = computeDealingRange(htf.candles, htf.swings, idx, 60);
+  const dr = computeDealingRange(htf.candles, htf.swings, idx, 90);
 
   const inBearObOrFvg =
     htf.obs.some(

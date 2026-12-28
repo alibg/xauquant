@@ -31,11 +31,14 @@ async function fetchDirectBinanceDepthFallback(symbol: MarketSymbol): Promise<Ma
       .map(([p, q]) => ({ price: Number(p), qtyOz: Number(q) }))
       .filter((x) => Number.isFinite(x.price) && x.price > 500 && Number.isFinite(x.qtyOz) && x.qtyOz > 0);
     if (bidsRaw.length === 0 || asksRaw.length === 0) return null;
+    bidsRaw.sort((a, b) => b.price - a.price);
+    asksRaw.sort((a, b) => a.price - b.price);
 
     const bestBid = bidsRaw[0].price;
     const bestAsk = asksRaw[0].price;
+    if (bestAsk <= bestBid) return null;
     const midPrice = Number(((bestBid + bestAsk) / 2).toFixed(2));
-    const spreadUsd = Number(Math.max(0, bestAsk - bestBid).toFixed(2));
+    const spreadUsd = Number((bestAsk - bestBid).toFixed(2));
     const topBidQty = bidsRaw[0].qtyOz;
     const topAskQty = asksRaw[0].qtyOz;
     const microprice =

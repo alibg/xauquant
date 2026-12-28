@@ -79,6 +79,10 @@ async function startServer(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
+    app.all('/api/*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).json({ error: 'API endpoint not found' });
+    });
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req: Request, res: Response) => {

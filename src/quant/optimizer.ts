@@ -24,7 +24,7 @@ export function runInSampleOptimizer(
   if (candles.length < 120) return [];
 
   const posteriorGrid = [48, 54, 60, 66];
-  const stopBufferGrid = [0.3, 0.5, 0.8];
+  const stopBufferGrid = [0.5, 0.8, 1.0];
   const targetGrid: Array<'TP1' | 'TP2' | 'TP3'> = ['TP1', 'TP2', 'TP3'];
 
   const candidates: OptimizerCandidate[] = [];

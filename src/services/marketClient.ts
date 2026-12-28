@@ -38,16 +38,34 @@ export function computeClient24hChange(candles: Candle[], interval: Timeframe): 
 }
 
 function parseKlineRows(rows: Array<(string | number)[]>): Candle[] {
-  return rows
-    .map((arr) => ({
-      time: Math.floor(Number(arr[0]) / 1000),
-      open: Number(arr[1]),
-      high: Number(arr[2]),
-      low: Number(arr[3]),
-      close: Number(arr[4]),
-      volume: Number(arr[5]),
-    }))
-    .filter((c) => Number.isFinite(c.time) && Number.isFinite(c.close) && c.close > 0);
+  const byTime = new Map<number, Candle>();
+  for (const arr of rows) {
+    const time = Math.floor(Number(arr[0]) / 1000);
+    const open = Number(arr[1]);
+    const rawHigh = Number(arr[2]);
+    const rawLow = Number(arr[3]);
+    const close = Number(arr[4]);
+    const rawVol = Number(arr[5]);
+    if (
+      !Number.isFinite(time) ||
+      time <= 0 ||
+      !Number.isFinite(open) ||
+      open <= 0 ||
+      !Number.isFinite(rawHigh) ||
+      rawHigh <= 0 ||
+      !Number.isFinite(rawLow) ||
+      rawLow <= 0 ||
+      !Number.isFinite(close) ||
+      close <= 0
+    ) {
+      continue;
+    }
+    const high = Math.max(rawHigh, open, close);
+    const low = Math.min(rawLow, open, close);
+    const volume = Number.isFinite(rawVol) && rawVol >= 0 ? rawVol : 0;
+    byTime.set(time, { time, open, high, low, close, volume });
+  }
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
 }
 
 export async function fetchBrowserLiveDataset(

@@ -3,7 +3,23 @@ import type {
   Candle,
   EngineSettings,
   QuantSignal,
+  Timeframe,
 } from './types';
+
+export function getMaxHoldBars(interval: Timeframe): number {
+  switch (interval) {
+    case '1m':
+      return 36;
+    case '5m':
+    case '15m':
+    case '1h':
+      return 48;
+    case '4h':
+      return 44;
+    case '1d':
+      return 38;
+  }
+}
 
 export interface ResolvedTradeOutcome {
   signalId: string;
@@ -160,7 +176,7 @@ export function resolveSignalOutcome(
       exitPrice = targetPrice;
       exitBarIdx = i;
       break;
-    } else if (i - startIdx >= 48) {
+    } else if (i - startIdx >= getMaxHoldBars(signal.interval)) {
       exitReason = partialTaken ? 'TP1+TO' : 'TIMEOUT';
       exitPrice = c.close;
       exitBarIdx = i;

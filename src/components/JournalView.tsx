@@ -178,9 +178,18 @@ export function JournalView({
             takeProfit: tpVal,
             positionSize: sizeVal,
             riskUsd: riskVal,
-            posterior: obj.posterior !== undefined && Number.isFinite(Number(obj.posterior)) ? Number(obj.posterior) : undefined,
-            realizedR: obj.realizedR !== undefined && Number.isFinite(Number(obj.realizedR)) ? Number(obj.realizedR) : undefined,
-            realizedPnl: obj.realizedPnl !== undefined && Number.isFinite(Number(obj.realizedPnl)) ? Number(obj.realizedPnl) : undefined,
+            posterior:
+              obj.posterior !== undefined && obj.posterior !== null && obj.posterior !== '' && Number.isFinite(Number(obj.posterior))
+                ? Number(obj.posterior)
+                : undefined,
+            realizedR:
+              obj.realizedR !== undefined && obj.realizedR !== null && obj.realizedR !== '' && Number.isFinite(Number(obj.realizedR))
+                ? Number(obj.realizedR)
+                : undefined,
+            realizedPnl:
+              obj.realizedPnl !== undefined && obj.realizedPnl !== null && obj.realizedPnl !== '' && Number.isFinite(Number(obj.realizedPnl))
+                ? Number(obj.realizedPnl)
+                : undefined,
             ifcaFingerprint:
               Array.isArray(obj.ifcaFingerprint) &&
               obj.ifcaFingerprint.length === 6 &&

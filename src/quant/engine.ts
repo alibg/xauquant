@@ -20,6 +20,7 @@ import {
 } from './indicators';
 import { buildCausalMTFResolver, findHistoricalAnalogs } from './mtf';
 import { detectCausalSwings, detectFVGs, detectOrderBlocks, detectStructureBreaks } from './structure';
+import { getMaxHoldBars } from './tradeMap';
 import { detectReversalTrapAtBar } from './traps';
 import type {
   AnalysisSnapshot,
@@ -277,6 +278,7 @@ function detectCvdDivergence(
 
 interface TimeframeProfile {
   dealingLookback: number;
+  majorLookback: number;
   maxHoldBars: number;
   cooldownBars: number;
   stopCooldownBars: number;
@@ -297,24 +299,26 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
     case '1m':
       return {
         dealingLookback: 60,
-        maxHoldBars: 36,
+        majorLookback: 220,
+        maxHoldBars: getMaxHoldBars('1m'),
         cooldownBars: 5,
         stopCooldownBars: 8,
         maxFrictionR: 0.24,
-        minAdx: 13,
+        minAdx: 14,
         atrPctMin: 12,
         minBodyAtr: 0.14,
-        atrMinMult: 1.2,
-        minStretchZ: 0.35,
-        rangeTopMin: 52,
-        rangeBotMax: 48,
-        strongTopMin: 60,
-        strongBotMax: 40,
+        atrMinMult: 1.25,
+        minStretchZ: 0.5,
+        rangeTopMin: 62,
+        rangeBotMax: 38,
+        strongTopMin: 72,
+        strongBotMax: 28,
       };
     case '5m':
       return {
         dealingLookback: 72,
-        maxHoldBars: 48,
+        majorLookback: 220,
+        maxHoldBars: getMaxHoldBars('5m'),
         cooldownBars: 6,
         stopCooldownBars: 9,
         maxFrictionR: 0.2,
@@ -322,16 +326,17 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 12,
         minBodyAtr: 0.14,
         atrMinMult: 1.35,
-        minStretchZ: 0.5,
-        rangeTopMin: 52,
-        rangeBotMax: 48,
-        strongTopMin: 60,
-        strongBotMax: 40,
+        minStretchZ: 0.55,
+        rangeTopMin: 62,
+        rangeBotMax: 38,
+        strongTopMin: 70,
+        strongBotMax: 30,
       };
     case '15m':
       return {
         dealingLookback: 80,
-        maxHoldBars: 48,
+        majorLookback: 220,
+        maxHoldBars: getMaxHoldBars('15m'),
         cooldownBars: 6,
         stopCooldownBars: 9,
         maxFrictionR: 0.19,
@@ -340,15 +345,16 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         minBodyAtr: 0.14,
         atrMinMult: 1.1,
         minStretchZ: 0.6,
-        rangeTopMin: 52,
-        rangeBotMax: 48,
-        strongTopMin: 60,
-        strongBotMax: 40,
+        rangeTopMin: 62,
+        rangeBotMax: 38,
+        strongTopMin: 70,
+        strongBotMax: 30,
       };
     case '1h':
       return {
         dealingLookback: 90,
-        maxHoldBars: 48,
+        majorLookback: 240,
+        maxHoldBars: getMaxHoldBars('1h'),
         cooldownBars: 6,
         stopCooldownBars: 9,
         maxFrictionR: 0.16,
@@ -356,16 +362,17 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 12,
         minBodyAtr: 0.14,
         atrMinMult: 1.0,
-        minStretchZ: 0.45,
-        rangeTopMin: 52,
-        rangeBotMax: 48,
-        strongTopMin: 60,
-        strongBotMax: 40,
+        minStretchZ: 0.5,
+        rangeTopMin: 62,
+        rangeBotMax: 38,
+        strongTopMin: 70,
+        strongBotMax: 30,
       };
     case '4h':
       return {
         dealingLookback: 96,
-        maxHoldBars: 44,
+        majorLookback: 240,
+        maxHoldBars: getMaxHoldBars('4h'),
         cooldownBars: 5,
         stopCooldownBars: 10,
         maxFrictionR: 0.16,
@@ -373,16 +380,17 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 12,
         minBodyAtr: 0.14,
         atrMinMult: 0.95,
-        minStretchZ: -0.25,
-        rangeTopMin: 52,
-        rangeBotMax: 48,
-        strongTopMin: 58,
-        strongBotMax: 42,
+        minStretchZ: 0.35,
+        rangeTopMin: 60,
+        rangeBotMax: 40,
+        strongTopMin: 68,
+        strongBotMax: 32,
       };
     case '1d':
       return {
         dealingLookback: 100,
-        maxHoldBars: 38,
+        majorLookback: 240,
+        maxHoldBars: getMaxHoldBars('1d'),
         cooldownBars: 5,
         stopCooldownBars: 8,
         maxFrictionR: 0.16,
@@ -390,11 +398,11 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         atrPctMin: 10,
         minBodyAtr: 0.12,
         atrMinMult: 0.95,
-        minStretchZ: 0.35,
-        rangeTopMin: 52,
-        rangeBotMax: 48,
-        strongTopMin: 58,
-        strongBotMax: 42,
+        minStretchZ: 0.45,
+        rangeTopMin: 60,
+        rangeBotMax: 40,
+        strongTopMin: 68,
+        strongBotMax: 32,
       };
   }
 }
@@ -657,6 +665,7 @@ export function runAnalysisAndBacktest(
       recentBullChoch: hasRecentBullChoch,
     });
     const dealingRange = computeDealingRange(candles, swings, i, profile.dealingLookback);
+    const majorRange = computeDealingRange(candles, swings, i, profile.majorLookback);
 
     // Causal Peak/Trough Heikin-Ashi Shift detector: catches clean structural Tops & Bottoms at range extremes
     if (!trap && settings.highPrecisionOnly) {
@@ -947,11 +956,21 @@ export function runAnalysisAndBacktest(
       if (opposingTrendStrong && !hasMajorTurnProof) continue;
 
       // 4. Institutional Top/Bottom & Trend Structure:
-      //    Enforce true range polarity: never buy "Bottoms" in Premium (>50%) or short "Tops" in Discount (<50%).
+      //    Enforce true local AND major range polarity so small-TF trades come from genuine peaks/troughs,
+      //    never buying "Bottoms" near the top of the major swing or shorting "Tops" in major discount.
       const inTruePolarity = isShort
-        ? dealingRange.positionPct >= 50
-        : dealingRange.positionPct <= 50;
+        ? dealingRange.positionPct >= profile.rangeTopMin
+        : dealingRange.positionPct <= profile.rangeBotMax;
       if (!inTruePolarity) continue;
+
+      const isMajorExtremeLocal = isShort ? dealingRange.positionPct >= 78 : dealingRange.positionPct <= 22;
+      const inMajorHalf = isShort ? majorRange.positionPct >= 48 : majorRange.positionPct <= 52;
+      const climacticMajorTurn =
+        isMajorExtremeLocal &&
+        (isShort ? localZ >= 1.1 : localZ <= -1.1) &&
+        hasStructuralProof &&
+        (recentChoch || (hasCvdDiv && trap.hasDivergence));
+      if (!inMajorHalf && !climacticMajorTurn) continue;
 
       const e21Aligned = e21 !== null && e50 !== null ? (isShort ? e21 < e50 : e21 > e50) : false;
       const fullEmaAligned =
@@ -962,8 +981,14 @@ export function runAnalysisAndBacktest(
             : false;
 
       if (interval === '1d') {
-        if (isShort ? dealingRange.positionPct < 58 : dealingRange.positionPct > 49) continue;
-        if (fightingMacro && !(majorExtremeSweep && localAdx < 28 && e21Aligned)) continue;
+        if (isShort ? dealingRange.positionPct < 60 : dealingRange.positionPct > 40) continue;
+        const dailyMajorTopAllowed =
+          isShort &&
+          dealingRange.positionPct >= 72 &&
+          localZ >= 0.75 &&
+          trap.strength >= 0.85 &&
+          (adxRollingOver || hasMajorTurnProof || trap.hasDivergence || hasCvdDiv);
+        if (fightingMacro && !(majorExtremeSweep && localAdx < 30 && e21Aligned) && !dailyMajorTopAllowed) continue;
       }
 
       const macroHtfReversal =
@@ -1057,7 +1082,10 @@ export function runAnalysisAndBacktest(
       const extDistPrevAtr = isShort ? (hi12 - prevHighRef) / localAtr : (prevLowRef - lo12) / localAtr;
 
       if (!inOptimalZone && (!fullEmaAligned || (isShort ? localZ <= -0.5 : localZ >= 0.5))) continue;
-      const stretchExempt = (recentChoch && e21Aligned) || (interval === '4h') || (interval === '1d' && e21Aligned && inOptimalZone);
+      const stretchExempt =
+        (recentChoch && e21Aligned) ||
+        (interval === '4h' && (isShort ? localZ >= -0.1 : localZ <= 0.1) && (recentChoch || inStrongZone)) ||
+        (interval === '1d' && e21Aligned && inOptimalZone);
       if (!stretchExempt && !hasStretchZ) continue;
       if (isShort ? localZ <= (recentChoch ? -1.45 : -0.95) : localZ >= (recentChoch ? 1.45 : 0.95)) continue;
       const maxAnchorDist = recentChoch ? 2.1 : 1.15;
@@ -1156,7 +1184,7 @@ export function runAnalysisAndBacktest(
   const lastIdx = Math.max(0, candles.length - 1);
   const dealingRange =
     candles.length > 0
-      ? computeDealingRange(candles, swings, lastIdx, 90)
+      ? computeDealingRange(candles, swings, lastIdx, profile.dealingLookback)
       : {
           anchorHigh: 0,
           anchorLow: 0,

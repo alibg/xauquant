@@ -103,7 +103,7 @@ export function createInitialBayesianState(): BayesianModelState {
     totalResolved: 0,
     wins: 0,
     losses: 0,
-    priorWinRate: 0.46,
+    priorWinRate: 0.48,
     factorWins: {
       zoneAlignment: 1.55,
       liquidityTrap: 1.5,
@@ -153,7 +153,7 @@ export function updateBayesianState(
     totalResolved: state.totalResolved + 1,
     wins: state.wins * RECENCY_DECAY + (won ? 1 : 0),
     losses: state.losses * RECENCY_DECAY + (won ? 0 : 1),
-    priorWinRate: 0.46,
+    priorWinRate: 0.48,
     factorWins: { ...state.factorWins },
     factorLosses: { ...state.factorLosses },
     byDirection: {
@@ -236,7 +236,7 @@ export function scoreBayesianPosterior(
 
     const lr = active ? pWin / pLoss : (1 - pWin) / (1 - pLoss);
     const weight = active ? 0.65 : 0.03;
-    const delta = Math.max(-0.08, Math.min(0.45, Math.log(lr) * weight));
+    const delta = Math.max(-0.2, Math.min(0.35, Math.log(lr) * weight));
     logOdds += delta;
 
     contributions.push({
@@ -253,7 +253,7 @@ export function scoreBayesianPosterior(
   // Calibrated multi-factor confluence lift for verified structural reversal traps
   const activeCount = FACTOR_KEYS.reduce((acc, k) => acc + (activeFactors[k] ? 1 : 0), 0);
   if (activeCount >= 3) {
-    logOdds += Math.min(0.75, (activeCount - 2) * 0.14);
+    logOdds += Math.min(0.6, (activeCount - 2) * 0.11);
   }
 
   const rawProb = 1 / (1 + Math.exp(-logOdds));

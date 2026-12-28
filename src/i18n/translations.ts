@@ -259,7 +259,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     applyWinner: 'تطبيق',
 
     radarTitle: 'رادار فرص الانعكاس اللحظي',
-    radarSubtitle: 'يمسح الذهب عبر الفريمات (15m · 1h · 4h) لتحديد القرب من القمم والقيعان وربط كل فرصة بالشارت.',
+    radarSubtitle: 'يمسح الذهب عبر الفريمات الستة (1m · 5m · 15m · 1h · 4h · 1d) لتحديد القرب من القمم والقيعان وربط كل فرصة بالشارت.',
     scanNow: 'مسح الآن',
     scanning: 'جارٍ المسح...',
     soundAlerts: 'تنبيه صوتي',
@@ -432,7 +432,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     applyWinner: 'Apply',
 
     radarTitle: 'Real-Time Reversal Scanner',
-    radarSubtitle: 'Scans Gold across 15m · 1h · 4h to map proximity to major tops & bottoms and jump straight to the chart.',
+    radarSubtitle: 'Scans Gold across 1m · 5m · 15m · 1h · 4h · 1d to map proximity to major tops & bottoms and jump straight to the chart.',
     scanNow: 'Scan Now',
     scanning: 'Scanning...',
     soundAlerts: 'Audio Alert',

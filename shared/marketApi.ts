@@ -1035,13 +1035,14 @@ export async function handleDepthRequest(
         const asksSorted = [...v.asks].sort((a, b) => a.price - b.price);
         const bestBidRaw = bidsSorted[0].price;
         const bestAskRaw = asksSorted[0].price;
-        if (bestAskRaw <= 0 || bestBidRaw <= 0 || bestAskRaw < bestBidRaw * 0.99) continue;
+        if (bestAskRaw <= 0 || bestBidRaw <= 0 || bestAskRaw <= bestBidRaw) continue;
 
         const venueMid = (bestBidRaw + bestAskRaw) / 2;
         const spreadUsd = Math.max(0, bestAskRaw - bestBidRaw);
         const spreadBps = venueMid > 0 ? Number(((spreadUsd / venueMid) * 10_000).toFixed(2)) : 0;
 
         const canAlign = anchorPrice !== null && Math.abs(anchorPrice - venueMid) / venueMid <= 0.035;
+        if (anchorPrice !== null && !canAlign) continue;
         const offset = canAlign && anchorPrice !== null ? anchorPrice - venueMid : 0;
         if (canAlign && spotPrice !== null) basisAligned = true;
 
@@ -1119,9 +1120,22 @@ export async function handleDepthRequest(
       if (venues.length === 0) throw new Error('No valid gold L2 depth venues');
       venues.sort((a, b) => (b.bidQtyOz + b.askQtyOz) - (a.bidQtyOz + a.askQtyOz));
 
-      const bestBid = Number(aggBestBid.toFixed(2));
-      const bestAsk = Number(aggBestAsk.toFixed(2));
-      const midPrice = spotPrice !== null ? Number(spotPrice.toFixed(2)) : Number(((bestBid + bestAsk) / 2).toFixed(2));
+      if (
+        !Number.isFinite(aggBestBid) ||
+        !Number.isFinite(aggBestAsk) ||
+        aggBestBid <= 0 ||
+        aggBestAsk <= 0 ||
+        aggBestAsk <= aggBestBid
+      ) {
+        throw new Error('Invalid aggregated gold order book');
+      }
+
+      const bestBid = Math.floor(aggBestBid * 100) / 100;
+      const bestAsk = Math.ceil(aggBestAsk * 100) / 100;
+      const midPrice =
+        basisAligned && spotPrice !== null
+          ? Number(spotPrice.toFixed(2))
+          : Number(((bestBid + bestAsk) / 2).toFixed(2));
       const microprice = microDen > 0 ? Number((microNum / microDen).toFixed(2)) : midPrice;
       const spreadUsd = Number(Math.max(0, bestAsk - bestBid).toFixed(2));
       const spreadBps = midPrice > 0 ? Number(((spreadUsd / midPrice) * 10_000).toFixed(2)) : 0;

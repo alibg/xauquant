@@ -1,3 +1,4 @@
+import { computeVolumeRatio } from './indicators';
 import { detectReversalTrapAtBar } from './traps';
 import type {
   AnalysisSnapshot,
@@ -79,6 +80,8 @@ export function evaluateLiveExitGuard(
   let oppTrapEn: string | null = null;
   let oppChoch = false;
 
+  const volRatios = computeVolumeRatio(candles, 20);
+
   for (let i = startIdx + 1; i <= lastIdx; i++) {
     const c = candles[i];
     if (isShort ? c.high >= signal.stopLoss : c.low <= signal.stopLoss) {
@@ -90,7 +93,8 @@ export function evaluateLiveExitGuard(
     }
     const barAtr = atr[i] ?? signal.atrAtSignal;
     const barRsi = rsi[i] ?? 50;
-    const trap = detectReversalTrapAtBar(candles, i, interval, swings, barAtr, barRsi, 1.0);
+    const barVolRatio = volRatios[i] ?? 1.0;
+    const trap = detectReversalTrapAtBar(candles, i, interval, swings, barAtr, barRsi, barVolRatio);
     if (
       trap &&
       trap.direction !== signal.direction &&
@@ -233,26 +237,30 @@ export function evaluateUnifiedBrain(params: {
 
   if (depth && depth.isLive && depth.venueCount > 0) {
     const imbPct = Math.round(depth.imbalance * 100);
-    const sigDir = signal?.direction ?? 'BOTTOM_LONG';
-    const isLong = sigDir === 'BOTTOM_LONG';
-    const nearBidWall =
-      depth.bidWall && depth.midPrice > 0 && Math.abs(depth.midPrice - depth.bidWall.price) / depth.midPrice <= 0.0025;
-    const nearAskWall =
-      depth.askWall && depth.midPrice > 0 && Math.abs(depth.midPrice - depth.askWall.price) / depth.midPrice <= 0.0025;
-
-    if ((isLong && depth.imbalance >= 0.14) || (!isLong && depth.imbalance <= -0.14)) {
-      depthBias = 'ALIGNED';
-      depthScale = 1.05;
-      depthNoteAr = `عمق ${depth.venueCount} بورصات داعم للاتجاه (شراء ${depth.buyPressurePct}% · اختلال ${imbPct >= 0 ? '+' : ''}${imbPct}%${nearBidWall && isLong ? ' · قرب جدار شراء' : nearAskWall && !isLong ? ' · قرب جدار بيع' : ''}).`;
-      depthNoteEn = `${depth.venueCount}-venue L2 depth aligned (Bid ${depth.buyPressurePct}% · OBI ${imbPct >= 0 ? '+' : ''}${imbPct}%).`;
-    } else if ((isLong && depth.imbalance <= -0.22) || (!isLong && depth.imbalance >= 0.22)) {
-      depthBias = 'OPPOSING';
-      depthScale = 0.92;
-      depthNoteAr = `تنبيه عمق السوق (${depth.venueCount} بورصات): ضغط سيولة معاكس (${imbPct >= 0 ? '+' : ''}${imbPct}%) — تخفيف الحجم.`;
-      depthNoteEn = `L2 depth warning (${depth.venueCount} venues): opposing liquidity pressure (${imbPct >= 0 ? '+' : ''}${imbPct}%).`;
+    if (!signal) {
+      depthNoteAr = `عمق ${depth.venueCount} بورصات متاح (شراء ${depth.buyPressurePct}% · اختلال ${imbPct >= 0 ? '+' : ''}${imbPct}% · سبريد $${depth.spreadUsd.toFixed(2)}).`;
+      depthNoteEn = `${depth.venueCount}-venue L2 live (Bid ${depth.buyPressurePct}% · OBI ${imbPct >= 0 ? '+' : ''}${imbPct}% · Spread $${depth.spreadUsd.toFixed(2)}).`;
     } else {
-      depthNoteAr = `عمق ${depth.venueCount} بورصات متوازن (شراء ${depth.buyPressurePct}% · سبريد $${depth.spreadUsd.toFixed(2)}).`;
-      depthNoteEn = `${depth.venueCount}-venue L2 balanced (Bid ${depth.buyPressurePct}% · Spread $${depth.spreadUsd.toFixed(2)}).`;
+      const isLong = signal.direction === 'BOTTOM_LONG';
+      const nearBidWall =
+        depth.bidWall && depth.midPrice > 0 && Math.abs(depth.midPrice - depth.bidWall.price) / depth.midPrice <= 0.0025;
+      const nearAskWall =
+        depth.askWall && depth.midPrice > 0 && Math.abs(depth.midPrice - depth.askWall.price) / depth.midPrice <= 0.0025;
+
+      if ((isLong && depth.imbalance >= 0.14) || (!isLong && depth.imbalance <= -0.14)) {
+        depthBias = 'ALIGNED';
+        depthScale = 1.05;
+        depthNoteAr = `عمق ${depth.venueCount} بورصات داعم للاتجاه (شراء ${depth.buyPressurePct}% · اختلال ${imbPct >= 0 ? '+' : ''}${imbPct}%${nearBidWall && isLong ? ' · قرب جدار شراء' : nearAskWall && !isLong ? ' · قرب جدار بيع' : ''}).`;
+        depthNoteEn = `${depth.venueCount}-venue L2 depth aligned (Bid ${depth.buyPressurePct}% · OBI ${imbPct >= 0 ? '+' : ''}${imbPct}%).`;
+      } else if ((isLong && depth.imbalance <= -0.22) || (!isLong && depth.imbalance >= 0.22)) {
+        depthBias = 'OPPOSING';
+        depthScale = 0.92;
+        depthNoteAr = `تنبيه عمق السوق (${depth.venueCount} بورصات): ضغط سيولة معاكس (${imbPct >= 0 ? '+' : ''}${imbPct}%) — تخفيف الحجم.`;
+        depthNoteEn = `L2 depth warning (${depth.venueCount} venues): opposing liquidity pressure (${imbPct >= 0 ? '+' : ''}${imbPct}%).`;
+      } else {
+        depthNoteAr = `عمق ${depth.venueCount} بورصات متوازن (شراء ${depth.buyPressurePct}% · سبريد $${depth.spreadUsd.toFixed(2)}).`;
+        depthNoteEn = `${depth.venueCount}-venue L2 balanced (Bid ${depth.buyPressurePct}% · Spread $${depth.spreadUsd.toFixed(2)}).`;
+      }
     }
   }
 
