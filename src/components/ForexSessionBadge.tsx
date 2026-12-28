@@ -261,12 +261,20 @@ export function ForexSessionBadge({ lang }: ForexSessionBadgeProps) {
         aria-expanded={open}
         aria-label={lang === 'ar' ? meta.titleAr : meta.titleEn}
         title={`${lang === 'ar' ? meta.titleAr : meta.titleEn} · ${hh}:${mm} UTC`}
-        className={`relative inline-flex h-[18px] w-[18px] items-center justify-center rounded-[5px] border transition-transform active:scale-95 before:absolute before:-inset-2 before:content-[''] cursor-pointer ${meta.badgeClass}`}
+        className={`relative inline-flex h-6 items-center gap-1 rounded-md px-1.5 font-mono text-[10px] font-bold tracking-[0.03em] transition-colors before:absolute before:-inset-2 before:content-[''] sm:before:hidden cursor-pointer ${
+          open
+            ? meta.badgeClass
+            : state.primary === 'OVERLAP' || state.primary === 'LONDON'
+              ? 'text-[var(--agq-gold)] hover:bg-[var(--agq-gold-soft)]'
+              : state.primary === 'NEW_YORK'
+                ? 'text-[var(--agq-bull)] hover:bg-[var(--agq-bull-soft)]'
+                : state.primary === 'CLOSED'
+                  ? 'text-[var(--agq-muted)] hover:bg-[var(--agq-surface)]'
+                  : 'text-[var(--agq-info)] hover:bg-[var(--agq-info-soft)]'
+        }`}
       >
-        {meta.pulse && (
-          <span className="pointer-events-none absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--agq-gold)] animate-ping motion-reduce:animate-none opacity-75" />
-        )}
-        <Icon className="h-[10px] w-[10px] sm:h-[11px] sm:w-[11px] stroke-[2.2]" />
+        <Icon className="h-3 w-3 stroke-[2.1] shrink-0" />
+        <span className="hidden sm:inline whitespace-nowrap">{meta.shortTag}</span>
       </button>
 
       {open && (

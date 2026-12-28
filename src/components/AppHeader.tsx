@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Check,
   ChevronDown,
   Maximize2,
   Moon,
@@ -81,7 +82,7 @@ export function AppHeader({
     prevPriceRef.current = livePrice;
     if (prev === null || livePrice === prev) return;
     setTickDir(livePrice > prev ? 'up' : 'down');
-    const timer = window.setTimeout(() => setTickDir(null), 450);
+    const timer = window.setTimeout(() => setTickDir(null), 420);
     return () => window.clearTimeout(timer);
   }, [livePrice]);
 
@@ -111,28 +112,58 @@ export function AppHeader({
   ];
 
   const sigIsLong = selectedSignal ? selectedSignal.direction === 'BOTTOM_LONG' : true;
+  const setupToneClass = selectedTradeClosed
+    ? selectedOutcome?.isWin
+      ? 'text-[var(--agq-bull)]'
+      : selectedOutcome?.exitReason === 'BE'
+        ? 'text-[var(--agq-muted)]'
+        : 'text-[var(--agq-bear)]'
+    : sigIsLong
+      ? 'text-[var(--agq-bull)]'
+      : 'text-[var(--agq-bear)]';
+
+  const deskButtonActive = deskOpen || tab !== 'terminal';
+  const deskButtonLabel =
+    tab !== 'terminal'
+      ? lang === 'ar'
+        ? 'الشارت'
+        : 'Chart'
+      : lang === 'ar'
+        ? 'المكتب'
+        : 'Desk';
+  const deskButtonAriaLabel =
+    tab !== 'terminal'
+      ? lang === 'ar'
+        ? 'العودة إلى الشارت'
+        : 'Back to Chart'
+      : lang === 'ar'
+        ? 'مكتب الذكاء'
+        : 'Intelligence Desk';
 
   return (
-    <header className="sticky top-0 z-40 shrink-0 border-b border-[var(--agq-border)] bg-[var(--agq-bg)]/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-      <div className="grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-1.5 px-2.5 sm:gap-2.5 sm:px-3.5 md:h-13 md:px-4">
-        {/* Start Zone: Brand Mark (+ Desktop Nav inline on lg+) */}
-        <div className="flex items-center justify-self-start gap-4 lg:gap-6 min-w-0">
+    <header className="sticky top-0 z-40 shrink-0 border-b border-[var(--agq-border)] bg-[var(--agq-bg)]/94 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+      <div className="grid h-12 md:h-[52px] grid-cols-[1fr_auto_1fr] items-center gap-2 px-2.5 sm:px-4 md:px-5">
+        {/* Zone 1: Architectural Brand Lockup + Clean Desktop Navigation */}
+        <div className="flex h-full items-center justify-self-start gap-3.5 lg:gap-5 min-w-0">
           <button
             type="button"
             onClick={() => onChangeTab('terminal')}
-            className="flex items-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 group"
+            className="group flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             dir="ltr"
             aria-label="ALI QUANT"
           >
-            <BrandMark size={25} />
-            <div className="flex flex-col leading-none sm:flex-row sm:items-baseline sm:gap-1 font-mono text-[9.5px] sm:text-[11.5px] font-bold tracking-[0.06em]">
-              <span className="text-[var(--agq-ink)]">ALI</span>
-              <span className="text-[var(--agq-gold)] transition-opacity group-hover:opacity-85">QUANT</span>
-            </div>
+            <BrandMark size={21} framed={false} />
+            <span className="font-mono text-[11px] sm:text-[12.5px] font-bold tracking-[0.09em] leading-none">
+              <span className="text-[var(--agq-ink)]">ALI</span>{' '}
+              <span className="text-[var(--agq-gold)] transition-opacity duration-150 group-hover:opacity-80">
+                QUANT
+              </span>
+            </span>
           </button>
 
-          {/* Desktop Navigation Links beside Brand */}
-          <nav className="hidden lg:flex items-center gap-5 text-[12px] font-medium">
+          <span className="hidden lg:block h-4 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
+
+          <nav className="hidden lg:flex h-full items-center gap-5 text-[12px]">
             {navItems.map((item) => {
               const active = tab === item.key;
               return (
@@ -140,15 +171,18 @@ export function AppHeader({
                   key={item.key}
                   type="button"
                   onClick={() => onChangeTab(item.key)}
-                  className={`relative py-3.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`relative flex h-full items-center transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'font-semibold text-[var(--agq-ink)]'
-                      : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                      : 'font-medium text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
                   {active && (
-                    <span className="absolute inset-x-0 bottom-0 h-[1.5px] bg-[var(--agq-gold)]" />
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--agq-gold)]"
+                    />
                   )}
                 </button>
               );
@@ -156,24 +190,27 @@ export function AppHeader({
           </nav>
         </div>
 
-        {/* Center Zone: Calm Hairline Live Price Ticker + Session Timing */}
+        {/* Zone 2: Clean Live Instrument Telemetry Strip */}
         <div
           dir="ltr"
-          className={`flex items-center justify-self-center gap-1.5 sm:gap-2.5 rounded-lg border px-2.5 py-1 sm:px-3 transition-colors duration-200 motion-reduce:transition-none ${
+          className={`flex items-center justify-self-center gap-1.5 sm:gap-2.5 rounded-lg px-2 py-1 sm:px-3 transition-colors duration-200 motion-reduce:transition-none whitespace-nowrap ${
             tickDir === 'up'
-              ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]'
+              ? 'bg-[var(--agq-bull-soft)]'
               : tickDir === 'down'
-                ? 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)]'
-                : 'border-[var(--agq-border)] bg-[var(--agq-card)]/80'
+                ? 'bg-[var(--agq-bear-soft)]'
+                : 'bg-[var(--agq-surface)]/55'
           }`}
         >
           <ForexSessionBadge lang={lang} />
-          <span className="hidden md:inline h-3 w-px bg-[var(--agq-border-strong)]" aria-hidden="true" />
-          <span className="hidden md:inline font-mono text-[10.5px] font-semibold tracking-[0.04em] text-[var(--agq-muted)]">
-            {symbol}
+
+          <span className="h-3 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
+
+          <span className="hidden md:inline font-mono text-[10.5px] font-semibold tracking-[0.06em] text-[var(--agq-muted)]">
+            {symbol === 'XAUUSD' ? 'XAU/USD' : symbol}
           </span>
+
           <span
-            className={`font-mono text-[12px] sm:text-[13px] font-bold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
+            className={`font-mono text-[12.5px] sm:text-[13.5px] font-bold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
               tickDir === 'up'
                 ? 'text-[var(--agq-bull)]'
                 : tickDir === 'down'
@@ -183,21 +220,41 @@ export function AppHeader({
           >
             {formatPrice(livePrice, symbol)}
           </span>
+
           <span
-            className={`hidden md:inline font-mono text-[10.5px] font-semibold tabular-nums ${
+            className={`hidden sm:inline font-mono text-[10.5px] font-semibold tabular-nums ${
               changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
             }`}
           >
             {changePct >= 0 ? '+' : ''}
             {changePct.toFixed(2)}%
           </span>
+
+          {tab === 'terminal' && selectedSignal && (
+            <>
+              <span className="hidden lg:inline h-3 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={onOpenDesk}
+                className={`hidden lg:inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums transition-colors hover:bg-[var(--agq-card)] cursor-pointer ${setupToneClass}`}
+                title={lang === 'ar' ? 'فتح تفاصيل الصفقة في المكتب' : 'Open setup in Desk'}
+              >
+                <span className="font-bold">{sigIsLong ? 'B1 ↑' : 'S1 ↓'}</span>
+                <span className="opacity-85">
+                  {selectedTradeClosed
+                    ? `${selectedTradeStatus} ${selectedTradeRLabel}`
+                    : `LIVE ${selectedTradeRLabel}`}
+                </span>
+              </button>
+            </>
+          )}
         </div>
 
-        {/* Right Action Controls: Quiet Architectural Controls */}
-        <div className="flex items-center justify-self-end gap-1 shrink-0">
+        {/* Zone 3: Unified Architectural Workspace Controls */}
+        <div className="flex items-center justify-self-end gap-1.5 shrink-0">
           {tab === 'terminal' && (
             <>
-              {/* Compact Timeframe Dropdown (mobile/tablet/laptop < xl) */}
+              {/* Compact Timeframe Selector (< xl) */}
               <div ref={tfMenuRef} className="relative xl:hidden">
                 <button
                   type="button"
@@ -205,10 +262,10 @@ export function AppHeader({
                   aria-haspopup="listbox"
                   aria-expanded={tfMenuOpen}
                   aria-label={lang === 'ar' ? 'الإطار الزمني' : 'Timeframe'}
-                  className={`relative flex h-8 items-center gap-1 rounded-lg border px-2 font-mono text-[11px] font-semibold transition-colors whitespace-nowrap before:absolute before:-inset-1.5 before:content-[''] sm:before:hidden cursor-pointer ${
+                  className={`relative flex h-8 items-center gap-1 rounded-lg border px-2 font-mono text-[11px] font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer ${
                     tfMenuOpen
                       ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                      : 'border-[var(--agq-border)] bg-transparent text-[var(--agq-ink)] hover:bg-[var(--agq-surface)]'
+                      : 'border-[var(--agq-border)] bg-[var(--agq-card)]/70 text-[var(--agq-ink)] hover:border-[var(--agq-border-strong)]'
                   }`}
                 >
                   <span>{interval.toUpperCase()}</span>
@@ -221,7 +278,7 @@ export function AppHeader({
                   <div
                     role="listbox"
                     aria-label={lang === 'ar' ? 'اختر الإطار الزمني' : 'Select Timeframe'}
-                    className="agq-panel-in agq-popover-shadow absolute top-full end-0 z-50 mt-1.5 flex min-w-[96px] flex-col gap-0.5 rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-1 backdrop-blur-md"
+                    className="agq-panel-in agq-popover-shadow absolute top-full end-0 z-50 mt-1.5 flex min-w-[100px] flex-col gap-0.5 rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/98 p-1 backdrop-blur-md"
                   >
                     {TIMEFRAMES.map((iv) => {
                       const active = interval === iv;
@@ -242,7 +299,7 @@ export function AppHeader({
                           }`}
                         >
                           <span>{iv.toUpperCase()}</span>
-                          {active && <span className="h-1.5 w-1.5 rounded-full bg-[var(--agq-gold)]" />}
+                          {active && <Check className="h-3 w-3 text-[var(--agq-gold)]" />}
                         </button>
                       );
                     })}
@@ -250,14 +307,14 @@ export function AppHeader({
                 )}
               </div>
 
-              {/* Inline Timeframe Segmented Control (xl+ wide desktops) */}
-              <div className="hidden xl:flex items-center gap-0.5 rounded-lg bg-[var(--agq-surface)]/80 p-0.5">
+              {/* Segmented Timeframe Rail (xl+) */}
+              <div className="hidden xl:flex h-8 items-center gap-0.5 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/80 p-0.5">
                 {TIMEFRAMES.map((iv) => (
                   <button
                     key={iv}
                     type="button"
                     onClick={() => onChangeInterval(iv)}
-                    className={`rounded-md px-2 py-1 font-mono text-[10.5px] transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`h-6.5 rounded-md px-2 font-mono text-[10.5px] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                       interval === iv
                         ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] font-bold shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                         : 'text-[var(--agq-muted)] font-medium hover:text-[var(--agq-ink)]'
@@ -267,96 +324,51 @@ export function AppHeader({
                   </button>
                 ))}
               </div>
-
-              {/* Active/Closed Setup Chip inline on sm+ */}
-              {selectedSignal && (
-                <button
-                  type="button"
-                  onClick={onOpenDesk}
-                  dir="ltr"
-                  className={`hidden sm:inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-[10.5px] font-semibold tabular-nums transition-colors cursor-pointer ${
-                    selectedTradeClosed
-                      ? selectedOutcome?.isWin
-                        ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                        : selectedOutcome?.exitReason === 'BE'
-                          ? 'border-[var(--agq-border)] bg-[var(--agq-surface)] text-[var(--agq-muted)]'
-                          : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
-                      : sigIsLong
-                        ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                        : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
-                  }`}
-                >
-                  <span className="font-bold">{sigIsLong ? 'B1 ↑' : 'S1 ↓'}</span>
-                  <span className="opacity-90">
-                    {selectedTradeClosed
-                      ? `${selectedTradeStatus} ${selectedTradeRLabel}`
-                      : `LIVE ${selectedTradeRLabel}`}
-                  </span>
-                </button>
-              )}
             </>
           )}
 
-          <span className="hidden sm:inline mx-0.5 h-4 w-px bg-[var(--agq-border)]" aria-hidden="true" />
-
-          {/* Dark / Light Theme Toggle */}
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="relative flex h-8 w-8 items-center justify-center rounded-lg text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] before:absolute before:-inset-1.5 before:content-[''] sm:before:hidden cursor-pointer"
-            aria-label={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
-            title={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
-          >
-            {theme === 'light' ? <Moon className="h-[15px] w-[15px]" /> : <Sun className="h-[15px] w-[15px]" />}
-          </button>
-
-          {/* Chart Fullscreen Toggle */}
-          {tab === 'terminal' && (
+          {/* Grouped Utility Pair (Theme + Chart Fullscreen) */}
+          <div className="flex h-8 items-center rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)]/65 p-0.5">
             <button
               type="button"
-              onClick={onToggleFullscreen}
-              className="hidden sm:flex h-8 w-8 items-center justify-center rounded-lg text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] cursor-pointer"
-              aria-label={lang === 'ar' ? 'ملء الشاشة' : 'Fullscreen'}
-              title={lang === 'ar' ? 'ملء الشاشة للشارت' : 'Chart Fullscreen'}
+              onClick={onToggleTheme}
+              className="relative flex h-6.5 w-7 items-center justify-center rounded-md text-[var(--agq-muted)] transition-colors duration-150 hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] before:absolute before:-inset-1.5 before:content-[''] sm:before:hidden cursor-pointer"
+              aria-label={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
+              title={theme === 'light' ? (lang === 'ar' ? 'الوضع الليلي' : 'Dark Mode') : (lang === 'ar' ? 'الوضع النهاري' : 'Light Mode')}
             >
-              <Maximize2 className="h-[15px] w-[15px]" />
+              {theme === 'light' ? <Moon className="h-[14px] w-[14px]" /> : <Sun className="h-[14px] w-[14px]" />}
             </button>
-          )}
 
-          {/* Single Unified Intelligence Desk / Return to Chart Button */}
+            {tab === 'terminal' && (
+              <>
+                <span className="hidden sm:block h-3.5 w-px bg-[var(--agq-border)]" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  className="hidden sm:flex h-6.5 w-7 items-center justify-center rounded-md text-[var(--agq-muted)] transition-colors duration-150 hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] cursor-pointer"
+                  aria-label={lang === 'ar' ? 'ملء الشاشة' : 'Fullscreen'}
+                  title={lang === 'ar' ? 'ملء الشاشة للشارت' : 'Chart Fullscreen'}
+                >
+                  <Maximize2 className="h-[14px] w-[14px]" />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Primary Workspace Action: Intelligence Desk / Return to Chart */}
           <button
             type="button"
             onClick={onToggleDesk}
-            className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition-colors before:absolute before:-inset-1.5 before:content-[''] sm:before:hidden cursor-pointer ${
-              deskOpen
+            className={`relative flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2 md:px-3 text-[11.5px] font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer ${
+              deskButtonActive
                 ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                : tab !== 'terminal'
-                  ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                  : 'border-transparent text-[var(--agq-ink)] hover:bg-[var(--agq-surface)]'
+                : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold-border)] hover:text-[var(--agq-gold)]'
             }`}
-            aria-label={
-              tab !== 'terminal'
-                ? lang === 'ar'
-                  ? 'العودة إلى الشارت'
-                  : 'Back to Chart'
-                : lang === 'ar'
-                  ? 'مكتب الذكاء'
-                  : 'Intelligence Desk'
-            }
-            title={
-              tab !== 'terminal'
-                ? lang === 'ar'
-                  ? 'العودة إلى الشارت'
-                  : 'Back to Chart'
-                : lang === 'ar'
-                  ? 'مكتب الذكاء'
-                  : 'Intelligence Desk'
-            }
+            aria-label={deskButtonAriaLabel}
+            title={deskButtonAriaLabel}
           >
-            <PanelRight className="h-[16px] w-[16px]" />
-            {selectedSignal && !deskOpen && tab === 'terminal' && (
-              <span className="absolute top-1 end-1 h-1.5 w-1.5 rounded-full bg-[var(--agq-gold)]" />
-            )}
+            <PanelRight className="h-[15px] w-[15px] shrink-0" />
+            <span className="hidden md:inline">{deskButtonLabel}</span>
           </button>
         </div>
       </div>
