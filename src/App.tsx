@@ -19,6 +19,11 @@ import {
   updateCloudJournalEntry,
 } from './services/journalStore';
 import { runAnalysisAndBacktest } from './quant/engine';
+import {
+  buildAutoJournalCandidates,
+  isAutoJournalId,
+  planAutoJournalSync,
+} from './quant/autoJournal';
 import { playSniperTone } from './quant/format';
 import { annotateSnapshotWithIfca, runIfcaComparison } from './quant/ifcaEngine';
 import { buildMTFContext, getHigherTimeframes, summarizeHigherTimeframe } from './quant/mtf';
@@ -124,8 +129,16 @@ export default function App() {
   );
   const [cloudJournal, setCloudJournal] = useState<JournalEntry[]>([]);
   const [cloudLoading, setCloudLoading] = useState<boolean>(false);
+  const [cloudSyncedUid, setCloudSyncedUid] = useState<string | null>(null);
   const [journalSyncError, setJournalSyncError] = useState<string | null>(null);
   const [migratingLocal, setMigratingLocal] = useState<boolean>(false);
+  const [autoJournalEnabled, setAutoJournalEnabled] = useState<boolean>(
+    () => readJsonStorage<boolean>(STORAGE_KEYS.autoJournal, true) !== false,
+  );
+  const [autoSyncBusy, setAutoSyncBusy] = useState<boolean>(false);
+  const [dismissedAutoIds, setDismissedAutoIds] = useState<string[]>(() =>
+    readJsonStorage<string[]>(STORAGE_KEYS.dismissedAutoIds, []),
+  );
 
   const journal = cloudUid ? cloudJournal : localJournal;
 
@@ -134,6 +147,8 @@ export default function App() {
   const clientMarketCacheRef = useRef<Map<string, { dataset: MarketDataset; cachedAt: number }>>(new Map());
   const clientHtfCacheRef = useRef<Map<string, { candles: Candle[]; cachedAt: number }>>(new Map());
   const knownLocksRef = useRef<Set<string>>(new Set());
+  const attemptedAutoIdsRef = useRef<Set<string>>(new Set());
+  const autoSyncInFlightRef = useRef<boolean>(false);
 
   const {
     liveTick,
@@ -250,19 +265,31 @@ export default function App() {
   }, [localJournal]);
 
   useEffect(() => {
+    writeJsonStorage(STORAGE_KEYS.autoJournal, autoJournalEnabled);
+  }, [autoJournalEnabled]);
+
+  useEffect(() => {
+    writeJsonStorage(STORAGE_KEYS.dismissedAutoIds, dismissedAutoIds.slice(-300));
+  }, [dismissedAutoIds]);
+
+  useEffect(() => {
+    attemptedAutoIdsRef.current.clear();
     if (!cloudUid) {
       setCloudJournal([]);
       setCloudLoading(false);
+      setCloudSyncedUid(null);
       setJournalSyncError(null);
       return;
     }
     setCloudLoading(true);
+    setCloudSyncedUid(null);
     setJournalSyncError(null);
     const unsubscribe = subscribeJournalEntries(
       cloudUid,
       (items) => {
         setCloudJournal(items);
         setCloudLoading(false);
+        setCloudSyncedUid(cloudUid);
       },
       (err) => {
         setCloudLoading(false);
@@ -468,6 +495,102 @@ export default function App() {
   }, [snapshot, engineMode]);
 
   const backtestTrades = useMemo(() => backtest?.trades ?? EMPTY_TRADES, [backtest]);
+
+  // Automatic Extraction & Firebase Persistence Loop (feeds Vault C, Bayesian, Causal Gate & Adaptive Sizing)
+  useEffect(() => {
+    if (!autoJournalEnabled) return;
+    if (!authReady || (cloudUid && (cloudLoading || cloudSyncedUid !== cloudUid))) return;
+    if (!dataset || dataset.isFallback || !snapshot || !displaySnapshot) return;
+    if (autoSyncInFlightRef.current) return;
+
+    const liveSpot =
+      livePriceOverride !== null &&
+      dataset.candles.length > 0 &&
+      isPriceCompatible(livePriceOverride, dataset.candles[dataset.candles.length - 1].close)
+        ? livePriceOverride
+        : dataset.spotPrice;
+
+    const candidates = buildAutoJournalCandidates({
+      snapshot: displaySnapshot,
+      approvedSignals: displaySnapshot.signals,
+      backtestTrades,
+      settings: currentSettings,
+      livePrice: liveSpot,
+      lang,
+    });
+
+    const dismissedSet = new Set(dismissedAutoIds);
+    const plan = planAutoJournalSync({
+      candidates,
+      allSignals: snapshot.signals,
+      snapshot,
+      backtestTrades,
+      settings: currentSettings,
+      livePrice: liveSpot,
+      lang,
+      existingJournal: journal,
+      dismissedIds: dismissedSet,
+      attemptedCreateIds: attemptedAutoIdsRef.current,
+    });
+
+    if (plan.toCreate.length === 0 && plan.toUpdate.length === 0) return;
+
+    if (cloudUid) {
+      autoSyncInFlightRef.current = true;
+      setAutoSyncBusy(true);
+      for (const item of plan.toCreate) attemptedAutoIdsRef.current.add(item.id);
+      const existingIds = new Set(cloudJournal.map((e) => e.id));
+
+      void (async () => {
+        try {
+          if (plan.toCreate.length > 0) {
+            await importCloudJournalEntries(cloudUid, plan.toCreate, existingIds);
+          }
+          for (const upd of plan.toUpdate) {
+            await updateCloudJournalEntry(cloudUid, upd.existing.id, upd.existing, upd.patch);
+          }
+        } catch (err) {
+          setJournalSyncError(err instanceof Error ? err.message : 'Auto-journal sync error');
+        } finally {
+          autoSyncInFlightRef.current = false;
+          setAutoSyncBusy(false);
+        }
+      })();
+      return;
+    }
+
+    // Local fallback before Google sign-in so intelligence & Vault C immediately learn
+    if (plan.toCreate.length > 0) {
+      for (const item of plan.toCreate) attemptedAutoIdsRef.current.add(item.id);
+    }
+    setLocalJournal((prev) => {
+      const existingSet = new Set(prev.map((e) => e.id));
+      const fresh = plan.toCreate.filter((c) => !existingSet.has(c.id));
+      const patchById = new Map(plan.toUpdate.map((u) => [u.existing.id, u.patch]));
+      if (fresh.length === 0 && patchById.size === 0) return prev;
+      const updated = prev.map((e) => {
+        const patch = patchById.get(e.id);
+        return patch ? { ...e, ...patch } : e;
+      });
+      return [...fresh.reverse(), ...updated];
+    });
+  }, [
+    autoJournalEnabled,
+    authReady,
+    cloudUid,
+    cloudLoading,
+    cloudSyncedUid,
+    cloudJournal,
+    dataset,
+    snapshot,
+    displaySnapshot,
+    backtestTrades,
+    currentSettings,
+    livePriceOverride,
+    lang,
+    journal,
+    dismissedAutoIds,
+  ]);
 
   const ifcaCounts = useMemo(
     () => (ifcaEvaluated ? { approved: ifcaEvaluated.approvedCount, total: ifcaEvaluated.totalCount } : null),
@@ -706,6 +829,9 @@ export default function App() {
 
   const handleJournalDelete = useCallback(
     async (id: string) => {
+      if (isAutoJournalId(id)) {
+        setDismissedAutoIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-299), id]));
+      }
       if (cloudUid) {
         setJournalSyncError(null);
         try {
@@ -895,6 +1021,12 @@ export default function App() {
       activeTab={tab}
       onNavigateTab={handleNavigateTab}
       onSaveToJournal={handleSaveSignalToJournal}
+      journal={journal}
+      onUpdateJournal={(id, patch) => void handleJournalUpdate(id, patch)}
+      onDeleteJournal={(id) => void handleJournalDelete(id)}
+      autoSyncEnabled={autoJournalEnabled}
+      onToggleAutoSync={() => setAutoJournalEnabled((v) => !v)}
+      autoSyncBusy={autoSyncBusy}
       onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
       engineMode={engineMode}
       onToggleEngineMode={handleToggleEngineMode}
@@ -1037,11 +1169,21 @@ export default function App() {
             cloudActive={isCloudJournalActive}
             cloudLoading={cloudLoading}
             syncError={journalSyncError ?? authError}
-            localDraftCount={cloudUid ? localJournal.length : 0}
+            localDraftCount={
+              cloudUid
+                ? localJournal.filter((e) => !cloudJournal.some((c) => c.id === e.id)).length
+                : 0
+            }
             migratingLocal={migratingLocal}
             onSignIn={() => void signInWithGoogle()}
             onSignOut={() => void signOutUser()}
             onMigrateLocal={() => void handleMigrateLocalToCloud()}
+            autoSyncEnabled={autoJournalEnabled}
+            autoSyncBusy={autoSyncBusy}
+            onToggleAutoSync={() => setAutoJournalEnabled((v) => !v)}
+            onBackToTerminal={() => setTab('terminal')}
+            adaptiveNote={lang === 'ar' ? unifiedBrain.strategyAdaptNoteAr : unifiedBrain.strategyAdaptNoteEn}
+            vaultStats={ifcaPersonalStats}
             defaultEntryPrice={livePrice ?? undefined}
             t={t}
             lang={lang}

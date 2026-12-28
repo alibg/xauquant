@@ -1,5 +1,5 @@
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   createContext,
   useCallback,
@@ -43,8 +43,14 @@ async function ensureUserProfile(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
+    let snap;
+    try {
+      snap = await getDocFromServer(ref);
+    } catch {
+      snap = await getDoc(ref);
+    }
+    const existingData = snap.exists() ? (snap.data() as Record<string, unknown> | undefined) : undefined;
+    if (!snap.exists() || existingData?.ownerId !== user.uid) {
       await setDoc(ref, {
         ownerId: user.uid,
         displayName: sanitizeDisplayName(user),

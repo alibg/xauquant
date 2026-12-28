@@ -190,7 +190,7 @@ export function subscribeJournalEntries(
   const q = query(
     collection(db, path),
     where('ownerId', '==', uid),
-    limit(250),
+    limit(400),
   );
   return onSnapshot(
     q,
@@ -289,15 +289,18 @@ export async function importCloudJournalEntries(
 
   if (validItems.length === 0) return 0;
 
+  // Firestore rules allow max 20 get()/exists() calls per writeBatch; 6 * 2 <= 12 stays safely under limit.
+  const BATCH_CHUNK_SIZE = 6;
   let written = 0;
   try {
-    for (let i = 0; i < validItems.length; i += 200) {
+    for (let i = 0; i < validItems.length; i += BATCH_CHUNK_SIZE) {
+      const chunk = validItems.slice(i, i + BATCH_CHUNK_SIZE);
       const batch = writeBatch(db);
-      for (const item of validItems.slice(i, i + 200)) {
+      for (const item of chunk) {
         batch.set(doc(db, 'users', uid, 'journal', item.id), item.payload);
       }
       await batch.commit();
-      written += validItems.slice(i, i + 200).length;
+      written += chunk.length;
     }
     return written;
   } catch (error) {

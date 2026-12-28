@@ -8,6 +8,8 @@ export const STORAGE_KEYS = {
   lang: 'agq_lang_v1',
   theme: 'agq_theme_v1',
   engineMode: 'agq_engine_mode_v1',
+  autoJournal: 'agq_auto_journal_v1',
+  dismissedAutoIds: 'agq_auto_dismissed_v1',
 } as const;
 
 export function readJsonStorage<T>(key: string, fallback: T): T {

@@ -194,23 +194,23 @@ export function SignalInsightCard({
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="pointer-events-auto absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[372px] max-h-[70dvh] sm:max-h-[72vh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] shadow-2xl backdrop-blur-md"
+      className="agq-panel-in agq-popover-shadow pointer-events-auto absolute inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[368px] max-h-[70dvh] sm:max-h-[72vh] overflow-y-auto overscroll-contain rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] backdrop-blur-md"
     >
       {/* Top Header */}
       <div className="flex items-start justify-between gap-2.5">
         <div className="flex items-start gap-2.5 min-w-0">
           <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border shadow-sm ${
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
               isShort
-                ? 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
-                : 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                : 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
             }`}
           >
-            <PatternIcon className="h-5 w-5" strokeWidth={2.25} />
+            <PatternIcon className="h-4.5 w-4.5" strokeWidth={2.2} />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 text-xs font-extrabold tracking-tight">
+              <span className="inline-flex items-center gap-1 text-[11.5px] font-bold tracking-tight">
                 {isShort ? (
                   <TrendingDown className="h-3.5 w-3.5 text-[var(--agq-bear)]" />
                 ) : (
@@ -218,17 +218,17 @@ export function SignalInsightCard({
                 )}
                 <span>{isShort ? (isAr ? 'بيع · قمة' : 'SHORT · TOP') : isAr ? 'شراء · قاع' : 'LONG · BOTTOM'}</span>
               </span>
-              <span className="rounded-md border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--agq-gold)]">
+              <span className="rounded bg-[var(--agq-gold-soft)] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[var(--agq-gold)]">
                 {signal.grade}
               </span>
-              <span className={`rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${status.cls}`}>
+              <span className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${status.cls}`}>
                 {status.label}
               </span>
             </div>
-            <div className="mt-0.5 truncate text-[12px] font-bold text-[var(--agq-ink)]">
+            <div className="mt-0.5 truncate text-[12px] font-semibold text-[var(--agq-ink)]">
               {isAr ? signal.patternLabelAr : signal.patternLabelEn}
             </div>
-            <div className="font-mono text-[10px] text-[var(--agq-muted)] tabular-nums" dir="ltr">
+            <div className="font-mono text-[10px] text-[var(--agq-subtle)] tabular-nums" dir="ltr">
               {signal.symbol} · {interval.toUpperCase()} · {formatTimestamp(signal.time, interval, lang)}
             </div>
           </div>
@@ -238,40 +238,43 @@ export function SignalInsightCard({
           type="button"
           onClick={onClose}
           aria-label={isAr ? 'إغلاق' : 'Close'}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)] text-[var(--agq-muted)] transition-colors hover:border-[var(--agq-gold)] hover:text-[var(--agq-ink)] cursor-pointer"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* Executive Plain-Language Narrative */}
-      <p className="mt-2.5 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/75 px-3 py-2 text-[11.5px] leading-relaxed text-[var(--agq-ink)]">
+      <p className="mt-3 border-t border-[var(--agq-border)] pt-2.5 text-[11.5px] leading-relaxed text-[var(--agq-muted)]">
         {buildNarrative(signal, lang)}
       </p>
 
-      {/* Execution Levels Grid */}
-      <div className="mt-2.5 grid grid-cols-4 gap-1.5 font-mono tabular-nums" dir="ltr">
-        <div className="rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)] px-2 py-1.5 text-center">
-          <div className="text-[9px] text-[var(--agq-muted)]">{isAr ? 'الدخول' : 'ENTRY'}</div>
-          <div className="text-[10.5px] font-bold text-[var(--agq-ink)]">
+      {/* Execution Levels Hairline Grid */}
+      <div
+        className="mt-3 grid grid-cols-4 divide-x divide-[var(--agq-border)] overflow-hidden rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/55 font-mono tabular-nums"
+        dir="ltr"
+      >
+        <div className="px-1.5 py-2 text-center">
+          <div className="text-[9px] text-[var(--agq-subtle)]">{isAr ? 'الدخول' : 'ENTRY'}</div>
+          <div className="mt-0.5 text-[10.5px] font-bold text-[var(--agq-ink)]">
             {formatPrice(signal.entry, signal.symbol)}
           </div>
         </div>
-        <div className="rounded-lg border border-[var(--agq-bear-border)]/70 bg-[var(--agq-bear-soft)]/60 px-2 py-1.5 text-center">
-          <div className="text-[9px] text-[var(--agq-bear)]">SL −${Math.round(actualRisk)}</div>
-          <div className="text-[10.5px] font-bold text-[var(--agq-bear)]">
+        <div className="bg-[var(--agq-bear-soft)]/50 px-1.5 py-2 text-center">
+          <div className="text-[9px] text-[var(--agq-bear)]/90">SL −${Math.round(actualRisk)}</div>
+          <div className="mt-0.5 text-[10.5px] font-bold text-[var(--agq-bear)]">
             {formatPrice(signal.stopLoss, signal.symbol)}
           </div>
         </div>
-        <div className="rounded-lg border border-[var(--agq-bull-border)]/70 bg-[var(--agq-bull-soft)]/60 px-2 py-1.5 text-center">
-          <div className="text-[9px] text-[var(--agq-bull)]">TP1 1:{signal.rr1.toFixed(1)}</div>
-          <div className="text-[10.5px] font-bold text-[var(--agq-bull)]">
+        <div className="bg-[var(--agq-bull-soft)]/40 px-1.5 py-2 text-center">
+          <div className="text-[9px] text-[var(--agq-bull)]/90">TP1 1:{signal.rr1.toFixed(1)}</div>
+          <div className="mt-0.5 text-[10.5px] font-bold text-[var(--agq-bull)]">
             {formatPrice(signal.tp1, signal.symbol)}
           </div>
         </div>
-        <div className="rounded-lg border border-[var(--agq-bull-border)]/70 bg-[var(--agq-bull-soft)]/60 px-2 py-1.5 text-center">
-          <div className="text-[9px] text-[var(--agq-bull)]">TP2 1:{signal.rr2.toFixed(1)}</div>
-          <div className="text-[10.5px] font-bold text-[var(--agq-bull)]">
+        <div className="bg-[var(--agq-bull-soft)]/55 px-1.5 py-2 text-center">
+          <div className="text-[9px] text-[var(--agq-bull)]/90">TP2 1:{signal.rr2.toFixed(1)}</div>
+          <div className="mt-0.5 text-[10.5px] font-bold text-[var(--agq-bull)]">
             {formatPrice(signal.tp2, signal.symbol)}
           </div>
         </div>
@@ -279,8 +282,8 @@ export function SignalInsightCard({
 
       {/* IFCA Adversarial Proof Court Summary */}
       {ifca && (
-        <div className="mt-2.5 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/70 p-2.5">
-          <div className="flex items-center justify-between gap-2 text-[10.5px] font-bold">
+        <div className="mt-3 border-t border-[var(--agq-border)] pt-2.5">
+          <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold">
             <span className="inline-flex items-center gap-1.5">
               <VerdictIcon
                 className={`h-3.5 w-3.5 ${
@@ -289,13 +292,13 @@ export function SignalInsightCard({
               />
               <span>IFCA · {verdictLabel}</span>
             </span>
-            <span className="font-mono text-[10px] tabular-nums text-[var(--agq-gold)]">
+            <span className="font-mono text-[10px] font-bold tabular-nums text-[var(--agq-gold)]">
               {ifca.sizeMultiplier > 0 ? `${ifca.sizeMultiplier.toFixed(2)}×` : '0×'} ·{' '}
               {ifca.margin >= 0 ? `+${ifca.margin.toFixed(0)}` : ifca.margin.toFixed(0)}
             </span>
           </div>
 
-          <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-border)]" dir="ltr">
+          <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-surface)]" dir="ltr">
             <div
               className="h-full bg-[var(--agq-bull)]"
               style={{ width: `${(prosPct / courtTotal) * 100}%` }}
@@ -306,15 +309,15 @@ export function SignalInsightCard({
             />
           </div>
 
-          <div className="mt-1.5 grid grid-cols-2 gap-2 text-[10px] leading-snug">
+          <div className="mt-2 grid grid-cols-2 gap-2.5 text-[10px] leading-snug">
             <div>
-              <span className="font-bold text-[var(--agq-bull)]">
+              <span className="font-semibold text-[var(--agq-bull)]">
                 {isAr ? `المدّعي (${ifca.prosecutorScore.toFixed(0)}):` : `Proof (${ifca.prosecutorScore.toFixed(0)}):`}
               </span>{' '}
               <span className="text-[var(--agq-muted)]">{isAr ? ifca.leadingProofAr : ifca.leadingProofEn}</span>
             </div>
             <div>
-              <span className="font-bold text-[var(--agq-bear)]">
+              <span className="font-semibold text-[var(--agq-bear)]">
                 {isAr ? `المدافع (${ifca.defenderScore.toFixed(0)}):` : `Defense (${ifca.defenderScore.toFixed(0)}):`}
               </span>{' '}
               <span className="text-[var(--agq-muted)]">{isAr ? ifca.leadingDefenseAr : ifca.leadingDefenseEn}</span>
@@ -323,36 +326,41 @@ export function SignalInsightCard({
         </div>
       )}
 
-      {/* Key Metrics Strip */}
-      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 font-mono text-[9.5px] tabular-nums">
-        <span className="rounded-md border border-[var(--agq-border)] bg-[var(--agq-surface)] px-2 py-0.5 text-[var(--agq-muted)]">
-          {isAr ? 'الاحتمال' : 'Prob'}: <strong className="text-[var(--agq-ink)]">{signal.posterior.toFixed(0)}%</strong>
-        </span>
-        <span className="rounded-md border border-[var(--agq-border)] bg-[var(--agq-surface)] px-2 py-0.5 text-[var(--agq-muted)]">
-          {isAr ? 'النطاق' : 'Range'}: <strong className="text-[var(--agq-ink)]">{signal.rangePositionPct.toFixed(0)}%</strong>
-        </span>
-        <span className="rounded-md border border-[var(--agq-border)] bg-[var(--agq-surface)] px-2 py-0.5 text-[var(--agq-muted)]">
-          Z: <strong className="text-[var(--agq-ink)]">{signal.zScore >= 0 ? '+' : ''}{signal.zScore.toFixed(2)}</strong>
-        </span>
-        <span className="rounded-md border border-[var(--agq-border)] bg-[var(--agq-surface)] px-2 py-0.5 text-[var(--agq-muted)]">
-          MTF: <strong className="text-[var(--agq-ink)]">{signal.mtfScore >= 0 ? '+' : ''}{signal.mtfScore}</strong>
-        </span>
-        <span className="rounded-md border border-[var(--agq-border)] bg-[var(--agq-surface)] px-2 py-0.5 text-[var(--agq-muted)]">
-          {isAr ? 'الحجم' : 'Vol'}: <strong className="text-[var(--agq-ink)]">{signal.volRatioAtSignal.toFixed(2)}×</strong>
-        </span>
+      {/* Key Metrics Strip (Borderless Hairline Row) */}
+      <div className="mt-3 grid grid-cols-5 border-y border-[var(--agq-border)] py-2 text-center font-mono tabular-nums">
+        <div>
+          <div className="text-[8.5px] text-[var(--agq-subtle)]">{isAr ? 'الاحتمال' : 'PROB'}</div>
+          <div className="text-[10.5px] font-bold text-[var(--agq-ink)]">{signal.posterior.toFixed(0)}%</div>
+        </div>
+        <div>
+          <div className="text-[8.5px] text-[var(--agq-subtle)]">{isAr ? 'النطاق' : 'RNG'}</div>
+          <div className="text-[10.5px] font-bold text-[var(--agq-ink)]">{signal.rangePositionPct.toFixed(0)}%</div>
+        </div>
+        <div>
+          <div className="text-[8.5px] text-[var(--agq-subtle)]">Z</div>
+          <div className="text-[10.5px] font-bold text-[var(--agq-ink)]">{signal.zScore >= 0 ? '+' : ''}{signal.zScore.toFixed(2)}</div>
+        </div>
+        <div>
+          <div className="text-[8.5px] text-[var(--agq-subtle)]">MTF</div>
+          <div className="text-[10.5px] font-bold text-[var(--agq-ink)]">{signal.mtfScore >= 0 ? '+' : ''}{signal.mtfScore}</div>
+        </div>
+        <div>
+          <div className="text-[8.5px] text-[var(--agq-subtle)]">{isAr ? 'الحجم' : 'VOL'}</div>
+          <div className="text-[10.5px] font-bold text-[var(--agq-ink)]">{signal.volRatioAtSignal.toFixed(2)}×</div>
+        </div>
       </div>
 
       {/* Active Evidence Factors */}
       {activeFactors.length > 0 && (
         <div className="mt-2.5">
-          <div className="mb-1 text-[10px] font-bold text-[var(--agq-muted)]">
+          <div className="mb-1 text-[10px] font-semibold text-[var(--agq-subtle)]">
             {isAr ? `الأدلة النشطة (${activeFactors.length}/${signal.maxConfluences})` : `Active Evidence (${activeFactors.length}/${signal.maxConfluences})`}
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col divide-y divide-[var(--agq-border)]">
             {activeFactors.map((f) => (
               <div
                 key={f.key}
-                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/55 px-2.5 py-1 text-[10.5px]"
+                className="flex items-center justify-between gap-2 py-1.5 text-[10.5px]"
               >
                 <span className="truncate text-[var(--agq-ink)]">{isAr ? f.detailAr : f.detailEn}</span>
                 <span
@@ -379,7 +387,7 @@ export function SignalInsightCard({
               : `Closed after ${outcome?.barsHeld ?? trade?.barsHeld ?? 0} bars${outcome && !outcome.inBacktest ? ' (signal path)' : ''}`}
           </span>
         ) : (
-          <span className="font-mono text-[10px] text-[var(--agq-bull)]">
+          <span className="font-mono text-[10px] font-medium text-[var(--agq-bull)]">
             {isAr ? 'إشارة نشطة مفتوحة حالياً' : 'Currently live on chart'}
           </span>
         )}
@@ -391,7 +399,7 @@ export function SignalInsightCard({
                 onClose();
                 onOpenDesk();
               }}
-              className="rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-2.5 py-1 text-[10.5px] font-bold text-[var(--agq-gold)] transition-colors hover:bg-[var(--agq-gold)] hover:text-white cursor-pointer"
+              className="rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--agq-gold)] transition-colors hover:bg-[var(--agq-gold)] hover:text-white cursor-pointer"
             >
               {isAr ? 'التفاصيل الكاملة' : 'Full Analysis'}
             </button>

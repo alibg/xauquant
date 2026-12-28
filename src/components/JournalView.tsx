@@ -1,7 +1,22 @@
-import { Cloud, CloudOff, Download, LogIn, LogOut, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Cloud,
+  CloudOff,
+  Download,
+  LogIn,
+  LogOut,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice, formatUsd } from '../quant/format';
+import { isAutoJournalId } from '../quant/autoJournal';
 import type { JournalEntry, Language, MarketSymbol, SignalDirection, Timeframe } from '../quant/types';
 import { isTerminalJournalStatus } from '../services/journalStore';
 
@@ -27,6 +42,12 @@ interface JournalViewProps {
   onSignIn?: () => void;
   onSignOut?: () => void;
   onMigrateLocal?: () => void;
+  autoSyncEnabled?: boolean;
+  autoSyncBusy?: boolean;
+  onToggleAutoSync?: () => void;
+  onBackToTerminal?: () => void;
+  adaptiveNote?: string;
+  vaultStats?: { scars: number; wins: number } | null;
   defaultEntryPrice?: number;
   t: Translations;
   lang: Language;
@@ -50,6 +71,12 @@ export function JournalView({
   onSignIn,
   onSignOut,
   onMigrateLocal,
+  autoSyncEnabled = true,
+  autoSyncBusy = false,
+  onToggleAutoSync,
+  onBackToTerminal,
+  adaptiveNote,
+  vaultStats = null,
   defaultEntryPrice,
   t,
   lang,
@@ -60,6 +87,9 @@ export function JournalView({
   const [formError, setFormError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const isAr = lang === 'ar';
+  const BackArrow = isAr ? ArrowRight : ArrowLeft;
 
   const [form, setForm] = useState({
     symbol: 'XAUUSD' as MarketSymbol,
@@ -80,7 +110,6 @@ export function JournalView({
     notes: string;
   }>({ status: 'PLANNED', realizedR: '', realizedPnl: '', notes: '' });
 
-  // KPI metrics from closed entries
   const closed = entries.filter((e) => e.status === 'WIN' || e.status === 'LOSS' || e.status === 'BREAKEVEN');
   const wins = closed.filter((e) => e.status === 'WIN');
   const grossWinR = closed.reduce((acc, e) => acc + ((e.realizedR ?? 0) > 0 ? e.realizedR ?? 0 : 0), 0);
@@ -88,6 +117,16 @@ export function JournalView({
   const totalR = closed.reduce((acc, e) => acc + (e.realizedR ?? 0), 0);
   const winRate = closed.length > 0 ? (wins.length / closed.length) * 100 : 0;
   const pf = grossLossR > 0 ? grossWinR / grossLossR : grossWinR > 0 ? 9.99 : 0;
+  const autoLoggedCount = entries.filter((e) => isAutoJournalId(e.id)).length;
+
+  const filterCounts: Record<FilterStatus, number> = {
+    ALL: entries.length,
+    PLANNED: entries.filter((e) => e.status === 'PLANNED').length,
+    OPEN: entries.filter((e) => e.status === 'OPEN').length,
+    WIN: entries.filter((e) => e.status === 'WIN').length,
+    LOSS: entries.filter((e) => e.status === 'LOSS').length,
+    BREAKEVEN: entries.filter((e) => e.status === 'BREAKEVEN').length,
+  };
 
   const filtered = entries.filter((e) => {
     if (filter !== 'ALL' && e.status !== filter) return false;
@@ -102,6 +141,26 @@ export function JournalView({
     return true;
   });
 
+  const openManualComposer = () => {
+    if (!showAdd && defaultEntryPrice && defaultEntryPrice > 0) {
+      const rounded = Number(defaultEntryPrice.toFixed(2));
+      const stopDist = Math.max(5, Number((rounded * 0.005).toFixed(2)));
+      setForm((prev) => ({
+        ...prev,
+        entry: rounded,
+        stopLoss:
+          prev.direction === 'TOP_SHORT'
+            ? Number((rounded + stopDist).toFixed(2))
+            : Number((rounded - stopDist).toFixed(2)),
+        takeProfit:
+          prev.direction === 'TOP_SHORT'
+            ? Number((rounded - stopDist * 2.5).toFixed(2))
+            : Number((rounded + stopDist * 2.5).toFixed(2)),
+      }));
+    }
+    setShowAdd((v) => !v);
+  };
+
   const handleCreate = () => {
     if (
       !Number.isFinite(form.entry) ||
@@ -113,12 +172,16 @@ export function JournalView({
       form.takeProfit <= 0 ||
       form.riskUsd <= 0
     ) {
-      setFormError(lang === 'ar' ? 'يرجى إدخال أسعار ومبلغ مخاطرة موجبة وصالحة.' : 'Invalid positive price or risk amount.');
+      setFormError(
+        isAr ? 'يرجى إدخال أسعار ومبلغ مخاطرة موجبة وصالحة.' : 'Invalid positive price or risk amount.',
+      );
       return;
     }
     const dist = Math.abs(form.entry - form.stopLoss);
     if (dist < 0.0001) {
-      setFormError(lang === 'ar' ? 'لا يمكن أن يتساوى سعر الدخول مع وقف الخسارة.' : 'Entry and Stop Loss cannot be equal.');
+      setFormError(
+        isAr ? 'لا يمكن أن يتساوى سعر الدخول مع وقف الخسارة.' : 'Entry and Stop Loss cannot be equal.',
+      );
       return;
     }
     setFormError(null);
@@ -186,11 +249,16 @@ export function JournalView({
             !validIntervals.has(String(obj.interval)) ||
             !validDirs.has(String(obj.direction)) ||
             !validStatuses.has(String(obj.status)) ||
-            !Number.isFinite(entryVal) || entryVal <= 0 ||
-            !Number.isFinite(stopVal) || stopVal <= 0 ||
-            !Number.isFinite(tpVal) || tpVal <= 0 ||
-            !Number.isFinite(sizeVal) || sizeVal <= 0 ||
-            !Number.isFinite(riskVal) || riskVal <= 0
+            !Number.isFinite(entryVal) ||
+            entryVal <= 0 ||
+            !Number.isFinite(stopVal) ||
+            stopVal <= 0 ||
+            !Number.isFinite(tpVal) ||
+            tpVal <= 0 ||
+            !Number.isFinite(sizeVal) ||
+            sizeVal <= 0 ||
+            !Number.isFinite(riskVal) ||
+            riskVal <= 0
           ) {
             continue;
           }
@@ -208,15 +276,24 @@ export function JournalView({
             positionSize: sizeVal,
             riskUsd: riskVal,
             posterior:
-              obj.posterior !== undefined && obj.posterior !== null && obj.posterior !== '' && Number.isFinite(Number(obj.posterior))
+              obj.posterior !== undefined &&
+              obj.posterior !== null &&
+              obj.posterior !== '' &&
+              Number.isFinite(Number(obj.posterior))
                 ? Number(obj.posterior)
                 : undefined,
             realizedR:
-              obj.realizedR !== undefined && obj.realizedR !== null && obj.realizedR !== '' && Number.isFinite(Number(obj.realizedR))
+              obj.realizedR !== undefined &&
+              obj.realizedR !== null &&
+              obj.realizedR !== '' &&
+              Number.isFinite(Number(obj.realizedR))
                 ? Number(obj.realizedR)
                 : undefined,
             realizedPnl:
-              obj.realizedPnl !== undefined && obj.realizedPnl !== null && obj.realizedPnl !== '' && Number.isFinite(Number(obj.realizedPnl))
+              obj.realizedPnl !== undefined &&
+              obj.realizedPnl !== null &&
+              obj.realizedPnl !== '' &&
+              Number.isFinite(Number(obj.realizedPnl))
                 ? Number(obj.realizedPnl)
                 : undefined,
             ifcaFingerprint:
@@ -239,7 +316,7 @@ export function JournalView({
     e.target.value = '';
   };
 
-  const statusTone = (s: JournalEntry['status']) => {
+  const statusToneText = (s: JournalEntry['status']) => {
     if (s === 'WIN') return 'text-[var(--agq-bull)]';
     if (s === 'LOSS') return 'text-[var(--agq-bear)]';
     if (s === 'OPEN') return 'text-[var(--agq-info)]';
@@ -248,7 +325,7 @@ export function JournalView({
   };
 
   const statusLabel = (s: JournalEntry['status']) => {
-    if (lang !== 'ar') return s;
+    if (!isAr) return s;
     if (s === 'WIN') return 'رابحة';
     if (s === 'LOSS') return 'خاسرة';
     if (s === 'OPEN') return 'مفتوحة';
@@ -256,190 +333,312 @@ export function JournalView({
     return 'مخططة';
   };
 
-  return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 p-4 md:p-6">
-      <div className="flex flex-col gap-3 border-b border-[var(--agq-border)] pb-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--agq-ink)]">{t.journalTitle}</h1>
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[var(--agq-muted)]">{t.journalSubtitle}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (!showAdd && defaultEntryPrice && defaultEntryPrice > 0) {
-                const rounded = Number(defaultEntryPrice.toFixed(2));
-                const stopDist = Math.max(5, Number((rounded * 0.005).toFixed(2)));
-                setForm((prev) => ({
-                  ...prev,
-                  entry: rounded,
-                  stopLoss: prev.direction === 'TOP_SHORT' ? Number((rounded + stopDist).toFixed(2)) : Number((rounded - stopDist).toFixed(2)),
-                  takeProfit: prev.direction === 'TOP_SHORT' ? Number((rounded - stopDist * 2.5).toFixed(2)) : Number((rounded + stopDist * 2.5).toFixed(2)),
-                }));
-              }
-              setShowAdd((v) => !v);
-            }}
-            className="flex items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 whitespace-nowrap cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>{t.addManualTrade}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] whitespace-nowrap cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>{t.exportJson}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] whitespace-nowrap cursor-pointer"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>{t.importJson}</span>
-          </button>
-          <input ref={fileRef} type="file" accept="application/json" onChange={handleImportJson} className="hidden" />
-        </div>
-      </div>
+  const startEdit = (entry: JournalEntry) => {
+    setEditingId(entry.id);
+    setEditDraft({
+      status: entry.status,
+      realizedR: entry.realizedR !== undefined ? String(entry.realizedR) : '',
+      realizedPnl: entry.realizedPnl !== undefined ? String(entry.realizedPnl) : '',
+      notes: entry.notes,
+    });
+  };
 
-      {/* Cloud Database Account Bar */}
-      {(onSignIn || onSignOut) && (
-        <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5 text-xs">
+  const commitEdit = (entry: JournalEntry) => {
+    if (isTerminalJournalStatus(entry.status)) {
+      onUpdate(entry.id, { notes: editDraft.notes });
+      setEditingId(null);
+      return;
+    }
+    const parsedR = editDraft.realizedR === '' ? undefined : Number(editDraft.realizedR);
+    const r = parsedR !== undefined && Number.isFinite(parsedR) ? parsedR : undefined;
+    const parsedPnl = editDraft.realizedPnl === '' ? undefined : Number(editDraft.realizedPnl);
+    const pnl =
+      parsedPnl !== undefined && Number.isFinite(parsedPnl)
+        ? parsedPnl
+        : r !== undefined
+          ? Number((r * entry.riskUsd).toFixed(2))
+          : undefined;
+    onUpdate(entry.id, {
+      status: editDraft.status,
+      realizedR: r,
+      realizedPnl: pnl,
+      notes: editDraft.notes,
+    });
+    setEditingId(null);
+  };
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-3.5 px-3.5 py-3.5 sm:gap-4 sm:px-6 sm:py-5">
+      {/* 1) COMPACT SINGLE-ROW COMMAND HEADER */}
+      <header className="flex flex-col gap-2 border-b border-[var(--agq-border)] pb-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {onBackToTerminal && (
+              <button
+                type="button"
+                onClick={onBackToTerminal}
+                className="flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)] px-2.5 text-[11.5px] font-semibold text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
+                aria-label={isAr ? 'العودة للشارت' : 'Back to Chart'}
+              >
+                <BackArrow className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+                <span className="hidden sm:inline">{isAr ? 'الشارت' : 'Chart'}</span>
+              </button>
+            )}
+            <h1 className="truncate text-[16px] font-bold tracking-tight text-[var(--agq-ink)] sm:text-xl">
+              {t.journalTitle}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center overflow-hidden rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)] divide-x divide-[var(--agq-border)]">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                title={t.exportJson}
+                aria-label={t.exportJson}
+                className="flex h-9 items-center gap-1.5 px-2.5 text-[11.5px] font-medium text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] whitespace-nowrap cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">{t.exportJson}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                title={t.importJson}
+                aria-label={t.importJson}
+                className="flex h-9 items-center gap-1.5 px-2.5 text-[11.5px] font-medium text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] whitespace-nowrap cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">{t.importJson}</span>
+              </button>
+            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json"
+              onChange={handleImportJson}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={openManualComposer}
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {showAdd ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              <span>{showAdd ? t.cancel : t.addManualTrade}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <p className="max-w-2xl text-[11.5px] leading-relaxed text-[var(--agq-muted)]">
+            {t.journalSubtitle}
+          </p>
+          {(adaptiveNote || (vaultStats && (vaultStats.wins > 0 || vaultStats.scars > 0))) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[var(--agq-gold)]">
+              {vaultStats && (vaultStats.wins > 0 || vaultStats.scars > 0) && (
+                <span className="font-mono tabular-nums">
+                  {isAr
+                    ? `Vault C: ${vaultStats.wins} فوز · ${vaultStats.scars} ندبة`
+                    : `Vault C: ${vaultStats.wins}W · ${vaultStats.scars}S`}
+                </span>
+              )}
+              {vaultStats && (vaultStats.wins > 0 || vaultStats.scars > 0) && adaptiveNote && (
+                <span aria-hidden="true" className="text-[var(--agq-subtle)]">·</span>
+              )}
+              {adaptiveNote && <span className="text-[var(--agq-muted)]">{adaptiveNote}</span>}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* 2) SLEEK SINGLE-ROW CLOUD SYNC & AUTO-EXTRACTION BAR */}
+      {(onSignIn || onSignOut || onToggleAutoSync) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-3.5 py-2">
+          <div className="flex items-center gap-2 min-w-0 text-xs">
             {cloudActive ? (
               <Cloud className="h-4 w-4 shrink-0 text-[var(--agq-bull)]" />
             ) : (
               <CloudOff className="h-4 w-4 shrink-0 text-[var(--agq-muted)]" />
             )}
-            <div className="flex flex-col">
-              <span className="font-semibold text-[var(--agq-ink)]">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+              <span className="truncate font-semibold text-[var(--agq-ink)]">
                 {cloudActive
-                  ? lang === 'ar'
-                    ? `السحابة متصلة · ${cloudUser?.displayName ?? ''}`
-                    : `Cloud synced · ${cloudUser?.displayName ?? ''}`
-                  : lang === 'ar'
-                    ? 'وضع محلي — سجّل الدخول لحفظ الصفقات في قاعدة البيانات السحابية'
-                    : 'Local mode — sign in to save trades to cloud database'}
+                  ? cloudUser?.displayName || (isAr ? 'حساب سحابي' : 'Cloud')
+                  : isAr
+                    ? 'حفظ محلي'
+                    : 'Local Mode'}
               </span>
-              {cloudLoading && (
-                <span className="text-[11px] text-[var(--agq-muted)]">
-                  {lang === 'ar' ? 'جارٍ مزامنة سجل الصفقات...' : 'Syncing trade journal...'}
-                </span>
-              )}
+              <span aria-hidden="true" className="text-[var(--agq-subtle)]">·</span>
+              <span className="text-[11px] text-[var(--agq-muted)]">
+                {cloudLoading || autoSyncBusy
+                  ? isAr
+                    ? 'جارٍ المزامنة مع Firebase...'
+                    : 'Syncing with Firebase...'
+                  : cloudActive
+                    ? isAr
+                      ? `متزامن سحابياً (${autoLoggedCount} تلقائي)`
+                      : `Cloud synced (${autoLoggedCount} auto)`
+                    : isAr
+                      ? 'سجّل الدخول للحفظ السحابي'
+                      : 'Sign in for cloud sync'}
+              </span>
               {cloudUser && !cloudUser.emailVerified && (
-                <span className="text-[11px] text-[var(--agq-bear)]">
-                  {lang === 'ar' ? 'يرجى تأكيد بريدك الإلكتروني لتفعيل الحفظ السحابي.' : 'Please verify your email to enable cloud sync.'}
+                <span className="text-[11px] font-medium text-[var(--agq-bear)]">
+                  {isAr ? '— يرجى تأكيد البريد' : '— verify email'}
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onToggleAutoSync && (
+              <button
+                type="button"
+                onClick={onToggleAutoSync}
+                aria-pressed={autoSyncEnabled}
+                className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  autoSyncEnabled
+                    ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                    : 'border-[var(--agq-border)] bg-[var(--agq-surface)]/45 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                }`}
+              >
+                <span>
+                  {isAr
+                    ? autoSyncEnabled
+                      ? 'تسجيل تلقائي: مفعل'
+                      : 'تسجيل تلقائي: متوقف'
+                    : autoSyncEnabled
+                      ? 'Auto-Log: On'
+                      : 'Auto-Log: Off'}
+                </span>
+              </button>
+            )}
             {cloudActive && localDraftCount > 0 && onMigrateLocal && (
               <button
                 type="button"
                 disabled={migratingLocal}
                 onClick={onMigrateLocal}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--agq-gold)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                className="flex h-8 items-center gap-1 rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-2.5 text-[11px] font-semibold text-[var(--agq-gold)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
               >
-                <Upload className="h-3.5 w-3.5" />
+                <Upload className="h-3 w-3" />
                 <span>
                   {migratingLocal
-                    ? lang === 'ar'
-                      ? 'جارٍ الرفع...'
-                      : 'Uploading...'
-                    : lang === 'ar'
-                      ? `نقل ${localDraftCount} صفقة محلية للسحابة`
-                      : `Upload ${localDraftCount} local trades`}
+                    ? isAr
+                      ? 'رفع...'
+                      : 'Sync...'
+                    : isAr
+                      ? `نقل (${localDraftCount})`
+                      : `Upload (${localDraftCount})`}
                 </span>
               </button>
             )}
-            {cloudUser ? (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={onSignOut}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-3 py-1.5 text-xs font-medium text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-bear)] hover:text-[var(--agq-bear)] disabled:opacity-50 whitespace-nowrap cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={authBusy}
-                onClick={onSignIn}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--agq-gold)] bg-[var(--agq-gold-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--agq-gold)] transition-colors hover:bg-[var(--agq-gold)] hover:text-white disabled:opacity-50 whitespace-nowrap cursor-pointer"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                <span>{authBusy ? (lang === 'ar' ? 'جارٍ الدخول...' : 'Signing in...') : lang === 'ar' ? 'دخول بحساب Google' : 'Sign in with Google'}</span>
-              </button>
-            )}
+            {(onSignIn || onSignOut) &&
+              (cloudUser ? (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={onSignOut}
+                  className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/55 px-2.5 text-[11px] font-medium text-[var(--agq-muted)] transition-colors hover:border-[var(--agq-bear)] hover:text-[var(--agq-bear)] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>{isAr ? 'خروج' : 'Sign Out'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={onSignIn}
+                  className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-3 text-[11px] font-semibold text-[var(--agq-gold)] transition-colors hover:bg-[var(--agq-gold)] hover:text-white disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>
+                    {authBusy
+                      ? isAr
+                        ? 'دخول...'
+                        : 'Signing in...'
+                      : isAr
+                        ? 'دخول Google'
+                        : 'Google Sign-In'}
+                  </span>
+                </button>
+              ))}
           </div>
         </div>
       )}
 
       {syncError && (
-        <div className="rounded-xl border border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] px-4 py-2.5 text-xs text-[var(--agq-bear)]">
+        <div className="rounded-xl border border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] px-3.5 py-2 text-xs text-[var(--agq-bear)]">
           {syncError.includes('Quota exceeded')
-            ? lang === 'ar'
+            ? isAr
               ? 'تم تجاوز الحصة اليومية المجانية لقاعدة البيانات. تُعاد تلقائياً في اليوم التالي.'
               : 'Database free daily quota exceeded. It resets automatically tomorrow.'
             : syncError.includes('auth/unauthorized-domain')
-              ? lang === 'ar'
+              ? isAr
                 ? `هذا النطاق (${typeof window !== 'undefined' ? window.location.hostname : ''}) غير مُصرّح به لتسجيل الدخول في Firebase. أضفه في Firebase Console ← Authentication ← Settings ← Authorized domains.`
                 : `This domain (${typeof window !== 'undefined' ? window.location.hostname : ''}) is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`
               : syncError.includes('auth/popup-blocked')
-                ? lang === 'ar'
+                ? isAr
                   ? 'حظر المتصفح نافذة تسجيل دخول Google. يرجى السماح بالنوافذ المنبثقة لهذا الموقع والمحاولة مجدداً.'
                   : 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.'
                 : syncError.includes('auth/operation-not-allowed')
-                  ? lang === 'ar'
+                  ? isAr
                     ? 'تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication.'
                     : 'Google Sign-In is not enabled in Firebase Authentication settings.'
                   : syncError.includes('auth/network-request-failed')
-                    ? lang === 'ar'
+                    ? isAr
                       ? 'تعذّر الاتصال بخدمات Firebase. تحقق من اتصال الإنترنت وحاول مجدداً.'
                       : 'Unable to reach Firebase services. Check your internet connection and retry.'
-                    : lang === 'ar'
+                    : isAr
                       ? 'تعذّر إتمام المزامنة السحابية. يرجى المحاولة مجدداً.'
                       : 'Cloud sync failed. Please try again.'}
         </div>
       )}
 
-      {/* Summary KPIs */}
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-border)] sm:grid-cols-4">
-        <div className="bg-[var(--agq-card)] px-4 py-3">
-          <div className="text-[11px] text-[var(--agq-muted)]">{t.loggedCount}</div>
-          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--agq-ink)]">{entries.length}</div>
+      {/* 3) COMPACT HAIRLINE 4-METRIC KPI STRIP */}
+      <div className="grid grid-cols-2 divide-x divide-y divide-[var(--agq-border)] overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] sm:grid-cols-4 sm:divide-y-0">
+        <div className="flex items-baseline justify-between gap-2 px-3.5 py-2.5 sm:flex-col sm:items-start sm:gap-0.5">
+          <span className="text-[11px] text-[var(--agq-muted)]">{t.loggedCount}</span>
+          <span dir="ltr" className="font-mono text-base font-bold tabular-nums text-[var(--agq-ink)] sm:text-lg">
+            {entries.length}
+          </span>
         </div>
-        <div className="bg-[var(--agq-card)] px-4 py-3">
-          <div className="text-[11px] text-[var(--agq-muted)]">{t.journalWinRate}</div>
-          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--agq-ink)]">{winRate.toFixed(1)}%</div>
+        <div className="flex items-baseline justify-between gap-2 px-3.5 py-2.5 sm:flex-col sm:items-start sm:gap-0.5">
+          <span className="text-[11px] text-[var(--agq-muted)]">{t.journalWinRate}</span>
+          <span dir="ltr" className="font-mono text-base font-bold tabular-nums text-[var(--agq-ink)] sm:text-lg">
+            {winRate.toFixed(1)}%
+          </span>
         </div>
-        <div className="bg-[var(--agq-card)] px-4 py-3">
-          <div className="text-[11px] text-[var(--agq-muted)]">{t.totalRealizedR}</div>
-          <div className={`mt-1 font-mono text-lg font-semibold tabular-nums ${totalR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-            {totalR >= 0 ? '+' : ''}{totalR.toFixed(2)}R
-          </div>
+        <div className="flex items-baseline justify-between gap-2 px-3.5 py-2.5 sm:flex-col sm:items-start sm:gap-0.5">
+          <span className="text-[11px] text-[var(--agq-muted)]">{t.totalRealizedR}</span>
+          <span
+            dir="ltr"
+            className={`font-mono text-base font-bold tabular-nums sm:text-lg ${
+              totalR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+            }`}
+          >
+            {totalR >= 0 ? '+' : ''}
+            {totalR.toFixed(2)}R
+          </span>
         </div>
-        <div className="bg-[var(--agq-card)] px-4 py-3">
-          <div className="text-[11px] text-[var(--agq-muted)]">{t.journalProfitFactor}</div>
-          <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--agq-ink)]">{pf.toFixed(2)}</div>
+        <div className="flex items-baseline justify-between gap-2 px-3.5 py-2.5 sm:flex-col sm:items-start sm:gap-0.5">
+          <span className="text-[11px] text-[var(--agq-muted)]">{t.journalProfitFactor}</span>
+          <span dir="ltr" className="font-mono text-base font-bold tabular-nums text-[var(--agq-ink)] sm:text-lg">
+            {pf.toFixed(2)}
+          </span>
         </div>
       </div>
 
-      {/* Manual Entry Form */}
+      {/* 4) MANUAL TRADE COMPOSER */}
       {showAdd && (
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] p-4 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--agq-gold-border)]/70 bg-[var(--agq-card)] p-4 sm:grid-cols-4">
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
-            <span>{lang === 'ar' ? 'الأصل' : 'Asset'}</span>
+            <span>{isAr ? 'الأصل' : 'Asset'}</span>
             <select
               value={form.symbol}
               onChange={(e) => setForm({ ...form, symbol: e.target.value as MarketSymbol })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 font-mono text-xs text-[var(--agq-ink)]"
             >
               <option value="XAUUSD">XAUUSD</option>
             </select>
@@ -449,7 +648,7 @@ export function JournalView({
             <select
               value={form.direction}
               onChange={(e) => setForm({ ...form, direction: e.target.value as SignalDirection })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 text-xs text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 text-xs text-[var(--agq-ink)]"
             >
               <option value="BOTTOM_LONG">{t.bottomLong}</option>
               <option value="TOP_SHORT">{t.topShort}</option>
@@ -460,43 +659,47 @@ export function JournalView({
             <input
               value={form.patternLabel}
               onChange={(e) => setForm({ ...form, patternLabel: e.target.value })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 text-xs text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 text-xs text-[var(--agq-ink)]"
             />
           </label>
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
             <span>{t.riskUsd}</span>
             <input
               type="number"
+              dir="ltr"
               value={form.riskUsd}
               onChange={(e) => setForm({ ...form, riskUsd: Number(e.target.value) || 100 })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
             />
           </label>
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
             <span>{t.entry}</span>
             <input
               type="number"
+              dir="ltr"
               value={form.entry}
               onChange={(e) => setForm({ ...form, entry: Number(e.target.value) || 0 })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
             />
           </label>
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
             <span>{t.stopLoss}</span>
             <input
               type="number"
+              dir="ltr"
               value={form.stopLoss}
               onChange={(e) => setForm({ ...form, stopLoss: Number(e.target.value) || 0 })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
             />
           </label>
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
             <span>{t.tp2}</span>
             <input
               type="number"
+              dir="ltr"
               value={form.takeProfit}
               onChange={(e) => setForm({ ...form, takeProfit: Number(e.target.value) || 0 })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 font-mono text-xs tabular-nums text-[var(--agq-ink)]"
             />
           </label>
           <label className="flex flex-col gap-1 text-[11px] text-[var(--agq-muted)]">
@@ -504,7 +707,7 @@ export function JournalView({
             <input
               value={form.notes}
               onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              className="rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2.5 py-1.5 text-xs text-[var(--agq-ink)]"
+              className="h-9 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/50 px-2.5 text-xs text-[var(--agq-ink)]"
             />
           </label>
           <div className="col-span-full flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -516,14 +719,14 @@ export function JournalView({
                   setFormError(null);
                   setShowAdd(false);
                 }}
-                className="rounded-md border border-[var(--agq-border-strong)] px-3 py-1.5 text-xs text-[var(--agq-muted)] cursor-pointer"
+                className="h-8.5 rounded-lg border border-[var(--agq-border-strong)] px-3 text-xs text-[var(--agq-muted)] cursor-pointer"
               >
                 {t.cancel}
               </button>
               <button
                 type="button"
                 onClick={handleCreate}
-                className="rounded-md bg-[var(--agq-gold)] px-4 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                className="h-8.5 rounded-lg bg-[var(--agq-gold)] px-4 text-xs font-semibold text-white cursor-pointer"
               >
                 {t.saveEntry}
               </button>
@@ -532,9 +735,9 @@ export function JournalView({
         </div>
       )}
 
-      {/* Filter & Search Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)] p-1">
+      {/* 5) FILTER RAIL & SEARCH BAR */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-1 overflow-x-auto rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)] p-1">
           {([
             ['ALL', t.filterAll],
             ['PLANNED', t.filterPlanned],
@@ -546,39 +749,49 @@ export function JournalView({
               key={val}
               type="button"
               onClick={() => setFilter(val)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                filter === val ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs' : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+              className={`flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                filter === val
+                  ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-xs'
+                  : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
               }`}
             >
-              {lbl}
+              <span>{lbl}</span>
+              <span className="font-mono text-[10px] tabular-nums opacity-65">
+                {filterCounts[val]}
+              </span>
             </button>
           ))}
         </div>
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t.searchPlaceholder}
-          className="w-full rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-3.5 py-2 text-xs text-[var(--agq-ink)] placeholder:text-[var(--agq-subtle)] sm:w-72 focus:border-[var(--agq-gold)] focus:outline-none"
-        />
+
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute top-1/2 start-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--agq-subtle)]" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t.searchPlaceholder}
+            className="h-9.5 w-full rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] ps-8.5 pe-3 text-xs text-[var(--agq-ink)] placeholder:text-[var(--agq-subtle)] focus:border-[var(--agq-gold)] focus:outline-none"
+          />
+        </div>
       </div>
 
-      {/* Table */}
+      {/* 6) TRADE LEDGER (MOBILE CARDS + DESKTOP TABLE) */}
       <div className="overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)]">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
-            <div className="text-xs font-medium text-[var(--agq-muted)]">
+          <div className="flex flex-col items-center gap-2.5 px-4 py-9 text-center">
+            <BookOpen className="h-5 w-5 text-[var(--agq-subtle)]" />
+            <div className="max-w-md text-xs leading-relaxed text-[var(--agq-muted)]">
               {entries.length === 0
                 ? t.journalEmpty
-                : lang === 'ar'
+                : isAr
                   ? 'لا توجد صفقات مطابقة للبحث أو الفلتر المحدد.'
                   : 'No trades match the current filter or search query.'}
             </div>
             {entries.length === 0 ? (
               <button
                 type="button"
-                onClick={() => setShowAdd(true)}
-                className="flex items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                onClick={openManualComposer}
+                className="mt-1 flex h-9 items-center gap-1.5 rounded-lg bg-[var(--agq-gold)] px-4 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{t.addManualTrade}</span>
@@ -590,194 +803,451 @@ export function JournalView({
                   setFilter('ALL');
                   setQuery('');
                 }}
-                className="rounded-lg border border-[var(--agq-border-strong)] px-3.5 py-1.5 text-xs font-semibold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
+                className="mt-1 h-8.5 rounded-lg border border-[var(--agq-border-strong)] px-3.5 text-xs font-semibold text-[var(--agq-ink)] hover:border-[var(--agq-gold)] cursor-pointer"
               >
-                {lang === 'ar' ? 'إعادة ضبط الفلتر' : 'Reset Filters'}
+                {isAr ? 'إعادة ضبط الفلتر' : 'Reset Filters'}
               </button>
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-card-soft)]/50 text-[11px] text-[var(--agq-subtle)]">
-                  <th className="px-4 py-2.5 text-start font-medium">{lang === 'ar' ? 'الأصل' : 'Asset'}</th>
-                  <th className="px-3 py-2.5 text-start font-medium">{t.colDirection}</th>
-                  <th className="px-3 py-2.5 text-start font-medium">{t.colPattern}</th>
-                  <th className="px-3 py-2.5 text-start font-medium">{t.statusLabel}</th>
-                  <th className="px-3 py-2.5 text-end font-medium">{t.entry}</th>
-                  <th className="px-3 py-2.5 text-end font-medium">{t.stopLoss}</th>
-                  <th className="px-3 py-2.5 text-end font-medium">{t.realizedR}</th>
-                  <th className="px-3 py-2.5 text-end font-medium">{t.realizedPnl}</th>
-                  <th className="px-4 py-2.5 text-end font-medium" />
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((entry) => {
-                  const isEditing = editingId === entry.id;
-                  return (
-                    <tr key={entry.id} className="border-b border-[var(--agq-border)] last:border-b-0 align-top transition-colors hover:bg-[var(--agq-card-soft)]/60">
-                      <td className="px-4 py-2.5 whitespace-nowrap">
-                        <div className="font-mono font-semibold text-[var(--agq-ink)]">
-                          {entry.symbol} · {entry.interval.toUpperCase()}
-                        </div>
-                        <div className="text-[11px] font-mono text-[var(--agq-subtle)]">
-                          {entry.createdAt.slice(0, 10)}
-                        </div>
-                      </td>
-                      <td className={`px-3 py-2.5 font-medium whitespace-nowrap ${entry.direction === 'BOTTOM_LONG' ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                        {entry.direction === 'BOTTOM_LONG' ? t.bottomLong : t.topShort}
-                      </td>
-                      <td className="px-3 py-2.5 text-[var(--agq-ink)]">
-                        <div>{entry.patternLabel}</div>
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editDraft.notes}
-                            onChange={(e) => setEditDraft({ ...editDraft, notes: e.target.value })}
-                            placeholder={t.journalNotes}
-                            className="mt-1 w-full min-w-[160px] rounded border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2 py-1 text-[11px] text-[var(--agq-ink)]"
-                          />
-                        ) : (
-                          entry.notes && (
-                            <div className="mt-0.5 max-w-[240px] truncate text-[11px] text-[var(--agq-subtle)]">
-                              {entry.notes}
-                            </div>
-                          )
-                        )}
-                      </td>
-                      <td className={`px-3 py-2.5 font-semibold whitespace-nowrap ${statusTone(entry.status)}`}>
-                        {isEditing && !isTerminalJournalStatus(entry.status) ? (
-                          <select
-                            value={editDraft.status}
-                            onChange={(e) => setEditDraft({ ...editDraft, status: e.target.value as JournalEntry['status'] })}
-                            className="rounded border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2 py-1 text-[11px] text-[var(--agq-ink)]"
+          <>
+            {/* Mobile Hairline Cards */}
+            <div className="flex flex-col divide-y divide-[var(--agq-border)] md:hidden">
+              {filtered.map((entry) => {
+                const isEditing = editingId === entry.id;
+                const closedTrade = isTerminalJournalStatus(entry.status);
+                const rrEst =
+                  Math.abs(entry.entry - entry.stopLoss) > 0
+                    ? Number(
+                        (
+                          Math.abs(entry.takeProfit - entry.entry) /
+                          Math.abs(entry.entry - entry.stopLoss)
+                        ).toFixed(1),
+                      )
+                    : 2.0;
+
+                return (
+                  <div key={entry.id} className="flex flex-col gap-2.5 p-3.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`font-semibold ${
+                              entry.direction === 'BOTTOM_LONG'
+                                ? 'text-[var(--agq-bull)]'
+                                : 'text-[var(--agq-bear)]'
+                            }`}
                           >
-                            <option value="PLANNED">{statusLabel('PLANNED')}</option>
-                            <option value="OPEN">{statusLabel('OPEN')}</option>
-                            <option value="WIN">{statusLabel('WIN')}</option>
-                            <option value="LOSS">{statusLabel('LOSS')}</option>
-                            <option value="BREAKEVEN">{statusLabel('BREAKEVEN')}</option>
-                          </select>
-                        ) : (
-                          statusLabel(entry.status)
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-gold)]">
-                        {formatPrice(entry.entry, entry.symbol)}
-                      </td>
-                      <td className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-bear)]">
-                        {formatPrice(entry.stopLoss, entry.symbol)}
-                      </td>
-                      <td className="px-3 py-2.5 text-end font-mono tabular-nums">
-                        {isEditing && !isTerminalJournalStatus(entry.status) ? (
-                          <input
-                            type="number"
-                            step={0.1}
-                            value={editDraft.realizedR}
-                            onChange={(e) => setEditDraft({ ...editDraft, realizedR: e.target.value })}
-                            className="w-20 rounded border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2 py-1 text-end text-[11px] text-[var(--agq-ink)]"
-                            placeholder="e.g. 2.5"
-                          />
-                        ) : entry.realizedR !== undefined ? (
-                          <span className={entry.realizedR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}>
-                            {entry.realizedR >= 0 ? '+' : ''}{entry.realizedR.toFixed(2)}R
+                            {entry.direction === 'BOTTOM_LONG' ? t.bottomLong : t.topShort}
                           </span>
+                          <span aria-hidden="true" className="text-[var(--agq-subtle)]">·</span>
+                          <span className="font-mono text-[11px] text-[var(--agq-muted)]" dir="ltr">
+                            {entry.interval.toUpperCase()} · {entry.createdAt.slice(0, 10)}
+                          </span>
+                          {isAutoJournalId(entry.id) && (
+                            <>
+                              <span aria-hidden="true" className="text-[var(--agq-subtle)]">·</span>
+                              <span className="text-[10.5px] font-semibold text-[var(--agq-gold)]">
+                                {isAr ? 'تلقائي' : 'AUTO'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <div className="mt-0.5 truncate font-semibold text-[var(--agq-ink)]">
+                          {entry.patternLabel}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className={`font-mono text-[11px] font-bold ${statusToneText(entry.status)}`}>
+                          {statusLabel(entry.status)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onDelete(entry.id)}
+                          className="rounded-md p-1.5 text-[var(--agq-subtle)] hover:bg-[var(--agq-bear-soft)] hover:text-[var(--agq-bear)] cursor-pointer"
+                          aria-label={t.deleteBtn}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      dir="ltr"
+                      className="grid grid-cols-4 divide-x divide-[var(--agq-border)] overflow-hidden rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/35 font-mono text-[10.5px] tabular-nums"
+                    >
+                      <div className="px-2 py-1.5">
+                        <span className="block text-[9px] text-[var(--agq-subtle)]">IN</span>
+                        <strong className="text-[var(--agq-gold)]">
+                          {formatPrice(entry.entry, entry.symbol)}
+                        </strong>
+                      </div>
+                      <div className="px-2 py-1.5">
+                        <span className="block text-[9px] text-[var(--agq-subtle)]">SL</span>
+                        <strong className="text-[var(--agq-bear)]">
+                          {formatPrice(entry.stopLoss, entry.symbol)}
+                        </strong>
+                      </div>
+                      <div className="px-2 py-1.5">
+                        <span className="block text-[9px] text-[var(--agq-subtle)]">TP</span>
+                        <strong className="text-[var(--agq-bull)]">
+                          {formatPrice(entry.takeProfit, entry.symbol)}
+                        </strong>
+                      </div>
+                      <div className="px-2 py-1.5 text-end">
+                        <span className="block text-[9px] text-[var(--agq-subtle)]">R</span>
+                        {entry.realizedR !== undefined ? (
+                          <strong
+                            className={
+                              entry.realizedR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                            }
+                          >
+                            {entry.realizedR >= 0 ? '+' : ''}
+                            {entry.realizedR.toFixed(1)}R
+                          </strong>
                         ) : (
                           <span className="text-[var(--agq-subtle)]">—</span>
                         )}
-                      </td>
-                      <td className="px-3 py-2.5 text-end font-mono tabular-nums">
-                        {isEditing && !isTerminalJournalStatus(entry.status) ? (
-                          <input
-                            type="number"
-                            value={editDraft.realizedPnl}
-                            onChange={(e) => setEditDraft({ ...editDraft, realizedPnl: e.target.value })}
-                            className="w-24 rounded border border-[var(--agq-border-strong)] bg-[var(--agq-card-soft)] px-2 py-1 text-end text-[11px] text-[var(--agq-ink)]"
-                            placeholder="USD"
-                          />
-                        ) : entry.realizedPnl !== undefined ? (
-                          <span className={entry.realizedPnl >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}>
-                            {formatUsd(entry.realizedPnl)}
-                          </span>
-                        ) : (
-                          <span className="text-[var(--agq-subtle)]">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-end whitespace-nowrap">
-                        {isEditing ? (
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isTerminalJournalStatus(entry.status)) {
-                                  onUpdate(entry.id, { notes: editDraft.notes });
-                                  setEditingId(null);
-                                  return;
-                                }
-                                const parsedR = editDraft.realizedR === '' ? undefined : Number(editDraft.realizedR);
-                                const r = parsedR !== undefined && Number.isFinite(parsedR) ? parsedR : undefined;
-                                const parsedPnl = editDraft.realizedPnl === '' ? undefined : Number(editDraft.realizedPnl);
-                                const pnl =
-                                  parsedPnl !== undefined && Number.isFinite(parsedPnl)
-                                    ? parsedPnl
-                                    : r !== undefined
-                                      ? Number((r * entry.riskUsd).toFixed(2))
-                                      : undefined;
-                                onUpdate(entry.id, {
-                                  status: editDraft.status,
-                                  realizedR: r,
-                                  realizedPnl: pnl,
-                                  notes: editDraft.notes,
-                                });
-                                setEditingId(null);
-                              }}
-                              className="rounded bg-[var(--agq-gold)] px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
-                            >
-                              {t.saveEntry}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingId(null)}
-                              className="rounded border border-[var(--agq-border-strong)] px-2 py-1 text-[11px] text-[var(--agq-muted)] cursor-pointer"
-                            >
-                              {t.cancel}
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingId(entry.id);
+                      </div>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="flex flex-col gap-2 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/45 p-2.5">
+                        {!closedTrade && (
+                          <div className="grid grid-cols-3 gap-2">
+                            <select
+                              value={editDraft.status}
+                              onChange={(e) =>
                                 setEditDraft({
-                                  status: entry.status,
-                                  realizedR: entry.realizedR !== undefined ? String(entry.realizedR) : '',
-                                  realizedPnl: entry.realizedPnl !== undefined ? String(entry.realizedPnl) : '',
-                                  notes: entry.notes,
-                                });
-                              }}
-                              className="rounded border border-[var(--agq-border-strong)] px-2 py-1 text-[11px] text-[var(--agq-ink)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
+                                  ...editDraft,
+                                  status: e.target.value as JournalEntry['status'],
+                                })
+                              }
+                              className="h-8 rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-2 text-[11px] text-[var(--agq-ink)]"
                             >
-                              {isTerminalJournalStatus(entry.status) ? (lang === 'ar' ? 'ملاحظة' : 'Note') : t.closeTrade}
+                              <option value="PLANNED">{statusLabel('PLANNED')}</option>
+                              <option value="OPEN">{statusLabel('OPEN')}</option>
+                              <option value="WIN">{statusLabel('WIN')}</option>
+                              <option value="LOSS">{statusLabel('LOSS')}</option>
+                              <option value="BREAKEVEN">{statusLabel('BREAKEVEN')}</option>
+                            </select>
+                            <input
+                              type="number"
+                              step={0.1}
+                              dir="ltr"
+                              value={editDraft.realizedR}
+                              onChange={(e) => setEditDraft({ ...editDraft, realizedR: e.target.value })}
+                              className="h-8 rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-2 font-mono text-[11px] text-[var(--agq-ink)]"
+                              placeholder="R"
+                            />
+                            <input
+                              type="number"
+                              dir="ltr"
+                              value={editDraft.realizedPnl}
+                              onChange={(e) =>
+                                setEditDraft({ ...editDraft, realizedPnl: e.target.value })
+                              }
+                              className="h-8 rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-2 font-mono text-[11px] text-[var(--agq-ink)]"
+                              placeholder="USD"
+                            />
+                          </div>
+                        )}
+                        <input
+                          type="text"
+                          value={editDraft.notes}
+                          onChange={(e) => setEditDraft({ ...editDraft, notes: e.target.value })}
+                          placeholder={t.journalNotes}
+                          className="h-8 w-full rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-2.5 text-[11px] text-[var(--agq-ink)]"
+                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            className="h-7.5 rounded-md border border-[var(--agq-border-strong)] px-2.5 text-[11px] text-[var(--agq-muted)] cursor-pointer"
+                          >
+                            {t.cancel}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => commitEdit(entry)}
+                            className="h-7.5 rounded-md bg-[var(--agq-gold)] px-3 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            {t.saveEntry}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {!closedTrade ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {entry.status === 'PLANNED' && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdate(entry.id, { status: 'OPEN' })}
+                                className="rounded-md border border-[var(--agq-border)] bg-[var(--agq-surface)]/50 px-2 py-1 text-[10.5px] font-semibold text-[var(--agq-info)] hover:border-[var(--agq-info)] cursor-pointer"
+                              >
+                                {isAr ? 'تفعيل' : 'Activate'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              dir="ltr"
+                              onClick={() =>
+                                onUpdate(entry.id, {
+                                  status: 'WIN',
+                                  realizedR: rrEst,
+                                  realizedPnl: Number((rrEst * entry.riskUsd).toFixed(2)),
+                                })
+                              }
+                              className="rounded-md bg-[var(--agq-bull-soft)] px-2 py-1 font-mono text-[10.5px] font-semibold text-[var(--agq-bull)] cursor-pointer"
+                            >
+                              +{rrEst}R
                             </button>
                             <button
                               type="button"
-                              onClick={() => onDelete(entry.id)}
-                              className="rounded p-1 text-[var(--agq-subtle)] hover:text-[var(--agq-bear)] cursor-pointer"
-                              aria-label={t.deleteBtn}
+                              dir="ltr"
+                              onClick={() =>
+                                onUpdate(entry.id, {
+                                  status: 'BREAKEVEN',
+                                  realizedR: 0,
+                                  realizedPnl: 0,
+                                })
+                              }
+                              className="rounded-md bg-[var(--agq-gold-soft)] px-2 py-1 font-mono text-[10.5px] font-semibold text-[var(--agq-gold)] cursor-pointer"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              0R
+                            </button>
+                            <button
+                              type="button"
+                              dir="ltr"
+                              onClick={() =>
+                                onUpdate(entry.id, {
+                                  status: 'LOSS',
+                                  realizedR: -1,
+                                  realizedPnl: Number((-entry.riskUsd).toFixed(2)),
+                                })
+                              }
+                              className="rounded-md bg-[var(--agq-bear-soft)] px-2 py-1 font-mono text-[10.5px] font-semibold text-[var(--agq-bear)] cursor-pointer"
+                            >
+                              -1R
                             </button>
                           </div>
+                        ) : (
+                          <span className="truncate text-[11px] text-[var(--agq-muted)]">
+                            {entry.notes || (entry.realizedPnl !== undefined ? formatUsd(entry.realizedPnl) : '')}
+                          </span>
                         )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+
+                        <button
+                          type="button"
+                          onClick={() => startEdit(entry)}
+                          className="ms-auto rounded-md border border-[var(--agq-border)] px-2.5 py-1 text-[10.5px] font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
+                        >
+                          {closedTrade ? (isAr ? 'ملاحظة' : 'Note') : isAr ? 'تخصيص' : 'Edit'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Hairline Ledger Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[780px] border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--agq-border)] bg-[var(--agq-surface)]/45 text-[11px] text-[var(--agq-subtle)]">
+                    <th className="px-4 py-2.5 text-start font-medium">
+                      {isAr ? 'الأصل والفريم' : 'Asset & TF'}
+                    </th>
+                    <th className="px-3 py-2.5 text-start font-medium">{t.colDirection}</th>
+                    <th className="px-3 py-2.5 text-start font-medium">{t.colPattern}</th>
+                    <th className="px-3 py-2.5 text-start font-medium">{t.statusLabel}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{t.entry}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{t.stopLoss}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{t.realizedR}</th>
+                    <th className="px-3 py-2.5 text-end font-medium">{t.realizedPnl}</th>
+                    <th className="px-4 py-2.5 text-end font-medium" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((entry) => {
+                    const isEditing = editingId === entry.id;
+                    return (
+                      <tr
+                        key={entry.id}
+                        className="border-b border-[var(--agq-border)] last:border-b-0 align-top transition-colors hover:bg-[var(--agq-surface)]/40"
+                      >
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          <div dir="ltr" className="font-mono font-semibold text-[var(--agq-ink)]">
+                            {entry.symbol} · {entry.interval.toUpperCase()}
+                          </div>
+                          <div className="flex items-center gap-1 text-[11px] font-mono text-[var(--agq-subtle)]">
+                            <span dir="ltr">{entry.createdAt.slice(0, 10)}</span>
+                            {isAutoJournalId(entry.id) && (
+                              <span className="font-sans font-semibold text-[var(--agq-gold)]">
+                                · {isAr ? 'تلقائي' : 'AUTO'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td
+                          className={`px-3 py-2.5 font-medium whitespace-nowrap ${
+                            entry.direction === 'BOTTOM_LONG'
+                              ? 'text-[var(--agq-bull)]'
+                              : 'text-[var(--agq-bear)]'
+                          }`}
+                        >
+                          {entry.direction === 'BOTTOM_LONG' ? t.bottomLong : t.topShort}
+                        </td>
+                        <td className="px-3 py-2.5 text-[var(--agq-ink)]">
+                          <div className="font-medium">{entry.patternLabel}</div>
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editDraft.notes}
+                              onChange={(e) => setEditDraft({ ...editDraft, notes: e.target.value })}
+                              placeholder={t.journalNotes}
+                              className="mt-1 w-full min-w-[160px] rounded border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/60 px-2 py-1 text-[11px] text-[var(--agq-ink)]"
+                            />
+                          ) : (
+                            entry.notes && (
+                              <div className="mt-0.5 max-w-[240px] truncate text-[11px] text-[var(--agq-subtle)]">
+                                {entry.notes}
+                              </div>
+                            )
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                          {isEditing && !isTerminalJournalStatus(entry.status) ? (
+                            <select
+                              value={editDraft.status}
+                              onChange={(e) =>
+                                setEditDraft({
+                                  ...editDraft,
+                                  status: e.target.value as JournalEntry['status'],
+                                })
+                              }
+                              className="rounded border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/60 px-2 py-1 text-[11px] text-[var(--agq-ink)]"
+                            >
+                              <option value="PLANNED">{statusLabel('PLANNED')}</option>
+                              <option value="OPEN">{statusLabel('OPEN')}</option>
+                              <option value="WIN">{statusLabel('WIN')}</option>
+                              <option value="LOSS">{statusLabel('LOSS')}</option>
+                              <option value="BREAKEVEN">{statusLabel('BREAKEVEN')}</option>
+                            </select>
+                          ) : (
+                            <span className={`font-mono text-[11px] ${statusToneText(entry.status)}`}>
+                              {statusLabel(entry.status)}
+                            </span>
+                          )}
+                        </td>
+                        <td
+                          dir="ltr"
+                          className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-gold)]"
+                        >
+                          {formatPrice(entry.entry, entry.symbol)}
+                        </td>
+                        <td
+                          dir="ltr"
+                          className="px-3 py-2.5 text-end font-mono tabular-nums text-[var(--agq-bear)]"
+                        >
+                          {formatPrice(entry.stopLoss, entry.symbol)}
+                        </td>
+                        <td dir="ltr" className="px-3 py-2.5 text-end font-mono tabular-nums">
+                          {isEditing && !isTerminalJournalStatus(entry.status) ? (
+                            <input
+                              type="number"
+                              step={0.1}
+                              value={editDraft.realizedR}
+                              onChange={(e) => setEditDraft({ ...editDraft, realizedR: e.target.value })}
+                              className="w-20 rounded border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/60 px-2 py-1 text-end text-[11px] text-[var(--agq-ink)]"
+                              placeholder="2.5"
+                            />
+                          ) : entry.realizedR !== undefined ? (
+                            <span
+                              className={
+                                entry.realizedR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                              }
+                            >
+                              {entry.realizedR >= 0 ? '+' : ''}
+                              {entry.realizedR.toFixed(2)}R
+                            </span>
+                          ) : (
+                            <span className="text-[var(--agq-subtle)]">—</span>
+                          )}
+                        </td>
+                        <td dir="ltr" className="px-3 py-2.5 text-end font-mono tabular-nums">
+                          {isEditing && !isTerminalJournalStatus(entry.status) ? (
+                            <input
+                              type="number"
+                              value={editDraft.realizedPnl}
+                              onChange={(e) => setEditDraft({ ...editDraft, realizedPnl: e.target.value })}
+                              className="w-24 rounded border border-[var(--agq-border-strong)] bg-[var(--agq-surface)]/60 px-2 py-1 text-end text-[11px] text-[var(--agq-ink)]"
+                              placeholder="USD"
+                            />
+                          ) : entry.realizedPnl !== undefined ? (
+                            <span
+                              className={
+                                entry.realizedPnl >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                              }
+                            >
+                              {formatUsd(entry.realizedPnl)}
+                            </span>
+                          ) : (
+                            <span className="text-[var(--agq-subtle)]">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-end whitespace-nowrap">
+                          {isEditing ? (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => commitEdit(entry)}
+                                className="rounded bg-[var(--agq-gold)] px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                              >
+                                {t.saveEntry}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingId(null)}
+                                className="rounded border border-[var(--agq-border-strong)] px-2.5 py-1 text-[11px] text-[var(--agq-muted)] cursor-pointer"
+                              >
+                                {t.cancel}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => startEdit(entry)}
+                                className="rounded border border-[var(--agq-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--agq-ink)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-gold)] cursor-pointer"
+                              >
+                                {isTerminalJournalStatus(entry.status)
+                                  ? isAr
+                                    ? 'ملاحظة'
+                                    : 'Note'
+                                  : t.closeTrade}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDelete(entry.id)}
+                                className="rounded p-1.5 text-[var(--agq-subtle)] hover:bg-[var(--agq-bear-soft)] hover:text-[var(--agq-bear)] cursor-pointer"
+                                aria-label={t.deleteBtn}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

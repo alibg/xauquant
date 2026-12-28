@@ -1,10 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
   LineSeries,
+  LineStyle,
   createChart,
   createSeriesMarkers,
   type IChartApi,
@@ -2166,31 +2168,42 @@ export const TradingChart = memo(function TradingChart({
 
     const chart = createChart(container, {
       layout: {
-        background: { type: ColorType.Solid, color: '#FDFCFA' },
-        textColor: '#6C665A',
+        background: { type: ColorType.Solid, color: '#FCFAF6' },
+        textColor: '#665F54',
         fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
         fontSize: 10.5,
         attributionLogo: false,
       },
       grid: {
-        vertLines: { color: '#EFEBE2' },
-        horzLines: { color: '#EFEBE2' },
+        vertLines: { color: 'rgba(31, 29, 25, 0.045)', style: LineStyle.Dotted },
+        horzLines: { color: 'rgba(31, 29, 25, 0.05)', style: LineStyle.Dotted },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: 'rgba(148, 112, 52, 0.45)', labelBackgroundColor: '#1F1D19' },
-        horzLine: { color: 'rgba(148, 112, 52, 0.45)', labelBackgroundColor: '#1F1D19' },
+        vertLine: {
+          color: 'rgba(143, 107, 46, 0.38)',
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: '#1B1916',
+        },
+        horzLine: {
+          color: 'rgba(143, 107, 46, 0.38)',
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: '#1B1916',
+        },
       },
       rightPriceScale: {
-        borderColor: '#E4DED2',
+        borderColor: 'rgba(31, 29, 25, 0.1)',
+        minimumWidth: 68,
         scaleMargins: { top: 0.1, bottom: 0.1 },
       },
       timeScale: {
-        borderColor: '#E4DED2',
+        borderColor: 'rgba(31, 29, 25, 0.1)',
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 10,
-        barSpacing: 7,
+        rightOffset: 12,
+        barSpacing: 7.5,
       },
       localization: {
         locale: 'en-US',
@@ -2198,31 +2211,31 @@ export const TradingChart = memo(function TradingChart({
     });
 
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: '#0E8F64',
-      downColor: '#C93232',
+      upColor: '#0D8A60',
+      downColor: '#C52E2E',
       borderVisible: false,
-      wickUpColor: '#0E8F64',
-      wickDownColor: '#C93232',
+      wickUpColor: '#0D8A60',
+      wickDownColor: '#C52E2E',
     });
 
     const ema21Series = chart.addSeries(LineSeries, {
-      color: '#947034',
+      color: '#8F6B2E',
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerVisible: false,
     });
     const ema50Series = chart.addSeries(LineSeries, {
-      color: '#2E6F9E',
+      color: '#1D7EA8',
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerVisible: false,
     });
     const ema200Series = chart.addSeries(LineSeries, {
-      color: '#9A9283',
+      color: '#91897B',
       lineWidth: 1,
-      lineStyle: 2,
+      lineStyle: LineStyle.Dashed,
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerVisible: false,
@@ -2353,27 +2366,45 @@ export const TradingChart = memo(function TradingChart({
     const isDark = theme === 'dark';
     chart?.applyOptions({
       layout: {
-        background: { type: ColorType.Solid, color: isDark ? '#0B0F17' : '#FDFCFA' },
-        textColor: isDark ? '#8B9BB4' : '#6C665A',
+        background: { type: ColorType.Solid, color: isDark ? '#090D14' : '#FCFAF6' },
+        textColor: isDark ? '#8A99B2' : '#665F54',
       },
       grid: {
-        vertLines: { color: isDark ? 'rgba(148,163,184,0.06)' : '#EFEBE2' },
-        horzLines: { color: isDark ? 'rgba(148,163,184,0.06)' : '#EFEBE2' },
+        vertLines: {
+          color: isDark ? 'rgba(148, 163, 184, 0.045)' : 'rgba(31, 29, 25, 0.045)',
+          style: LineStyle.Dotted,
+        },
+        horzLines: {
+          color: isDark ? 'rgba(148, 163, 184, 0.05)' : 'rgba(31, 29, 25, 0.05)',
+          style: LineStyle.Dotted,
+        },
       },
-      rightPriceScale: { borderColor: isDark ? 'rgba(148,163,184,0.16)' : '#E4DED2' },
+      crosshair: {
+        vertLine: {
+          color: isDark ? 'rgba(214, 165, 72, 0.36)' : 'rgba(143, 107, 46, 0.38)',
+          labelBackgroundColor: isDark ? '#1A2333' : '#1B1916',
+        },
+        horzLine: {
+          color: isDark ? 'rgba(214, 165, 72, 0.36)' : 'rgba(143, 107, 46, 0.38)',
+          labelBackgroundColor: isDark ? '#1A2333' : '#1B1916',
+        },
+      },
+      rightPriceScale: {
+        borderColor: isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(31, 29, 25, 0.1)',
+      },
       timeScale: {
-        borderColor: isDark ? 'rgba(148,163,184,0.16)' : '#E4DED2',
+        borderColor: isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(31, 29, 25, 0.1)',
         visible: true,
       },
     });
     candleS?.applyOptions({
-      upColor: isDark ? '#10B981' : '#0E8F64',
-      downColor: isDark ? '#EF4444' : '#C93232',
-      wickUpColor: isDark ? '#10B981' : '#0E8F64',
-      wickDownColor: isDark ? '#EF4444' : '#C93232',
+      upColor: isDark ? '#10B981' : '#0D8A60',
+      downColor: isDark ? '#F04E4E' : '#C52E2E',
+      wickUpColor: isDark ? '#10B981' : '#0D8A60',
+      wickDownColor: isDark ? '#F04E4E' : '#C52E2E',
     });
-    ema21S?.applyOptions({ color: isDark ? '#D4A13E' : '#947034' });
-    ema50S?.applyOptions({ color: isDark ? '#38BDF8' : '#2E6F9E' });
+    ema21S?.applyOptions({ color: isDark ? '#D6A548' : '#8F6B2E' });
+    ema50S?.applyOptions({ color: isDark ? '#38BDF8' : '#1D7EA8' });
     scheduleOverlayDraw();
   }, [theme]);
 
@@ -2756,29 +2787,29 @@ export const TradingChart = memo(function TradingChart({
             onPointerDown={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[330px] rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] shadow-2xl backdrop-blur-md"
+            className="agq-panel-in agq-popover-shadow pointer-events-auto absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[324px] rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] backdrop-blur-md"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-extrabold ${
+                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
                       inspectedAnnotation.tone === 'bull'
-                        ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)] border border-[var(--agq-bull-border)]'
+                        ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
                         : inspectedAnnotation.tone === 'bear'
-                          ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)] border border-[var(--agq-bear-border)]'
-                          : 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)] border border-[var(--agq-gold-border)]'
+                          ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                          : 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
                     }`}
                   >
                     {inspectedAnnotation.code}
                   </span>
                   {inspectedAnnotation.price !== undefined && (
-                    <span className="font-mono text-[11px] font-bold tabular-nums text-[var(--agq-muted)]" dir="ltr">
+                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--agq-muted)]" dir="ltr">
                       {formatPrice(inspectedAnnotation.price, snapshot.symbol)}
                     </span>
                   )}
                 </div>
-                <div className="mt-1 text-[12.5px] font-extrabold">
+                <div className="mt-1.5 text-[12.5px] font-bold leading-snug">
                   {lang === 'ar' ? inspectedAnnotation.titleAr : inspectedAnnotation.titleEn}
                 </div>
               </div>
@@ -2786,108 +2817,106 @@ export const TradingChart = memo(function TradingChart({
                 type="button"
                 onClick={() => setInspectedAnnotation(null)}
                 aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)] text-xs font-bold text-[var(--agq-muted)] hover:border-[var(--agq-gold)] hover:text-[var(--agq-ink)] cursor-pointer"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] cursor-pointer"
               >
-                ✕
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-2 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/75 px-3 py-2 text-[11.5px] leading-relaxed text-[var(--agq-ink)]">
+            <p className="mt-2 border-t border-[var(--agq-border)] pt-2.5 text-[11.5px] leading-relaxed text-[var(--agq-muted)]">
               {lang === 'ar' ? inspectedAnnotation.summaryAr : inspectedAnnotation.summaryEn}
             </p>
           </div>
         )}
 
-        {/* Inline OHLC Header Strip matching Screenshot 2 */}
+        {/* Calm Translucent OHLC Readout Strip */}
         {readoutCandle && snapshot && (
-          <div className="pointer-events-none absolute top-2 left-2 right-[68px] sm:left-3 sm:right-20 z-20 flex flex-wrap items-center gap-x-1.5 sm:gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] font-mono tabular-nums text-[var(--agq-muted)]">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--agq-ink)]">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  isLiveFeed ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
-                }`}
-              />
-              <span className="text-[var(--agq-gold)]">{snapshot.symbol}</span>
-              <span>· {snapshot.interval.toUpperCase()}</span>
-            </span>
-            <span className="hidden sm:inline text-[var(--agq-subtle)]">
-              {formatTimestamp(readoutCandle.time, snapshot.interval, lang)}
-            </span>
-            <span>
-              L <strong className="font-semibold text-[var(--agq-bear)]">{formatPrice(readoutCandle.low, symbol)}</strong>
-            </span>
-            <span>
-              C{' '}
-              <strong className={`font-semibold ${isUp ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                {formatPrice(readoutCandle.close, symbol)}
-              </strong>
-            </span>
-            <span className={`font-semibold ${barPct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-              {barPct >= 0 ? '+' : ''}
-              {barPct.toFixed(2)}%
-            </span>
-            {onToggleEngineMode && (
-              <button
-                type="button"
-                onClick={onToggleEngineMode}
-                title={
-                  lang === 'ar'
-                    ? 'تبديل العرض على الشارت بين صفقات IFCA المفلترة والمحرك الأساسي'
-                    : 'Toggle chart signals between IFCA Court filter and Baseline engine'
-                }
-                className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
-                  engineMode === 'IFCA'
-                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                    : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)]/90 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-                }`}
-              >
-                <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
-                {ifcaCounts && (
-                  <span className="opacity-80">
-                    {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
-                  </span>
-                )}
-              </button>
-            )}
-            {selectedSignal && (() => {
-              const headerOutcome = outcomeBySignalId.get(selectedSignal.id) ?? null;
-              const headerClosed = Boolean(headerOutcome?.isClosed);
-              const isLong = selectedSignal.direction === 'BOTTOM_LONG';
-              const rSign = (headerOutcome?.netR ?? 0) >= 0 ? '+' : '';
-              const tag = headerClosed && headerOutcome
-                ? `${headerOutcome.statusTag} ${rSign}${headerOutcome.netR.toFixed(1)}R`
-                : `LIVE ${rSign}${(headerOutcome?.netR ?? 0).toFixed(1)}R`;
-              return (
+          <div className="pointer-events-none absolute top-0 left-0 right-[68px] z-20 bg-gradient-to-b from-[var(--agq-chart)]/92 via-[var(--agq-chart)]/72 to-transparent px-2.5 pt-2 pb-4 sm:px-3.5">
+            <div className="flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-0.5 font-mono text-[10px] sm:text-[11px] tabular-nums text-[var(--agq-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--agq-ink)]">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    isLiveFeed ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
+                  }`}
+                />
+                <span className="tracking-wide text-[var(--agq-ink)]">{snapshot.symbol}</span>
+                <span className="text-[var(--agq-subtle)]">·</span>
+                <span className="text-[var(--agq-gold)]">{snapshot.interval.toUpperCase()}</span>
+              </span>
+              <span className="hidden lg:inline text-[var(--agq-subtle)]">
+                {formatTimestamp(readoutCandle.time, snapshot.interval, lang)}
+              </span>
+              <span className="hidden sm:inline">
+                O <strong className="font-medium text-[var(--agq-ink)]">{formatPrice(readoutCandle.open, symbol)}</strong>
+              </span>
+              <span className="hidden sm:inline">
+                H <strong className="font-medium text-[var(--agq-bull)]">{formatPrice(readoutCandle.high, symbol)}</strong>
+              </span>
+              <span>
+                L <strong className="font-medium text-[var(--agq-bear)]">{formatPrice(readoutCandle.low, symbol)}</strong>
+              </span>
+              <span>
+                C{' '}
+                <strong className={`font-semibold ${isUp ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                  {formatPrice(readoutCandle.close, symbol)}
+                </strong>
+              </span>
+              <span className={`font-semibold ${barPct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                {barPct >= 0 ? '+' : ''}
+                {barPct.toFixed(2)}%
+              </span>
+              {onToggleEngineMode && (
                 <button
                   type="button"
-                  onClick={onOpenDesk}
-                  className={`pointer-events-auto sm:hidden inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums backdrop-blur-sm cursor-pointer ${
-                    headerClosed
-                      ? headerOutcome?.isWin
-                        ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]/85 text-[var(--agq-bull)]'
-                        : headerOutcome?.exitReason === 'BE'
-                          ? 'border-[var(--agq-border-strong)] bg-[var(--agq-card)]/85 text-[var(--agq-muted)]'
-                          : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)]/85 text-[var(--agq-bear)]'
-                      : isLong
-                        ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]/95 text-[var(--agq-bull)]'
-                        : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)]/95 text-[var(--agq-bear)]'
+                  onClick={onToggleEngineMode}
+                  title={
+                    lang === 'ar'
+                      ? 'تبديل العرض على الشارت بين صفقات IFCA المفلترة والمحرك الأساسي'
+                      : 'Toggle chart signals between IFCA Court filter and Baseline engine'
+                  }
+                  className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                    engineMode === 'IFCA'
+                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                      : 'border-[var(--agq-border)] bg-[var(--agq-card)]/80 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
                   }`}
                 >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
+                  <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
+                  {ifcaCounts && (
+                    <span className="opacity-75">
+                      {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
+                    </span>
+                  )}
+                </button>
+              )}
+              {selectedSignal && (() => {
+                const headerOutcome = outcomeBySignalId.get(selectedSignal.id) ?? null;
+                const headerClosed = Boolean(headerOutcome?.isClosed);
+                const isLong = selectedSignal.direction === 'BOTTOM_LONG';
+                const rSign = (headerOutcome?.netR ?? 0) >= 0 ? '+' : '';
+                const tag = headerClosed && headerOutcome
+                  ? `${headerOutcome.statusTag} ${rSign}${headerOutcome.netR.toFixed(1)}R`
+                  : `LIVE ${rSign}${(headerOutcome?.netR ?? 0).toFixed(1)}R`;
+                return (
+                  <button
+                    type="button"
+                    onClick={onOpenDesk}
+                    className={`pointer-events-auto sm:hidden inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums backdrop-blur-sm cursor-pointer ${
                       headerClosed
                         ? headerOutcome?.isWin
-                          ? 'bg-[var(--agq-bull)]'
+                          ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
                           : headerOutcome?.exitReason === 'BE'
-                            ? 'bg-[var(--agq-muted)]'
-                            : 'bg-[var(--agq-bear)]'
-                        : isLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
+                            ? 'border-[var(--agq-border)] bg-[var(--agq-card)]/85 text-[var(--agq-muted)]'
+                            : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                        : isLong
+                          ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                          : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
                     }`}
-                  />
-                  <span>{isLong ? 'B1 ↑' : 'S1 ↓'}</span>
-                  <span>{tag}</span>
-                </button>
-              );
-            })()}
+                  >
+                    <span className="font-bold">{isLong ? 'B1 ↑' : 'S1 ↓'}</span>
+                    <span>{tag}</span>
+                  </button>
+                );
+              })()}
+            </div>
           </div>
         )}
       </div>

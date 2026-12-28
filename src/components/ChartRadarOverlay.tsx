@@ -64,10 +64,7 @@ export function ChartRadarOverlay({
         onClick={() => setExpanded(true)}
         aria-label={t.radarTitle}
         title={lang === 'ar' ? 'فتح الرادار والصفقات' : 'Open Radar & Signals'}
-        className="pointer-events-auto absolute bottom-[max(1.75rem,calc(env(safe-area-inset-bottom)+1.25rem))] left-2.5 sm:bottom-8 sm:left-3 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/92 shadow-xl backdrop-blur-md hover:border-[var(--agq-gold)] cursor-pointer active:scale-95 transition-transform"
-        style={{
-          boxShadow: '0 6px 20px rgba(0,0,0,0.35), inset 0 0 14px rgba(212,161,62,0.14)',
-        }}
+        className="agq-popover-shadow pointer-events-auto absolute bottom-[max(1.75rem,calc(env(safe-area-inset-bottom)+1.25rem))] left-2.5 sm:bottom-8 sm:left-3 z-30 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/92 backdrop-blur-md hover:border-[var(--agq-gold)] cursor-pointer active:scale-95 transition-transform"
       >
         <span
           className="pointer-events-none absolute inset-0 rounded-full animate-spin motion-reduce:animate-none"
@@ -104,12 +101,9 @@ export function ChartRadarOverlay({
             if (!boxOpen) setBoxOpen(true);
           }}
           title={!boxOpen ? (lang === 'ar' ? 'إظهار صندوق الإشارات' : 'Show Signal Box') : undefined}
-          className={`relative h-full w-full overflow-hidden rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/90 shadow-2xl backdrop-blur-md ${
+          className={`agq-popover-shadow relative h-full w-full overflow-hidden rounded-full border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/88 backdrop-blur-md ${
             !boxOpen ? 'cursor-pointer hover:border-[var(--agq-gold)]' : ''
           }`}
-          style={{
-            boxShadow: '0 8px 28px rgba(0,0,0,0.4), inset 0 0 22px rgba(212,161,62,0.13)',
-          }}
         >
           {/* Rotating conic sweep beam */}
           <div
@@ -228,10 +222,7 @@ export function ChartRadarOverlay({
       {boxOpen && (
       <div
         dir={lang === 'ar' ? 'rtl' : 'ltr'}
-        className="pointer-events-auto flex w-[min(232px,calc(100vw-134px))] sm:w-[264px] max-h-[186px] sm:max-h-[222px] flex-col rounded-2xl border border-[var(--agq-gold-border)] bg-[var(--agq-card)]/94 shadow-2xl backdrop-blur-md overflow-hidden"
-        style={{
-          boxShadow: '0 10px 30px rgba(0,0,0,0.34)',
-        }}
+        className="agq-panel-in agq-popover-shadow pointer-events-auto flex w-[min(236px,calc(100vw-134px))] sm:w-[264px] max-h-[186px] sm:max-h-[222px] flex-col rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/94 backdrop-blur-md overflow-hidden"
       >
         {/* Minimal Message Box Header */}
         <div className="flex items-center justify-between gap-1.5 border-b border-[var(--agq-border)] px-2.5 py-1.5">
@@ -282,9 +273,9 @@ export function ChartRadarOverlay({
         </div>
 
         {/* Scrollable Live Trade Messages */}
-        <div className="agq-no-scrollbar flex flex-col gap-1 overflow-y-auto overscroll-contain p-1.5">
+        <div className="agq-no-scrollbar flex flex-col divide-y divide-[var(--agq-border)] overflow-y-auto overscroll-contain">
           {opportunities.length === 0 ? (
-            <div className="py-3 text-center text-[10px] text-[var(--agq-muted)]">
+            <div className="py-3.5 text-center text-[10px] text-[var(--agq-muted)]">
               {scanning ? t.scanning : t.radarEmpty}
             </div>
           ) : (
@@ -300,12 +291,12 @@ export function ChartRadarOverlay({
                     setSelectedBlipId(opp.id);
                     onOpenChart(opp.symbol, opp.interval, opp.signalTime);
                   }}
-                  className={`flex items-center justify-between gap-1.5 rounded-xl border px-2 py-1.5 text-start transition-colors cursor-pointer active:scale-[0.98] ${
+                  className={`flex items-center justify-between gap-2 px-2.5 py-2 text-start transition-colors cursor-pointer ${
                     isSelected
-                      ? 'border-[var(--agq-gold)] bg-[var(--agq-gold-soft)]/70'
+                      ? 'bg-[var(--agq-gold-soft)]/80'
                       : isLock
-                        ? 'border-[var(--agq-gold-border)] bg-[var(--agq-surface)]/85 hover:border-[var(--agq-gold)]'
-                        : 'border-[var(--agq-border)] bg-[var(--agq-surface)]/60 hover:border-[var(--agq-gold-border)]'
+                        ? 'bg-[var(--agq-gold-soft)]/35 hover:bg-[var(--agq-gold-soft)]/60'
+                        : 'hover:bg-[var(--agq-surface)]/75'
                   }`}
                 >
                   <div className="flex flex-col min-w-0">

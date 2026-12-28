@@ -8,53 +8,56 @@
 }
 
 :root {
-  --agq-bg: #FAF8F4;
-  --agq-chart: #FDFCFA;
-  --agq-surface: #F2EFE7;
+  --agq-bg: #F7F4EE;
+  --agq-chart: #FCFAF6;
+  --agq-surface: #EFEBE2;
   --agq-card: #FFFFFF;
-  --agq-card-soft: #F7F4ED;
-  --agq-border: #E4DED2;
-  --agq-border-strong: #D2C8B5;
-  --agq-ink: #1F1D19;
-  --agq-muted: #6C665A;
-  --agq-subtle: #9A9283;
-  --agq-gold: #947034;
-  --agq-gold-soft: #FBF3DF;
-  --agq-gold-border: #E5D2A2;
-  --agq-bull: #0E8F64;
-  --agq-bull-soft: #E8F6F0;
-  --agq-bull-border: #A7DEC9;
-  --agq-bear: #C93232;
-  --agq-bear-soft: #FDECEC;
-  --agq-bear-border: #F2B8B8;
-  --agq-info: #1E88B5;
-  --agq-info-soft: #EAF4FA;
-  --agq-shadow: 0 -8px 32px rgba(31, 29, 25, 0.08), 0 2px 12px rgba(31, 29, 25, 0.05);
+  --agq-card-soft: #F6F2E9;
+  --agq-border: rgba(31, 29, 25, 0.09);
+  --agq-border-strong: rgba(31, 29, 25, 0.16);
+  --agq-ink: #1B1916;
+  --agq-muted: #665F54;
+  --agq-subtle: #91897B;
+  --agq-gold: #8F6B2E;
+  --agq-gold-soft: rgba(143, 107, 46, 0.11);
+  --agq-gold-border: rgba(143, 107, 46, 0.34);
+  --agq-bull: #0D8A60;
+  --agq-bull-soft: rgba(13, 138, 96, 0.1);
+  --agq-bull-border: rgba(13, 138, 96, 0.32);
+  --agq-bear: #C52E2E;
+  --agq-bear-soft: rgba(197, 46, 46, 0.09);
+  --agq-bear-border: rgba(197, 46, 46, 0.3);
+  --agq-info: #1D7EA8;
+  --agq-info-soft: rgba(29, 126, 168, 0.1);
+  --agq-shadow: 0 -10px 36px rgba(27, 25, 22, 0.09), 0 2px 10px rgba(27, 25, 22, 0.04);
+  --agq-popover-shadow: 0 12px 32px rgba(27, 25, 22, 0.14), 0 2px 6px rgba(27, 25, 22, 0.06);
+  --agq-ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .dark {
-  --agq-bg: #0B0F17;
-  --agq-chart: #0B0F17;
-  --agq-surface: #0E1420;
-  --agq-card: #111827;
-  --agq-card-soft: #161F30;
-  --agq-border: rgba(148, 163, 184, 0.16);
-  --agq-border-strong: rgba(148, 163, 184, 0.28);
-  --agq-ink: #E6EBF3;
-  --agq-muted: #8B9BB4;
-  --agq-subtle: #64748B;
-  --agq-gold: #D4A13E;
-  --agq-gold-soft: rgba(212, 161, 62, 0.14);
-  --agq-gold-border: rgba(212, 161, 62, 0.45);
+  --agq-bg: #080C13;
+  --agq-chart: #090D14;
+  --agq-surface: #0D131E;
+  --agq-card: #101724;
+  --agq-card-soft: #141D2D;
+  --agq-border: rgba(148, 163, 184, 0.12);
+  --agq-border-strong: rgba(148, 163, 184, 0.22);
+  --agq-ink: #E8EDF5;
+  --agq-muted: #8A99B2;
+  --agq-subtle: #5E6E87;
+  --agq-gold: #D6A548;
+  --agq-gold-soft: rgba(214, 165, 72, 0.13);
+  --agq-gold-border: rgba(214, 165, 72, 0.36);
   --agq-bull: #10B981;
-  --agq-bull-soft: rgba(16, 185, 129, 0.14);
-  --agq-bull-border: rgba(16, 185, 129, 0.4);
-  --agq-bear: #EF4444;
-  --agq-bear-soft: rgba(239, 68, 68, 0.14);
-  --agq-bear-border: rgba(239, 68, 68, 0.4);
+  --agq-bull-soft: rgba(16, 185, 129, 0.12);
+  --agq-bull-border: rgba(16, 185, 129, 0.34);
+  --agq-bear: #F04E4E;
+  --agq-bear-soft: rgba(240, 78, 78, 0.12);
+  --agq-bear-border: rgba(240, 78, 78, 0.34);
   --agq-info: #38BDF8;
-  --agq-info-soft: rgba(56, 189, 248, 0.14);
-  --agq-shadow: 0 -8px 32px rgba(0, 0, 0, 0.45);
+  --agq-info-soft: rgba(56, 189, 248, 0.12);
+  --agq-shadow: 0 -10px 40px rgba(0, 0, 0, 0.55);
+  --agq-popover-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
 }
 
 @layer base {
@@ -66,7 +69,14 @@
     overflow-x: hidden;
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 0.2s ease, color 0.2s ease;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 0.2s var(--agq-ease), color 0.2s var(--agq-ease);
+  }
+
+  ::selection {
+    background-color: var(--agq-gold-soft);
+    color: var(--agq-ink);
   }
 
   button,
@@ -107,10 +117,29 @@
   box-shadow: var(--agq-shadow);
 }
 
+.agq-popover-shadow {
+  box-shadow: var(--agq-popover-shadow);
+}
+
+@keyframes agq-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.agq-panel-in {
+  animation: agq-panel-in 0.18s var(--agq-ease) both;
+}
+
 /* Subtle custom scrollbars for trading terminal panels */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -119,9 +148,21 @@
 
 ::-webkit-scrollbar-thumb {
   background: var(--agq-border-strong);
-  border-radius: 3px;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--agq-subtle);
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
