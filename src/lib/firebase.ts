@@ -1,10 +1,32 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function readEnvOverride(key: string): string | undefined {
+  const value = (import.meta.env as Record<string, string | undefined>)[key];
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+const resolvedFirebaseConfig = {
+  ...defaultFirebaseConfig,
+  apiKey: readEnvOverride('VITE_FIREBASE_API_KEY') ?? defaultFirebaseConfig.apiKey,
+  authDomain: readEnvOverride('VITE_FIREBASE_AUTH_DOMAIN') ?? defaultFirebaseConfig.authDomain,
+  projectId: readEnvOverride('VITE_FIREBASE_PROJECT_ID') ?? defaultFirebaseConfig.projectId,
+  storageBucket: readEnvOverride('VITE_FIREBASE_STORAGE_BUCKET') ?? defaultFirebaseConfig.storageBucket,
+  messagingSenderId: readEnvOverride('VITE_FIREBASE_MESSAGING_SENDER_ID') ?? defaultFirebaseConfig.messagingSenderId,
+  appId: readEnvOverride('VITE_FIREBASE_APP_ID') ?? defaultFirebaseConfig.appId,
+  firestoreDatabaseId:
+    readEnvOverride('VITE_FIREBASE_DATABASE_ID') ?? defaultFirebaseConfig.firestoreDatabaseId,
+};
+
+export const firebaseProjectId = resolvedFirebaseConfig.projectId;
+export const firebaseAuthDomain = resolvedFirebaseConfig.authDomain;
+
+const app = initializeApp(resolvedFirebaseConfig);
+export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

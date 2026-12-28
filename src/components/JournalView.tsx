@@ -387,9 +387,25 @@ export function JournalView({
             ? lang === 'ar'
               ? 'تم تجاوز الحصة اليومية المجانية لقاعدة البيانات. تُعاد تلقائياً في اليوم التالي.'
               : 'Database free daily quota exceeded. It resets automatically tomorrow.'
-            : lang === 'ar'
-              ? 'تعذّر إتمام المزامنة السحابية. يرجى المحاولة مجدداً.'
-              : 'Cloud sync failed. Please try again.'}
+            : syncError.includes('auth/unauthorized-domain')
+              ? lang === 'ar'
+                ? `هذا النطاق (${typeof window !== 'undefined' ? window.location.hostname : ''}) غير مُصرّح به لتسجيل الدخول في Firebase. أضفه في Firebase Console ← Authentication ← Settings ← Authorized domains.`
+                : `This domain (${typeof window !== 'undefined' ? window.location.hostname : ''}) is not authorized in Firebase Auth. Add it under Firebase Console → Authentication → Settings → Authorized domains.`
+              : syncError.includes('auth/popup-blocked')
+                ? lang === 'ar'
+                  ? 'حظر المتصفح نافذة تسجيل دخول Google. يرجى السماح بالنوافذ المنبثقة لهذا الموقع والمحاولة مجدداً.'
+                  : 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.'
+                : syncError.includes('auth/operation-not-allowed')
+                  ? lang === 'ar'
+                    ? 'تسجيل الدخول بحساب Google غير مفعّل في إعدادات Firebase Authentication.'
+                    : 'Google Sign-In is not enabled in Firebase Authentication settings.'
+                  : syncError.includes('auth/network-request-failed')
+                    ? lang === 'ar'
+                      ? 'تعذّر الاتصال بخدمات Firebase. تحقق من اتصال الإنترنت وحاول مجدداً.'
+                      : 'Unable to reach Firebase services. Check your internet connection and retry.'
+                    : lang === 'ar'
+                      ? 'تعذّر إتمام المزامنة السحابية. يرجى المحاولة مجدداً.'
+                      : 'Cloud sync failed. Please try again.'}
         </div>
       )}
 

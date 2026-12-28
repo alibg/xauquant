@@ -68,6 +68,16 @@ export default {
       }
     }
 
+    if (url.pathname.startsWith('/api/')) {
+      return Response.json(
+        { error: 'Not Found' },
+        {
+          status: 404,
+          headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+        },
+      );
+    }
+
     return env.ASSETS.fetch(request);
   },
 };

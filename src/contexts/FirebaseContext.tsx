@@ -71,6 +71,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       setUser(nextUser);
       setProfileReady(false);
       if (nextUser) {
+        setAuthError(null);
         try {
           await ensureUserProfile(nextUser);
           if (active) setProfileReady(true);
@@ -97,10 +98,20 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : '';
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg);
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
+        return;
       }
+      setAuthError(code ? `${code}: ${msg}` : msg);
     } finally {
       setAuthBusy(false);
     }
