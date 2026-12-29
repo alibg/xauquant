@@ -24,6 +24,7 @@ import {
 } from './quant/autoJournal';
 import { playSniperTone } from './quant/format';
 import { annotateSnapshotWithIfca, evaluateIfcaBundle } from './quant/ifcaEngine';
+import { getSniperWindowBars } from './quant/sniper';
 import {
   buildMTFContext,
   getCrossScaleFetchTimeframes,
@@ -565,23 +566,59 @@ export default function App() {
 
   const backtestTrades = useMemo(() => backtest?.trades ?? EMPTY_TRADES, [backtest]);
 
-  const activeTimeframeSniper = useMemo(() => {
-    if (!displaySnapshot || displaySnapshot.symbol !== symbol || displaySnapshot.interval !== interval) {
-      return null;
-    }
-    return displaySnapshot.sniper ?? null;
-  }, [displaySnapshot, symbol, interval]);
+  const tradeBySignalId = useMemo(() => {
+    const map = new Map<string, BacktestTrade>();
+    for (const tr of backtestTrades) map.set(tr.signalId, tr);
+    return map;
+  }, [backtestTrades]);
 
-  // Scope the floating radar HUD strictly to signals discovered on the active symbol & timeframe
-  const activeTimeframeRadarItems = useMemo<RadarOpportunity[]>(() => {
+  // Keep ONLY freshly discovered, active/live (unclosed) signals within the active timeframe's discovery window (60 small / 30 large)
+  const freshSignals = useMemo<QuantSignal[]>(() => {
     if (!displaySnapshot || displaySnapshot.symbol !== symbol || displaySnapshot.interval !== interval) {
       return [];
     }
     const candles = displaySnapshot.candles;
+    if (candles.length === 0 || displaySnapshot.signals.length === 0) return [];
+    const windowBars = getSniperWindowBars(interval);
+    const lastIdx = candles.length - 1;
+    const liveSpot =
+      livePriceOverride !== null &&
+      !dataset?.isFallback &&
+      isPriceCompatible(livePriceOverride, candles[lastIdx].close)
+        ? livePriceOverride
+        : dataset?.spotPrice ?? candles[lastIdx].close;
+
+    return displaySnapshot.signals.filter((sig) => {
+      const barsAgo = lastIdx - sig.barIndex;
+      if (barsAgo < 0 || barsAgo > windowBars) return false;
+      const tr = tradeBySignalId.get(sig.id) ?? null;
+      const outcome = resolveSignalOutcome(sig, candles, tr, currentSettings, liveSpot);
+      return !outcome.isClosed;
+    });
+  }, [displaySnapshot, symbol, interval, dataset, livePriceOverride, tradeBySignalId, currentSettings]);
+
+  const chartDisplaySnapshot = useMemo(() => {
+    if (!displaySnapshot) return null;
+    if (displaySnapshot.symbol !== symbol || displaySnapshot.interval !== interval) return null;
+    return {
+      ...displaySnapshot,
+      signals: freshSignals,
+    };
+  }, [displaySnapshot, symbol, interval, freshSignals]);
+
+  const activeTimeframeSniper = useMemo(() => {
+    if (!chartDisplaySnapshot) return null;
+    return chartDisplaySnapshot.sniper ?? null;
+  }, [chartDisplaySnapshot]);
+
+  // Scope the floating radar HUD strictly to freshly discovered active signals on the current symbol & timeframe
+  const activeTimeframeRadarItems = useMemo<RadarOpportunity[]>(() => {
+    if (!chartDisplaySnapshot || freshSignals.length === 0) return [];
+    const candles = chartDisplaySnapshot.candles;
     const lastBar = candles[candles.length - 1];
-    if (!lastBar || displaySnapshot.signals.length === 0) return [];
+    if (!lastBar) return [];
     const lastAtr =
-      displaySnapshot.atr[displaySnapshot.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
+      chartDisplaySnapshot.atr[chartDisplaySnapshot.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
     const liveSpot =
       livePriceOverride !== null &&
       !dataset?.isFallback &&
@@ -589,11 +626,9 @@ export default function App() {
         ? livePriceOverride
         : dataset?.spotPrice ?? lastBar.close;
 
-    const latestSignals = [...displaySnapshot.signals]
-      .sort((a, b) => b.time - a.time)
-      .slice(0, 12);
+    const latestFresh = [...freshSignals].sort((a, b) => b.time - a.time);
 
-    return latestSignals.map((sig) => {
+    return latestFresh.map((sig) => {
       const barsAgo = Math.max(0, candles.length - 1 - sig.barIndex);
       const distanceAtr = lastAtr > 0 ? Math.abs(lastBar.close - sig.entry) / lastAtr : 0;
       const status: RadarOpportunity['status'] =
@@ -611,7 +646,7 @@ export default function App() {
         patternLabelAr: sig.patternLabelAr,
         patternLabelEn: sig.patternLabelEn,
         posterior: sig.posterior,
-        rangePositionPct: displaySnapshot.dealingRange.positionPct,
+        rangePositionPct: chartDisplaySnapshot.dealingRange.positionPct,
         distanceAtr: Number(distanceAtr.toFixed(2)),
         entry: sig.entry,
         stopLoss: sig.stopLoss,
@@ -619,7 +654,7 @@ export default function App() {
         rr2: sig.rr2,
         status,
         signalTime: sig.time,
-        regime: displaySnapshot.markov.currentRegime,
+        regime: chartDisplaySnapshot.markov.currentRegime,
         source: dataset?.source ?? 'Live',
         isLive: Boolean(dataset?.isLive),
         ifcaVerdict: sig.ifca?.verdict,
@@ -627,7 +662,7 @@ export default function App() {
         ifcaSizeMultiplier: sig.ifca?.sizeMultiplier,
       };
     });
-  }, [displaySnapshot, symbol, interval, dataset, livePriceOverride]);
+  }, [chartDisplaySnapshot, freshSignals, symbol, interval, dataset, livePriceOverride]);
 
   // Automatic Extraction & Firebase Persistence Loop (feeds Vault C, Bayesian, Causal Gate & Adaptive Sizing)
   useEffect(() => {
@@ -739,13 +774,13 @@ export default function App() {
   );
 
   const selectedSignal = useMemo<QuantSignal | null>(() => {
-    if (!displaySnapshot || displaySnapshot.signals.length === 0) return null;
+    if (freshSignals.length === 0) return null;
     if (selectedSignalId) {
-      const found = displaySnapshot.signals.find((s) => s.id === selectedSignalId);
+      const found = freshSignals.find((s) => s.id === selectedSignalId);
       if (found) return found;
     }
-    return displaySnapshot.signals[displaySnapshot.signals.length - 1];
-  }, [displaySnapshot, selectedSignalId]);
+    return freshSignals[freshSignals.length - 1];
+  }, [freshSignals, selectedSignalId]);
 
   const handleSelectSignal = useCallback((sig: QuantSignal) => {
     setSelectedSignalId(sig.id);
@@ -923,8 +958,8 @@ export default function App() {
     setSymbol(sym);
     setInterval(iv);
     setFocusSignalTime(sigTime);
-    if (sym === symbol && iv === interval && displaySnapshot) {
-      const match = displaySnapshot.signals.find((s) => s.time === sigTime);
+    if (sym === symbol && iv === interval) {
+      const match = freshSignals.find((s) => s.time === sigTime);
       if (match) setSelectedSignalId(match.id);
     }
     setTab('terminal');
@@ -1242,7 +1277,7 @@ export default function App() {
                   ) : (
                     <ErrorBoundary fallbackTitle={lang === 'ar' ? 'تعذّر عرض الشارت' : 'Chart rendering error'}>
                       <TradingChart
-                        snapshot={displaySnapshot}
+                        snapshot={chartDisplaySnapshot}
                         liveTick={liveTick}
                         selectedSignal={selectedSignal}
                         trades={backtestTrades}

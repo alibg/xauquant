@@ -393,8 +393,8 @@ export function ChartRadarOverlay({
               {scanning
                 ? t.scanning
                 : lang === 'ar'
-                  ? `لا توجد صفقات مكتشفة على فريم ${activeInterval.toUpperCase()} حالياً`
-                  : `No signals on ${activeInterval.toUpperCase()} yet`}
+                  ? `لا توجد صفقات مكتشفة نشطة على فريم ${activeInterval.toUpperCase()} حالياً`
+                  : `No active setups on ${activeInterval.toUpperCase()} right now`}
             </div>
           ) : (
             opportunities.map((opp) => {

@@ -162,19 +162,33 @@ export function computeSniperScanState(params: {
   const bottomCandidates: SniperTarget[] = [];
 
   for (let i = startBarIndex; i <= endBarIndex; i++) {
-    const t = scoreCandidate(i, 'TOP_SHORT');
-    const b = scoreCandidate(i, 'BOTTOM_LONG');
-    if (!bestTop || t.score > bestTop.score || (t.score === bestTop.score && t.barIndex > bestTop.barIndex)) {
-      bestTop = t;
+    const c = candles[i];
+    let peakBroken = false;
+    let troughBroken = false;
+    for (let k = i + 1; k <= endBarIndex; k++) {
+      if (candles[k].close > c.high) peakBroken = true;
+      if (candles[k].close < c.low) troughBroken = true;
+      if (peakBroken && troughBroken) break;
     }
-    if (!bestBottom || b.score > bestBottom.score || (b.score === bestBottom.score && b.barIndex > bestBottom.barIndex)) {
-      bestBottom = b;
+
+    if (!peakBroken) {
+      const t = scoreCandidate(i, 'TOP_SHORT');
+      if (!bestTop || t.score > bestTop.score || (t.score === bestTop.score && t.barIndex > bestTop.barIndex)) {
+        bestTop = t;
+      }
+      topCandidates.push(t);
     }
-    topCandidates.push(t);
-    bottomCandidates.push(b);
+
+    if (!troughBroken) {
+      const b = scoreCandidate(i, 'BOTTOM_LONG');
+      if (!bestBottom || b.score > bestBottom.score || (b.score === bestBottom.score && b.barIndex > bestBottom.barIndex)) {
+        bestBottom = b;
+      }
+      bottomCandidates.push(b);
+    }
   }
 
-  // Pick spaced-out alternating candidates across the window for smooth live reticle sweep
+  // Pick spaced-out alternating active candidates across the window for smooth live reticle sweep
   const pickSpaced = (list: SniperTarget[], maxCount: number): SniperTarget[] => {
     const minSpacing = Math.max(3, Math.floor(windowBars / 10));
     const sorted = [...list].sort((a, b) => b.score - a.score);
