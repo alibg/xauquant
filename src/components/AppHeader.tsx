@@ -217,7 +217,7 @@ export const AppHeader = memo(function AppHeader({
                 className={`hidden lg:inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-[10.5px] font-semibold tabular-nums transition-colors duration-150 hover:bg-[var(--agq-surface)] cursor-pointer ${setupToneClass}`}
                 title={lang === 'ar' ? 'فتح تفاصيل الصفقة في المكتب' : 'Open setup in Desk'}
               >
-                <span className="font-bold">{sigIsLong ? 'B1 ↑' : 'S1 ↓'}</span>
+                <span className="font-extrabold tracking-wide">{sigIsLong ? '▲ BUY' : '▼ SELL'}</span>
                 <span className="opacity-85">
                   {selectedTradeClosed
                     ? `${selectedTradeStatus} ${selectedTradeRLabel}`

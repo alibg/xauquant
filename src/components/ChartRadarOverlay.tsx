@@ -431,11 +431,11 @@ export function ChartRadarOverlay({
                         {opp.interval.toUpperCase()}
                       </span>
                       <span
-                        className={`font-mono text-[9.5px] font-bold ${
-                          isLong ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                        className={`rounded px-1 py-px font-mono text-[8.5px] font-extrabold tracking-wide text-white ${
+                          isLong ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-bear)]'
                         }`}
                       >
-                        {isLong ? '▲' : '▼'}
+                        {isLong ? 'BUY ▲' : 'SELL ▼'}
                       </span>
                     </div>
                     <span className="truncate text-[9px] text-[var(--agq-muted)]">

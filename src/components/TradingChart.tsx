@@ -634,7 +634,7 @@ export const TradingChart = memo(function TradingChart({
                     : isDark ? 'rgba(185, 28, 28, 0.92)' : 'rgba(201, 50, 50, 0.92)'
                 : isShort ? bearColor : bullColor,
               border: activeIsClosed ? 'rgba(255, 255, 255, 0.35)' : isShort ? bearColor : bullColor,
-              label: `${isShort ? '▼ S1' : '▲ B1'}${multTxt} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
+              label: `${isShort ? '▼ SELL' : '▲ BUY'}${multTxt} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
               isEntry: true,
             },
             {
@@ -2160,7 +2160,8 @@ export const TradingChart = memo(function TradingChart({
 
         ctx.restore();
 
-        // Compact clickable structural role + R-outcome badge on non-active signals (قاع / قمة)
+        // High-contrast BUY / SELL confirmation pill attached cleanly to every signal icon
+        const actionTag = isShort ? '▼ SELL' : '▲ BUY';
         if (!isActive) {
           const outcomeTxt = sigOutcome
             ? (() => {
@@ -2170,10 +2171,10 @@ export const TradingChart = memo(function TradingChart({
                   : `LIVE ${rSign}${sigOutcome.netR.toFixed(1)}R`;
               })()
             : '';
-          const chipTxt = outcomeTxt ? `${roleLabel} · ${outcomeTxt}` : roleLabel;
-          ctx.font = '700 8px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
-          const cw = ctx.measureText(chipTxt).width + 10;
-          const ch = 14;
+          const chipTxt = outcomeTxt ? `${actionTag} · ${outcomeTxt}` : `${actionTag} · ${roleLabel}`;
+          ctx.font = '800 8.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
+          const cw = ctx.measureText(chipTxt).width + 11;
+          const ch = 15;
           const cRect = grid.tryPlaceExact({
             x: cx - cw / 2,
             y: isShort ? placed.y - ch - 6 : placed.y + placed.h + 8,
@@ -2181,30 +2182,16 @@ export const TradingChart = memo(function TradingChart({
             h: ch,
           });
           if (cRect && cRect.y >= plotTop + 2 && cRect.y + cRect.h <= plotBottom - 2) {
-            const isWin = sigOutcome ? sigOutcome.netR > 0 : false;
-            const isBe = Boolean(sigOutcome?.isClosed && sigOutcome.exitReason === 'BE');
-            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
-            ctx.strokeStyle = !sigOutcome || !sigOutcome.isClosed
-              ? (isShort
-                  ? (isDark ? 'rgba(239, 68, 68, 0.50)' : 'rgba(201, 50, 50, 0.42)')
-                  : (isDark ? 'rgba(16, 185, 129, 0.50)' : 'rgba(14, 143, 100, 0.42)'))
-              : isWin
-                ? (isDark ? 'rgba(16, 185, 129, 0.48)' : 'rgba(14, 143, 100, 0.4)')
-                : isBe
-                  ? (isDark ? 'rgba(148, 163, 184, 0.4)' : 'rgba(100, 116, 139, 0.35)')
-                  : (isDark ? 'rgba(239, 68, 68, 0.48)' : 'rgba(201, 50, 50, 0.4)');
-            ctx.lineWidth = 0.85;
-            drawRoundRect(ctx, cRect.x, cRect.y, cRect.w, cRect.h, 4);
+            ctx.fillStyle = isShort
+              ? (isDark ? 'rgba(185, 28, 28, 0.94)' : '#C93232')
+              : (isDark ? 'rgba(5, 150, 105, 0.94)' : '#0E8F64');
+            ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.85)';
+            ctx.lineWidth = 0.95;
+            drawRoundRect(ctx, cRect.x, cRect.y, cRect.w, cRect.h, 4.5);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = !sigOutcome || !sigOutcome.isClosed
-              ? (sigOutcome ? goldColor : (isShort ? bearColor : bullColor))
-              : isWin
-                ? bullColor
-                : isBe
-                  ? (isDark ? '#CBD5E1' : '#475569')
-                  : bearColor;
-            ctx.fillText(chipTxt, cRect.x + 5, cRect.y + 9.8);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillText(chipTxt, cRect.x + 5.5, cRect.y + 10.5);
             nextHitboxes.push({
               x: cRect.x - 5, y: cRect.y - 5, w: cRect.w + 10, h: cRect.h + 10,
               signal: sig,
@@ -2212,7 +2199,7 @@ export const TradingChart = memo(function TradingChart({
           }
         }
 
-        // Secondary cream-gold semantic tag (clickable; only on active signal when popover isn't open)
+        // Bold confirmed BUY / SELL badge + compact semantic confirmation tag on active signal
         if (isActive && !inspectedSignalIdRef.current) {
           const hasDiv = sig.factors.some((f) => f.key === 'rsiDivergence' && f.active);
           const hasCvd = sig.factors.some((f) => f.key === 'cvdDivergence' && f.active);
@@ -2224,11 +2211,51 @@ export const TradingChart = memo(function TradingChart({
                 ? `${baseTag} · HOLD`
                 : `${baseTag} · IFCA ${sig.ifca.margin >= 0 ? '+' : ''}${Math.round(sig.ifca.margin)}`
             : baseTag;
+
+          // Primary solid BUY / SELL confirmation badge
+          const primaryTxt = `${actionTag} · ${Math.round(sig.posterior)}%`;
+          ctx.font = '800 9.5px "IBM Plex Mono", sans-serif';
+          const pw = ctx.measureText(primaryTxt).width + 14;
+          const ph = 18;
+          const pRect = grid.tryPlace(
+            { x: cx - pw / 2, y: isShort ? placed.y - ph - 6 : placed.y + placed.h + 8, w: pw, h: ph },
+            3,
+            isShort ? 19 : -19,
+          );
+          if (pRect && pRect.y >= plotTop + 2 && pRect.y + pRect.h <= plotBottom - 2) {
+            ctx.save();
+            ctx.shadowColor = isShort ? 'rgba(239, 68, 68, 0.45)' : 'rgba(16, 185, 129, 0.45)';
+            ctx.shadowBlur = 10;
+            ctx.fillStyle = isShort
+              ? (isDark ? '#DC2626' : '#C93232')
+              : (isDark ? '#059669' : '#0E8F64');
+            ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.42)' : '#FFFFFF';
+            ctx.lineWidth = 1.1;
+            drawRoundRect(ctx, pRect.x, pRect.y, pRect.w, pRect.h, 5);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillText(primaryTxt, pRect.x + 7, pRect.y + 12.2);
+            nextHitboxes.push({
+              x: pRect.x - 6, y: pRect.y - 6, w: pRect.w + 12, h: pRect.h + 12,
+              signal: sig,
+            });
+          }
+
+          // Secondary cream-gold semantic confirmation pill
           const subTag = `${roleLabel} · ${rawSubTag}`;
-          ctx.font = '700 8.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
-          const sw = ctx.measureText(`◆ ${subTag}`).width + 12;
+          ctx.font = '700 8px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
+          const sw = ctx.measureText(`◆ ${subTag}`).width + 11;
           const subRect = grid.tryPlace(
-            { x: x - sw / 2, y: isShort ? placed.y - 22 : placed.y + placed.h + 10, w: sw, h: 15 },
+            {
+              x: cx - sw / 2,
+              y: isShort
+                ? (pRect ? pRect.y - 18 : placed.y - 22)
+                : (pRect ? pRect.y + pRect.h + 5 : placed.y + placed.h + 10),
+              w: sw,
+              h: 14,
+            },
             3,
             isShort ? 16 : -16,
           );
@@ -2240,7 +2267,7 @@ export const TradingChart = memo(function TradingChart({
             ctx.fill();
             ctx.stroke();
             ctx.fillStyle = goldColor;
-            ctx.fillText(`◆ ${subTag}`, subRect.x + 6, subRect.y + 10.5);
+            ctx.fillText(`◆ ${subTag}`, subRect.x + 5.5, subRect.y + 10);
             nextHitboxes.push({
               x: subRect.x - 6, y: subRect.y - 6, w: subRect.w + 12, h: subRect.h + 12,
               signal: sig,
@@ -3042,8 +3069,8 @@ export const TradingChart = memo(function TradingChart({
           position: s.direction === 'TOP_SHORT' ? 'aboveBar' : 'belowBar',
           color: s.direction === 'TOP_SHORT' ? (theme === 'dark' ? '#EF4444' : '#C93232') : (theme === 'dark' ? '#10B981' : '#0E8F64'),
           shape: s.direction === 'TOP_SHORT' ? 'arrowDown' : 'arrowUp',
-          text: '',
-          size: selectedSignal?.id === s.id ? 1.3 : 0.9,
+          text: s.direction === 'TOP_SHORT' ? 'SELL' : 'BUY',
+          size: selectedSignal?.id === s.id ? 1.3 : 1.0,
         }));
       markersApi.setMarkers(sortedMarkers);
     } else {
@@ -3502,7 +3529,7 @@ export const TradingChart = memo(function TradingChart({
                   <button
                     type="button"
                     onClick={onOpenDesk}
-                    className={`pointer-events-auto sm:hidden inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums backdrop-blur-sm cursor-pointer ${
+                    className={`pointer-events-auto sm:hidden inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums shadow-sm backdrop-blur-sm cursor-pointer ${
                       headerClosed
                         ? headerOutcome?.isWin
                           ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
@@ -3510,12 +3537,12 @@ export const TradingChart = memo(function TradingChart({
                             ? 'border-[var(--agq-border)] bg-[var(--agq-card)]/85 text-[var(--agq-muted)]'
                             : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
                         : isLong
-                          ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                          : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                          ? 'border-emerald-400/50 bg-[var(--agq-bull)] text-white'
+                          : 'border-rose-400/50 bg-[var(--agq-bear)] text-white'
                     }`}
                   >
-                    <span className="font-bold">{isLong ? 'B1 ↑' : 'S1 ↓'}</span>
-                    <span>{tag}</span>
+                    <span className="font-extrabold tracking-wide">{isLong ? '▲ BUY' : '▼ SELL'}</span>
+                    <span className="opacity-90">{tag}</span>
                   </button>
                 );
               })()}
