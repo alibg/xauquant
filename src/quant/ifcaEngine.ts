@@ -1192,8 +1192,9 @@ export function runIfcaComparison(
   snapshot: AnalysisSnapshot,
   backtest: BacktestResult,
   journalEntries?: JournalEntry[],
+  precomputedClock?: TensionBar[],
 ): IfcaComparisonResult {
-  const clock = buildEventTensionClock(snapshot);
+  const clock = precomputedClock ?? buildEventTensionClock(snapshot);
   const lastIdx = Math.max(0, clock.length - 1);
   const latestBar = clock[lastIdx] ?? {
     tension: 0,
@@ -1448,6 +1449,7 @@ export function annotateSnapshotWithIfca(
   snapshot: AnalysisSnapshot,
   backtest: BacktestResult | null,
   journalEntries?: JournalEntry[],
+  precomputedClock?: TensionBar[],
 ): {
   snapshot: AnalysisSnapshot;
   approvedCount: number;
@@ -1469,7 +1471,7 @@ export function annotateSnapshotWithIfca(
     };
   }
 
-  const clock = buildEventTensionClock(snapshot);
+  const clock = precomputedClock ?? buildEventTensionClock(snapshot);
   const lastIdx = Math.max(0, clock.length - 1);
   const fallbackBar = clock[lastIdx] ?? {
     tension: 0,
@@ -1610,4 +1612,24 @@ export function annotateSnapshotWithIfca(
     personalScarsUsed,
     personalVictoriesUsed,
   };
+}
+
+/**
+ * Single-pass IFCA entry point that builds the Event-Tension Clock once and shares it
+ * between live signal annotation and baseline-vs-IFCA comparison.
+ */
+export function evaluateIfcaBundle(
+  snapshot: AnalysisSnapshot,
+  backtest: BacktestResult | null,
+  journalEntries?: JournalEntry[],
+): {
+  evaluated: ReturnType<typeof annotateSnapshotWithIfca>;
+  comparison: IfcaComparisonResult | null;
+} {
+  const sharedClock = buildEventTensionClock(snapshot);
+  const evaluated = annotateSnapshotWithIfca(snapshot, backtest, journalEntries, sharedClock);
+  const comparison = backtest
+    ? runIfcaComparison(snapshot, backtest, journalEntries, sharedClock)
+    : null;
+  return { evaluated, comparison };
 }

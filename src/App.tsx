@@ -1,10 +1,8 @@
 import { Minimize2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from './components/AppHeader';
 import { ChartRadarOverlay } from './components/ChartRadarOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { IntelligenceDesk } from './components/IntelligenceDesk';
-import { JournalView } from './components/JournalView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { useFirebaseAuth } from './contexts/FirebaseContext';
@@ -25,7 +23,7 @@ import {
   planAutoJournalSync,
 } from './quant/autoJournal';
 import { playSniperTone } from './quant/format';
-import { annotateSnapshotWithIfca, runIfcaComparison } from './quant/ifcaEngine';
+import { annotateSnapshotWithIfca, evaluateIfcaBundle } from './quant/ifcaEngine';
 import {
   buildMTFContext,
   getCrossScaleFetchTimeframes,
@@ -50,6 +48,13 @@ import type {
   Timeframe,
 } from './quant/types';
 import { fetchBrowserLiveDataset, isPriceCompatible, RADAR_PAIRS, TIMEFRAMES } from './services/marketClient';
+
+const IntelligenceDesk = lazy(() =>
+  import('./components/IntelligenceDesk').then((m) => ({ default: m.IntelligenceDesk })),
+);
+const JournalView = lazy(() =>
+  import('./components/JournalView').then((m) => ({ default: m.JournalView })),
+);
 
 const EMPTY_TRADES: BacktestTrade[] = [];
 
@@ -114,6 +119,7 @@ const DEFAULT_OVERLAYS: ChartOverlays = {
   cvd: true,
   volumeProfile: true,
   radarArcs: true,
+  sniper: true,
 };
 
 export default function App() {
@@ -539,17 +545,14 @@ export default function App() {
   const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
 
-  const ifcaEvaluated = useMemo(() => {
+  const ifcaBundle = useMemo(() => {
     if (!rawSnapshot) return null;
-    return annotateSnapshotWithIfca(rawSnapshot, backtest, journal);
+    return evaluateIfcaBundle(rawSnapshot, backtest, journal);
   }, [rawSnapshot, backtest, journal]);
 
+  const ifcaEvaluated = ifcaBundle?.evaluated ?? null;
   const snapshot = ifcaEvaluated?.snapshot ?? rawSnapshot;
-
-  const ifcaComparison = useMemo(() => {
-    if (!rawSnapshot || !backtest) return null;
-    return runIfcaComparison(rawSnapshot, backtest, journal);
-  }, [rawSnapshot, backtest, journal]);
+  const ifcaComparison = ifcaBundle?.comparison ?? null;
 
   const displaySnapshot = useMemo(() => {
     if (!snapshot) return null;
@@ -1064,7 +1067,8 @@ export default function App() {
   );
 
   const renderIntelligenceDesk = (isOverlayMode: boolean) => (
-    <IntelligenceDesk
+    <Suspense fallback={null}>
+      <IntelligenceDesk
       open={deskOpen}
       onClose={() => setDeskOpen(false)}
       symbol={symbol}
@@ -1103,7 +1107,8 @@ export default function App() {
       isOverlayMode={isOverlayMode}
       t={t}
       lang={lang}
-    />
+      />
+    </Suspense>
   );
 
   return (
@@ -1189,6 +1194,7 @@ export default function App() {
                         engineMode={engineMode}
                         onToggleEngineMode={handleToggleEngineMode}
                         ifcaCounts={ifcaCounts}
+                        onToggleOverlay={toggleOverlay}
                       />
                     </ErrorBoundary>
                   )}
@@ -1225,7 +1231,14 @@ export default function App() {
         )}
 
         {tab === 'journal' && (
-          <JournalView
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center py-24 text-xs text-[var(--agq-muted)]">
+                {t.loadingMarket}
+              </div>
+            }
+          >
+            <JournalView
             entries={journal}
             onAdd={(entry) => void handleJournalAdd(entry)}
             onUpdate={(id, patch) => void handleJournalUpdate(id, patch)}
@@ -1254,7 +1267,8 @@ export default function App() {
             defaultEntryPrice={livePrice ?? undefined}
             t={t}
             lang={lang}
-          />
+            />
+          </Suspense>
         )}
       </main>
 

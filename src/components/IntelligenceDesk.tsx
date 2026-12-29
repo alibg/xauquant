@@ -422,6 +422,16 @@ export function IntelligenceDesk({
       accent: 'gold',
       group: 'flow',
     },
+    {
+      key: 'sniper',
+      ar: 'أيقونة القنص المتحركة (60/30)',
+      en: 'Live Sniper Reticle (60/30)',
+      descAr: 'مؤشر قنص يمسح آخر 60 شمعة صغيرة أو 30 كبيرة',
+      descEn: 'Animated reticle scanning last 60/30 bars',
+      icon: Crosshair,
+      accent: 'gold',
+      group: 'flow',
+    },
   ];
   const structureOverlays = overlayRows.filter((r) => r.group === 'structure');
   const flowOverlays = overlayRows.filter((r) => r.group === 'flow');
@@ -2392,6 +2402,7 @@ export function IntelligenceDesk({
                           cvd: false,
                           volumeProfile: false,
                           radarArcs: false,
+                          sniper: true,
                         },
                       },
                       {
@@ -2407,11 +2418,12 @@ export function IntelligenceDesk({
                           cvd: false,
                           volumeProfile: true,
                           radarArcs: false,
+                          sniper: true,
                         },
                       },
                       {
                         id: 'full',
-                        label: isAr ? 'الكل (9)' : 'Full (9)',
+                        label: isAr ? 'الكل (10)' : 'Full (10)',
                         preset: {
                           zones: true,
                           smcFull: true,
@@ -2422,6 +2434,7 @@ export function IntelligenceDesk({
                           cvd: true,
                           volumeProfile: true,
                           radarArcs: true,
+                          sniper: true,
                         },
                       },
                     ] as Array<{ id: string; label: string; preset: ChartOverlays }>

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Crosshair, X } from 'lucide-react';
 import {
   CandlestickSeries,
   ColorType,
@@ -29,6 +29,7 @@ import type {
   EngineSettings,
   Language,
   QuantSignal,
+  SniperTarget,
   TrapPattern,
 } from '../quant/types';
 import { SignalInsightCard } from './SignalInsightCard';
@@ -43,6 +44,7 @@ export interface ChartOverlays {
   cvd: boolean;
   volumeProfile: boolean;
   radarArcs: boolean;
+  sniper: boolean;
 }
 
 interface TradingChartProps {
@@ -66,6 +68,7 @@ interface TradingChartProps {
   engineMode?: EngineMode;
   onToggleEngineMode?: () => void;
   ifcaCounts?: { approved: number; total: number } | null;
+  onToggleOverlay?: (key: keyof ChartOverlays) => void;
   onChartReadyToggle?: () => void;
 }
 
@@ -344,9 +347,11 @@ export const TradingChart = memo(function TradingChart({
   engineMode = 'IFCA',
   onToggleEngineMode,
   ifcaCounts = null,
+  onToggleOverlay,
 }: TradingChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sniperCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const ema21Ref = useRef<ISeriesApi<'Line'> | null>(null);
@@ -355,6 +360,11 @@ export const TradingChart = memo(function TradingChart({
   const deltaSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const rafRef = useRef<number | null>(null);
+  const sniperRafRef = useRef<number | null>(null);
+  const sniperLastFrameRef = useRef<number>(0);
+  const sniperStartMsRef = useRef<number>(0);
+  const sniperHitboxesRef = useRef<AnnotationHitbox[]>([]);
+  const drawSniperLayerRef = useRef<(nowMs: number, staticLock?: boolean) => void>(() => {});
 
   // Store latest props in refs so canvas draw callback avoids tearing down the chart
   const snapshotRef = useRef<AnalysisSnapshot | null>(snapshot);
@@ -2245,6 +2255,394 @@ export const TradingChart = memo(function TradingChart({
     ctx.restore();
   };
 
+  // Dedicated lightweight Sniper Expert reticle renderer (runs independently from heavy SMC canvas)
+  const drawSniperOverlay = (nowMs: number, staticLock = false) => {
+    const canvas = sniperCanvasRef.current;
+    const chart = chartRef.current;
+    const series = candleSeriesRef.current;
+    const snap = snapshotRef.current;
+    const container = containerRef.current;
+    const sniper = snap?.sniper ?? null;
+
+    if (!canvas || !chart || !series || !snap || !container || !overlaysRef.current.sniper || !sniper || snap.candles.length === 0) {
+      sniperHitboxesRef.current = [];
+      if (canvas) {
+        const c = canvas.getContext('2d');
+        c?.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      return;
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssWidth = container.clientWidth;
+    const cssHeight = container.clientHeight;
+    if (cssWidth <= 0 || cssHeight <= 0) return;
+    const targetW = Math.floor(cssWidth * dpr);
+    const targetH = Math.floor(cssHeight * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+    const timeScale = chart.timeScale();
+    const plotRight = cssWidth - 76;
+    const plotTop = 8;
+    const plotBottom = cssHeight - 28;
+    const isDark = themeRef.current === 'dark';
+    const isAr = langRef.current === 'ar';
+    const isNarrow = plotRight < 420;
+    const goldColor = isDark ? '#F5C451' : '#9B7020';
+    const bullColor = isDark ? '#10B981' : '#0E8F64';
+    const bearColor = isDark ? '#EF4444' : '#C93232';
+
+    const barToX = (idx: number, fallbackTime?: number): number | null => {
+      const clampedIdx = Math.max(0, Math.min(snap.candles.length - 1, idx));
+      const t = fallbackTime ?? snap.candles[clampedIdx]?.time;
+      if (t !== undefined) {
+        const tx = timeScale.timeToCoordinate(t as UTCTimestamp);
+        if (tx !== null) return tx;
+      }
+      return timeScale.logicalToCoordinate(idx as unknown as Parameters<typeof timeScale.logicalToCoordinate>[0]);
+    };
+
+    const startXRaw = barToX(sniper.startBarIndex);
+    const endXRaw = barToX(sniper.endBarIndex);
+    if (startXRaw === null && endXRaw === null) {
+      sniperHitboxesRef.current = [];
+      return;
+    }
+
+    const startX = Math.max(4, Math.min(plotRight - 10, startXRaw ?? 4));
+    const endX = Math.max(startX + 12, Math.min(plotRight - 2, endXRaw ?? plotRight - 2));
+    const spanX = Math.max(12, endX - startX);
+
+    if (sniperStartMsRef.current === 0) sniperStartMsRef.current = nowMs;
+    const elapsedSec = Math.max(0, (nowMs - sniperStartMsRef.current) / 1000);
+
+    // Build target sequence (prefer scanPoints; include activeTarget so reticle locks on best peak/trough)
+    const rawSequence: SniperTarget[] = sniper.scanPoints.length > 0
+      ? sniper.scanPoints
+      : [sniper.topTarget, sniper.bottomTarget].filter((x): x is SniperTarget => Boolean(x));
+    const active = sniper.activeTarget ?? rawSequence[rawSequence.length - 1] ?? null;
+    if (rawSequence.length === 0 || !active) {
+      sniperHitboxesRef.current = [];
+      return;
+    }
+
+    const pts = rawSequence
+      .map((target) => {
+        const x = barToX(target.barIndex, target.time);
+        const y = series.priceToCoordinate(target.price);
+        if (x === null || y === null) return null;
+        return { target, x: Number(x), y: Number(y) };
+      })
+      .filter((p): p is { target: SniperTarget; x: number; y: number } => p !== null);
+
+    if (pts.length === 0) {
+      sniperHitboxesRef.current = [];
+      return;
+    }
+
+    const nextSniperHitboxes: AnnotationHitbox[] = [];
+    ctx.save();
+
+    // 1. Subtle scan window frame marking trailing 60 (small TF) or 30 (large TF) candles
+    const frameTop = plotTop + (isNarrow ? 44 : 26);
+    const frameBot = plotBottom - 6;
+    const beamPhase = staticLock ? 0.92 : ((elapsedSec * 0.22) % 1);
+    const beamX = startX + spanX * beamPhase;
+
+    // Left boundary of the Sniper 60/30-bar radar window
+    ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.28)' : 'rgba(155, 112, 32, 0.26)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(startX, frameTop);
+    ctx.lineTo(startX, frameBot);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Top horizontal scan rail linking window start to latest candle
+    ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.26)' : 'rgba(155, 112, 32, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(startX, frameTop);
+    ctx.lineTo(endX, frameTop);
+    ctx.stroke();
+
+    // Soft sweeping vertical radar beam across the 60/30 candle window
+    if (!staticLock && beamX > startX && beamX < endX) {
+      const grad = ctx.createLinearGradient(beamX - 28, 0, beamX + 2, 0);
+      grad.addColorStop(0, 'rgba(245, 196, 81, 0)');
+      grad.addColorStop(1, isDark ? 'rgba(245, 196, 81, 0.08)' : 'rgba(155, 112, 32, 0.065)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(Math.max(startX, beamX - 28), frameTop, Math.min(30, beamX - startX + 2), frameBot - frameTop);
+
+      ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.32)' : 'rgba(155, 112, 32, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(beamX, frameTop);
+      ctx.lineTo(beamX, frameBot);
+      ctx.stroke();
+    }
+
+    // Small window bracket corners
+    ctx.strokeStyle = goldColor;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(startX, frameTop + 6);
+    ctx.lineTo(startX, frameTop);
+    ctx.lineTo(startX + 7, frameTop);
+    ctx.moveTo(endX - 7, frameTop);
+    ctx.lineTo(endX, frameTop);
+    ctx.lineTo(endX, frameTop + 6);
+    ctx.stroke();
+
+    // Compact scan window header badge
+    const winLabel = isAr ? `قنص · ${sniper.windowBars} شمعة` : `SNIPER · ${sniper.windowBars}B`;
+    ctx.font = '700 8.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
+    const winW = ctx.measureText(winLabel).width + 12;
+    const winH = 15;
+    const winX = Math.max(6, Math.min(plotRight - winW - 4, endX - winW));
+    const winY = frameTop - winH / 2;
+    ctx.fillStyle = isDark ? 'rgba(15, 20, 30, 0.90)' : 'rgba(253, 250, 242, 0.94)';
+    ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.48)' : 'rgba(155, 112, 32, 0.42)';
+    ctx.lineWidth = 0.85;
+    drawRoundRect(ctx, winX, winY, winW, winH, 4.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = goldColor;
+    ctx.fillText(winLabel, winX + 6, winY + 10.5);
+
+    const buildInfo = (t: SniperTarget): AnnotationInfo => ({
+      code: `SNIPER ${sniper.windowBars}`,
+      price: t.price,
+      tone: t.direction === 'TOP_SHORT' ? 'bear' : 'bull',
+      titleAr: `${t.labelAr} (${t.score}/100)`,
+      titleEn: `${t.labelEn} (${t.score}/100)`,
+      summaryAr: `رادار القنص يمسح آخر ${sniper.windowBars} شمعة (${snap.interval.toUpperCase()}). الحالة: ${
+        t.status === 'LOCKED' ? 'إغلاق هدف' : t.status === 'ARMED' ? 'جاهز للارتداد' : 'مراقبة نشطة'
+      } · نسبة الذيل: ${Math.round(t.wickRatio * 100)}% · البُعد عن السعر: ${t.distanceAtr} ATR · العمر: ${t.ageBars} شمعة${
+        t.sweptPrior ? ' · تم سحب سيولة قريبة.' : '.'
+      }`,
+      summaryEn: `Causal Sniper radar scans the trailing ${sniper.windowBars} candles (${snap.interval.toUpperCase()}). Status: ${t.status} · Wick rejection: ${Math.round(
+        t.wickRatio * 100,
+      )}% · Distance: ${t.distanceAtr} ATR · Age: ${t.ageBars} bars${t.sweptPrior ? ' · Liquidity swept.' : '.'}`,
+    });
+
+    nextSniperHitboxes.push({
+      x: winX - 4,
+      y: winY - 4,
+      w: winW + 8,
+      h: winH + 8,
+      info: buildInfo(active),
+    });
+
+    // 2. Subtle anchor rings on best peak (TOP_SHORT) and best trough (BOTTOM_LONG)
+    const anchors = [sniper.topTarget, sniper.bottomTarget].filter((x): x is SniperTarget => Boolean(x));
+    for (const anc of anchors) {
+      const ax = barToX(anc.barIndex, anc.time);
+      const ay = series.priceToCoordinate(anc.price);
+      if (ax === null || ay === null || ax < -16 || ax > plotRight + 16 || ay < plotTop - 16 || ay > plotBottom + 16) continue;
+      const isTop = anc.direction === 'TOP_SHORT';
+      const col = isTop ? bearColor : bullColor;
+      ctx.save();
+      ctx.globalAlpha = 0.62;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.arc(ax, ay, 8.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(ax, ay, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. Interpolated animated reticle position across `pts`
+    let rx = pts[0].x;
+    let ry = pts[0].y;
+    let prevX = pts[0].x;
+    let prevY = pts[0].y;
+    let focusTarget: SniperTarget = active;
+    let lockIntensity = 1;
+
+    if (staticLock || pts.length === 1) {
+      const match = pts.find((p) => p.target.barIndex === active.barIndex && p.target.direction === active.direction) ?? pts[pts.length - 1];
+      rx = match.x;
+      ry = match.y;
+      prevX = match.x;
+      prevY = match.y;
+      focusTarget = match.target;
+      lockIntensity = 1;
+    } else {
+      // 1.75s per step: 0..0.72s smooth glide, 0.72..1.75s precision lock & pulse
+      const stepDur = 1.75;
+      const totalPos = (elapsedSec / stepDur) % pts.length;
+      const idx = Math.floor(totalPos);
+      const nextIdx = (idx + 1) % pts.length;
+      const localT = totalPos - idx;
+      const fromPt = pts[idx];
+      const toPt = pts[nextIdx];
+      prevX = fromPt.x;
+      prevY = fromPt.y;
+
+      const glideFrac = Math.min(1, localT / 0.42);
+      // Smooth cubic easeInOut
+      const ease = glideFrac < 0.5
+        ? 4 * glideFrac * glideFrac * glideFrac
+        : 1 - Math.pow(-2 * glideFrac + 2, 3) / 2;
+
+      rx = fromPt.x + (toPt.x - fromPt.x) * ease;
+      ry = fromPt.y + (toPt.y - fromPt.y) * ease;
+      focusTarget = glideFrac > 0.55 ? toPt.target : fromPt.target;
+      lockIntensity = glideFrac >= 0.99 ? 1 : Math.max(0.18, glideFrac);
+
+      // Faint trailing flight line while sweeping between peaks/troughs
+      if (glideFrac < 0.99 && Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y) > 12) {
+        ctx.save();
+        ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.32)' : 'rgba(155, 112, 32, 0.28)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(prevX, prevY);
+        ctx.lineTo(rx, ry);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Clamp display inside visible plot bounds (avoid clipping behind price scale)
+    const inPlot = rx >= -24 && rx <= plotRight + 24 && ry >= plotTop - 24 && ry <= plotBottom + 24;
+    if (inPlot) {
+      const clampedX = Math.max(18, Math.min(plotRight - 18, rx));
+      const clampedY = Math.max(plotTop + 18, Math.min(plotBottom - 18, ry));
+      const isShort = focusTarget.direction === 'TOP_SHORT';
+      const retCol = isShort ? bearColor : bullColor;
+      const pulse = staticLock ? 0.5 : (0.5 + 0.5 * Math.sin(elapsedSec * 5.2));
+      const outerR = 13 + pulse * (lockIntensity > 0.85 ? 8 : 3);
+      const boxHalf = 11.5;
+      const cornerLen = 4.5;
+
+      // Soft radial glow behind the crosshair reticle
+      const glow = ctx.createRadialGradient(clampedX, clampedY, 2, clampedX, clampedY, 26);
+      glow.addColorStop(0, isShort ? 'rgba(239, 68, 68, 0.26)' : 'rgba(16, 185, 129, 0.26)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, 26, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pulsing outer radar lock ring
+      ctx.save();
+      ctx.strokeStyle = retCol;
+      ctx.globalAlpha = (1 - pulse * 0.65) * 0.68 * lockIntensity;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, outerR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Inner precision ring
+      ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.85)' : goldColor;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, 7.2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 4 crisp corner sniper brackets [ ]
+      ctx.strokeStyle = retCol;
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'square';
+      const drawBracket = (sx: number, sy: number) => {
+        ctx.beginPath();
+        ctx.moveTo(clampedX + sx * (boxHalf - cornerLen), clampedY + sy * boxHalf);
+        ctx.lineTo(clampedX + sx * boxHalf, clampedY + sy * boxHalf);
+        ctx.lineTo(clampedX + sx * boxHalf, clampedY + sy * (boxHalf - cornerLen));
+        ctx.stroke();
+      };
+      drawBracket(-1, -1);
+      drawBracket(1, -1);
+      drawBracket(-1, 1);
+      drawBracket(1, 1);
+
+      // 4 hairline crosshair ticks
+      ctx.strokeStyle = isDark ? '#F8FAFC' : '#1E293B';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(clampedX - 16, clampedY);
+      ctx.lineTo(clampedX - 4.5, clampedY);
+      ctx.moveTo(clampedX + 4.5, clampedY);
+      ctx.lineTo(clampedX + 16, clampedY);
+      ctx.moveTo(clampedX, clampedY - 16);
+      ctx.lineTo(clampedX, clampedY - 4.5);
+      ctx.moveTo(clampedX, clampedY + 4.5);
+      ctx.lineTo(clampedX, clampedY + 16);
+      ctx.stroke();
+
+      // Center precision dot
+      ctx.fillStyle = retCol;
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Compact floating telemetry pill next to the moving reticle
+      const roleShort = isAr
+        ? (isShort ? 'قنص قمة ↓' : 'قنص قاع ↑')
+        : (isShort ? 'TOP ↓' : 'BOT ↑');
+      const sweepMark = focusTarget.sweptPrior ? (isAr ? ' · سحب' : ' · SWP') : '';
+      const badgeTxt = isNarrow
+        ? `${roleShort} ${focusTarget.score}`
+        : `${roleShort} ${focusTarget.score}${sweepMark} · ${focusTarget.distanceAtr}R`;
+      ctx.font = '700 8.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
+      const bw = ctx.measureText(badgeTxt).width + 12;
+      const bh = 16;
+      const preferAbove = isShort ? clampedY > frameTop + 34 : clampedY > plotBottom - 40;
+      const bx = Math.max(6, Math.min(plotRight - bw - 4, clampedX - bw / 2));
+      const by = preferAbove ? clampedY - 29 : clampedY + 16;
+
+      ctx.fillStyle = isDark ? 'rgba(11, 15, 23, 0.94)' : 'rgba(255, 255, 255, 0.96)';
+      ctx.strokeStyle = isShort
+        ? (isDark ? 'rgba(239, 68, 68, 0.65)' : 'rgba(201, 50, 50, 0.55)')
+        : (isDark ? 'rgba(16, 185, 129, 0.65)' : 'rgba(14, 143, 100, 0.55)');
+      ctx.lineWidth = 1;
+      drawRoundRect(ctx, bx, by, bw, bh, 4.5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = retCol;
+      ctx.fillText(badgeTxt, bx + 6, by + 11);
+
+      const info = buildInfo(focusTarget);
+      nextSniperHitboxes.push({
+        x: clampedX - 20,
+        y: clampedY - 20,
+        w: 40,
+        h: 40,
+        info,
+      });
+      nextSniperHitboxes.push({
+        x: bx - 4,
+        y: by - 4,
+        w: bw + 8,
+        h: bh + 8,
+        info,
+      });
+    }
+
+    sniperHitboxesRef.current = nextSniperHitboxes;
+    ctx.restore();
+  };
+  drawSniperLayerRef.current = drawSniperOverlay;
+
   // Mount main candlestick chart once
   useEffect(() => {
     const container = containerRef.current;
@@ -2348,6 +2746,7 @@ export const TradingChart = memo(function TradingChart({
 
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
       scheduleOverlayDraw();
+      drawSniperLayerRef.current(performance.now());
     });
 
     chart.subscribeCrosshairMove((param) => {
@@ -2428,11 +2827,13 @@ export const TradingChart = memo(function TradingChart({
         height: Math.max(200, Math.floor(entry.contentRect.height)),
       });
       scheduleOverlayDraw();
+      drawSniperLayerRef.current(performance.now());
     });
     ro.observe(container);
 
     return () => {
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      if (sniperRafRef.current !== null) window.cancelAnimationFrame(sniperRafRef.current);
       if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
       ro.disconnect();
       chart.remove();
@@ -2653,7 +3054,60 @@ export const TradingChart = memo(function TradingChart({
   // 3) Cheap canvas overlay redraw for structural/selection state updates
   useEffect(() => {
     scheduleOverlayDraw();
+    drawSniperLayerRef.current(performance.now());
   }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode]);
+
+  // 3b) Lightweight ~24fps animation loop exclusively for the Sniper Expert reticle overlay
+  useEffect(() => {
+    if (sniperRafRef.current !== null) {
+      window.cancelAnimationFrame(sniperRafRef.current);
+      sniperRafRef.current = null;
+    }
+
+    const active = Boolean(overlays.sniper && snapshot?.sniper);
+    if (!active) {
+      drawSniperLayerRef.current(performance.now(), true);
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (reducedMotion) {
+      drawSniperLayerRef.current(performance.now(), true);
+      return;
+    }
+
+    let cancelled = false;
+    sniperLastFrameRef.current = 0;
+
+    const tick = (now: number) => {
+      if (cancelled) return;
+      if (document.visibilityState === 'visible' && now - sniperLastFrameRef.current >= 40) {
+        sniperLastFrameRef.current = now;
+        drawSniperLayerRef.current(now, false);
+      }
+      sniperRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sniperLastFrameRef.current = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    sniperRafRef.current = window.requestAnimationFrame(tick);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (sniperRafRef.current !== null) {
+        window.cancelAnimationFrame(sniperRafRef.current);
+        sniperRafRef.current = null;
+      }
+    };
+  }, [overlays.sniper, snapshot?.sniper, snapshot?.symbol, snapshot?.interval, theme, lang]);
 
   // Only redraw overlay on livePrice ticks if an OPEN trade trajectory / live R mark needs updating
   useEffect(() => {
@@ -2777,6 +3231,13 @@ export const TradingChart = memo(function TradingChart({
   }, [inspectedSignalId]);
 
   const hitTestLocal = (mx: number, my: number) => {
+    const snBoxes = sniperHitboxesRef.current;
+    for (let i = snBoxes.length - 1; i >= 0; i--) {
+      const b = snBoxes[i];
+      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+        return { kind: 'annotation' as const, info: b.info };
+      }
+    }
     const sBoxes = signalHitboxesRef.current;
     for (let i = sBoxes.length - 1; i >= 0; i--) {
       const b = sBoxes[i];
@@ -2879,6 +3340,10 @@ export const TradingChart = memo(function TradingChart({
         <canvas
           ref={canvasRef}
           className="pointer-events-none absolute inset-0 z-10 h-full w-full will-change-transform transform-gpu"
+        />
+        <canvas
+          ref={sniperCanvasRef}
+          className="pointer-events-none absolute inset-0 z-[11] h-full w-full will-change-transform transform-gpu"
         />
 
         {inspectedSignal && snapshot && (
@@ -3000,6 +3465,28 @@ export const TradingChart = memo(function TradingChart({
                       {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
                     </span>
                   )}
+                </button>
+              )}
+              {onToggleOverlay && (
+                <button
+                  type="button"
+                  onClick={() => onToggleOverlay('sniper')}
+                  title={
+                    lang === 'ar'
+                      ? `إظهار/إخفاء أيقونة القنص المتحركة على آخر ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' ? 60 : 30)} شمعة`
+                      : `Toggle live Sniper reticle scanning the trailing ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' ? 60 : 30)} candles`
+                  }
+                  className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                    overlays.sniper
+                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                      : 'border-[var(--agq-border)] bg-[var(--agq-card)]/80 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                  }`}
+                >
+                  <Crosshair className="h-3 w-3" />
+                  <span>
+                    {lang === 'ar' ? 'قنص' : 'SNP'}{' '}
+                    {snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' ? 60 : 30)}
+                  </span>
                 </button>
               )}
               {selectedSignal && (() => {

@@ -20,6 +20,7 @@ import {
   computeZScore,
 } from './indicators';
 import { buildCausalMTFResolver, findHistoricalAnalogs } from './mtf';
+import { computeSniperScanState } from './sniper';
 import { detectCausalSwings, detectFVGs, detectOrderBlocks, detectStructureBreaks } from './structure';
 import { getMaxHoldBars } from './tradeMap';
 import { detectReversalTrapAtBar } from './traps';
@@ -684,7 +685,6 @@ export function runAnalysisAndBacktest(
       recentBullChoch: hasRecentBullChoch,
     });
     const dealingRange = computeDealingRange(candles, swings, i, profile.dealingLookback);
-    const majorRange = computeDealingRange(candles, swings, i, profile.majorLookback);
 
     // Causal Peak/Trough Heikin-Ashi Shift detector: catches clean structural Tops & Bottoms at range extremes
     if (!trap && settings.highPrecisionOnly) {
@@ -755,9 +755,6 @@ export function runAnalysisAndBacktest(
     const inOptimalZone = isShort
       ? dealingRange.positionPct >= profile.rangeTopMin
       : dealingRange.positionPct <= profile.rangeBotMax;
-    const inStrongZone = isShort
-      ? dealingRange.positionPct >= profile.strongTopMin
-      : dealingRange.positionPct <= profile.strongBotMax;
     const inOte = isShort
       ? c.high >= dealingRange.oteShortLow
       : c.low <= dealingRange.oteLongHigh;
@@ -903,28 +900,12 @@ export function runAnalysisAndBacktest(
     const localAdx = adx[i] ?? 20;
     const prevAdx = i >= 2 ? (adx[i - 2] ?? localAdx) : localAdx;
     const adxRollingOver = localAdx >= 22 && localAdx < prevAdx;
-    const pdi = plusDI[i] ?? 20;
-    const mdi = minusDI[i] ?? 20;
-    const oppAdxFloor = interval === '4h' || interval === '1d' ? 27 : interval === '1h' ? 31 : 34;
-    const opposingTrendStrong = isShort
-      ? pdi > mdi && localAdx >= oppAdxFloor && !adxRollingOver
-      : mdi > pdi && localAdx >= oppAdxFloor && !adxRollingOver;
+    void plusDI;
+    void minusDI;
 
-    // Symmetric macro-trend awareness (stable even before bar 200 when ema200 is still warming up)
     const e21 = ema21[i];
     const e50 = ema50[i];
     const e200 = ema200[i];
-    const macroBear =
-      e50 !== null && e200 !== null
-        ? (e50 < e200 && (c.close < e50 || (e21 !== null && e21 < e50))) ||
-          (e21 !== null && e21 < e50 && c.close < e21 && c.close < e50 && c.close < e200)
-        : (e21 !== null && e50 !== null ? e21 < e50 : false);
-    const macroBull =
-      e50 !== null && e200 !== null
-        ? (e50 > e200 && (c.close > e50 || (e21 !== null && e21 > e50))) ||
-          (e21 !== null && e21 > e50 && c.close > e21 && c.close > e50 && c.close > e200)
-        : (e21 !== null && e50 !== null ? e21 > e50 : false);
-    const fightingMacro = (isShort && macroBull) || (!isShort && macroBear);
 
     // Structural Stop Loss anchored behind the swept 4-bar liquidity Top/Bottom
     const entry = roundPrice(c.close, symbol);
@@ -1178,6 +1159,14 @@ export function runAnalysisAndBacktest(
     });
   }
 
+  const sniper = computeSniperScanState({
+    interval,
+    candles,
+    rsi,
+    atr,
+    zScore,
+  });
+
   const snapshot: AnalysisSnapshot = {
     symbol,
     interval,
@@ -1203,6 +1192,7 @@ export function runAnalysisAndBacktest(
     mtf: mtf ?? (mtfResolver.latest.timeframes.some((tf) => tf.available) ? mtfResolver.latest : null),
     keyLevels: candles.length > 0 ? computeKeyLevels(candles, lastIdx) : { pdh: null, pdl: null, pwh: null, pwl: null },
     crossScaleLatest,
+    sniper,
   };
 
   const backtest: BacktestResult = {

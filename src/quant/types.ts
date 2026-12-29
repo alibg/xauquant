@@ -297,6 +297,33 @@ export interface EngineSettings {
   highPrecisionOnly: boolean;
 }
 
+export interface SniperTarget {
+  barIndex: number;
+  time: number;
+  direction: 'TOP_SHORT' | 'BOTTOM_LONG';
+  price: number;
+  score: number;
+  wickRatio: number;
+  sweptPrior: boolean;
+  distanceAtr: number;
+  ageBars: number;
+  status: 'LOCKED' | 'ARMED' | 'SCANNING';
+  labelAr: string;
+  labelEn: string;
+}
+
+export interface SniperScanState {
+  windowBars: number;
+  startBarIndex: number;
+  endBarIndex: number;
+  windowHigh: number;
+  windowLow: number;
+  topTarget: SniperTarget | null;
+  bottomTarget: SniperTarget | null;
+  activeTarget: SniperTarget | null;
+  scanPoints: SniperTarget[];
+}
+
 export interface AnalysisSnapshot {
   symbol: MarketSymbol;
   interval: Timeframe;
@@ -322,6 +349,7 @@ export interface AnalysisSnapshot {
   mtf: MTFContext | null;
   keyLevels: KeyLevels;
   crossScaleLatest?: CrossScaleTelemetry | null;
+  sniper?: SniperScanState | null;
 }
 
 export interface KeyLevels {
