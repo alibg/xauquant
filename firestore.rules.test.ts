@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 const VALID_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 const VALID_SYMBOLS = new Set(['XAUUSD']);
-const VALID_INTERVALS = new Set(['1m', '5m', '15m', '1h', '4h', '1d']);
+const VALID_INTERVALS = new Set(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']);
 const VALID_DIRS = new Set(['TOP_SHORT', 'BOTTOM_LONG']);
 const VALID_STATUSES = new Set(['PLANNED', 'OPEN', 'WIN', 'LOSS', 'BREAKEVEN']);
 const TERMINAL = new Set(['WIN', 'LOSS', 'BREAKEVEN']);
@@ -95,8 +95,10 @@ const baseDoc: Record<string, unknown> = {
 const u1: AuthCtx = { uid: 'u1', emailVerified: true };
 const u2: AuthCtx = { uid: 'u2', emailVerified: true };
 
-// Valid baseline
+// Valid baseline & all supported timeframes
 assert.equal(checkJournalCreate(u1, 'u1', 'jrn-1', true, baseDoc), true);
+assert.equal(checkJournalCreate(u1, 'u1', 'jrn-30m', true, { ...baseDoc, interval: '30m' }), true);
+assert.equal(checkJournalCreate(u1, 'u1', 'jrn-1w', true, { ...baseDoc, interval: '1w' }), true);
 // Dirty Dozen denials
 assert.equal(checkJournalCreate(null, 'u1', 'jrn-1', true, baseDoc), false, '1. unauthenticated');
 assert.equal(checkJournalCreate({ uid: 'u1', emailVerified: false }, 'u1', 'jrn-1', true, baseDoc), false, '2. unverified email');

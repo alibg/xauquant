@@ -28,53 +28,73 @@ app.get('/api/health', (_req: Request, res: Response) => {
 });
 
 app.get('/api/market/candles', async (req: Request, res: Response) => {
-  const result = await handleCandlesRequest(
-    typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
-    typeof req.query.interval === 'string' ? req.query.interval : undefined,
-    typeof req.query.limit === 'string' ? req.query.limit : undefined,
-    { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
-  );
-  res.setHeader(
-    'Cache-Control',
-    result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
-  );
-  res.status(result.status).json(result.body);
+  try {
+    const result = await handleCandlesRequest(
+      typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
+      typeof req.query.interval === 'string' ? req.query.interval : undefined,
+      typeof req.query.limit === 'string' ? req.query.limit : undefined,
+      { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
+    );
+    res.setHeader(
+      'Cache-Control',
+      result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+    );
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).json({ error: err instanceof Error ? err.message : 'Candles endpoint error', isLive: false });
+  }
 });
 
 app.get('/api/market/quote', async (req: Request, res: Response) => {
-  const result = await handleQuoteRequest(
-    typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
-    { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
-  );
-  res.setHeader(
-    'Cache-Control',
-    result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
-  );
-  res.status(result.status).json(result.body);
+  try {
+    const result = await handleQuoteRequest(
+      typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
+      { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
+    );
+    res.setHeader(
+      'Cache-Control',
+      result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+    );
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).json({ error: err instanceof Error ? err.message : 'Quote endpoint error', isLive: false });
+  }
 });
 
 app.get('/api/market/depth', async (req: Request, res: Response) => {
-  const result = await handleDepthRequest(
-    typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
-    { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
-  );
-  res.setHeader(
-    'Cache-Control',
-    result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
-  );
-  res.status(result.status).json(result.body);
+  try {
+    const result = await handleDepthRequest(
+      typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
+      { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
+    );
+    res.setHeader(
+      'Cache-Control',
+      result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+    );
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).json({ error: err instanceof Error ? err.message : 'Depth endpoint error', isLive: false });
+  }
 });
 
 app.get('/api/market/trades', async (req: Request, res: Response) => {
-  const result = await handleTradesRequest(
-    typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
-    { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
-  );
-  res.setHeader(
-    'Cache-Control',
-    result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
-  );
-  res.status(result.status).json(result.body);
+  try {
+    const result = await handleTradesRequest(
+      typeof req.query.symbol === 'string' ? req.query.symbol : undefined,
+      { twelveDataApiKey: process.env.TWELVEDATA_API_KEY },
+    );
+    res.setHeader(
+      'Cache-Control',
+      result.cacheSeconds > 0 ? `public, max-age=${result.cacheSeconds}` : 'no-store',
+    );
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(503).json({ error: err instanceof Error ? err.message : 'Trades endpoint error', isLive: false });
+  }
 });
 
 async function startServer(): Promise<void> {

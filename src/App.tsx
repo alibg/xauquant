@@ -487,14 +487,25 @@ export default function App() {
           fetch(`/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}&limit=${limit}`, {
             signal: controller.signal,
           }),
-          ...htfNeedFetch.map((htf) =>
-            fetch(`/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(htf)}&limit=${htfLimit}`, {
-              signal: controller.signal,
-            })
-              .then((r) => (r.ok ? (r.json() as Promise<MarketDataset>) : null))
-              .then((data) => ({ htf, data }))
-              .catch(() => ({ htf, data: null as MarketDataset | null })),
-          ),
+          ...htfNeedFetch.map(async (htf) => {
+            try {
+              const r = await fetch(
+                `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(htf)}&limit=${htfLimit}`,
+                { signal: controller.signal },
+              );
+              const ct = r.headers.get('content-type') ?? '';
+              if (r.ok && ct.includes('application/json')) {
+                const payload = (await r.json()) as MarketDataset;
+                if (!payload.isFallback && payload.candles?.length) {
+                  return { htf, data: payload };
+                }
+              }
+              const directHtf = await fetchBrowserLiveDataset(sym, htf, htfLimit, controller.signal);
+              return { htf, data: directHtf };
+            } catch {
+              return { htf, data: null as MarketDataset | null };
+            }
+          }),
         ]);
 
         let data: MarketDataset;
@@ -987,24 +998,30 @@ export default function App() {
         return true;
       });
       // Fetch stale frames in gentle sequential pairs to avoid triggering preview proxy rate limits
-      for (let i = 0; i < staleFrames.length && !rateLimited; i += 2) {
+      for (let i = 0; i < staleFrames.length; i += 2) {
         const chunk = staleFrames.slice(i, i + 2);
         await Promise.allSettled(
           chunk.map(async (iv) => {
-            if (rateLimited) return;
-            const res = await fetch(`/api/market/candles?symbol=${symbol}&interval=${iv}&limit=320`);
-            if (res.status === 429) {
-              rateLimited = true;
-              return;
+            let data: MarketDataset | null = null;
+            if (!rateLimited) {
+              const res = await fetch(`/api/market/candles?symbol=${symbol}&interval=${iv}&limit=320`);
+              const ct = res.headers.get('content-type') ?? '';
+              if (res.status === 429 || !ct.includes('application/json')) {
+                rateLimited = true;
+              } else if (res.ok) {
+                data = (await res.json()) as MarketDataset;
+              }
             }
-            if (!res.ok) return;
-            const ct = res.headers.get('content-type') ?? '';
-            if (!ct.includes('application/json')) {
-              rateLimited = true;
-              return;
+            if ((!data || data.isFallback || !data.candles?.length) && rateLimited) {
+              const ac = new AbortController();
+              const tId = window.setTimeout(() => ac.abort(), 5_000);
+              try {
+                data = await fetchBrowserLiveDataset(symbol, iv, 320, ac.signal);
+              } finally {
+                window.clearTimeout(tId);
+              }
             }
-            const data = (await res.json()) as MarketDataset;
-            if (data.candles?.length) {
+            if (data?.candles?.length) {
               htfBySymbol[symbol][iv] = data.candles;
               if (!data.isFallback) {
                 clientHtfCacheRef.current.set(`${symbol}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
@@ -1012,7 +1029,7 @@ export default function App() {
             }
           }),
         );
-        if (i + 2 < staleFrames.length && !rateLimited) {
+        if (i + 2 < staleFrames.length) {
           await new Promise((r) => window.setTimeout(r, 150));
         }
       }
@@ -1029,20 +1046,33 @@ export default function App() {
             const cachedLocal = clientHtfCacheRef.current.get(`${sym}:${iv}`);
             if (cachedLocal && nowRadar - cachedLocal.cachedAt < 180_000 && cachedLocal.candles.length >= 120) {
               candles = cachedLocal.candles;
-            } else if (!rateLimited) {
-              const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=480`);
-              if (res.status === 429 || !(res.headers.get('content-type') ?? '').includes('application/json')) {
-                rateLimited = true;
-                throw new Error('Rate limited');
+            } else {
+              let data: MarketDataset | null = null;
+              if (!rateLimited) {
+                const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=480`);
+                const ct = res.headers.get('content-type') ?? '';
+                if (res.status === 429 || !ct.includes('application/json')) {
+                  rateLimited = true;
+                } else if (res.ok) {
+                  data = (await res.json()) as MarketDataset;
+                }
               }
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const data = (await res.json()) as MarketDataset;
+              if (!data || data.isFallback || !data.candles?.length) {
+                const ac = new AbortController();
+                const tId = window.setTimeout(() => ac.abort(), 5_000);
+                try {
+                  data = await fetchBrowserLiveDataset(sym, iv, 480, ac.signal);
+                } finally {
+                  window.clearTimeout(tId);
+                }
+              }
+              if (!data || !data.candles?.length) {
+                throw new Error('Data unavailable');
+              }
               candles = data.candles;
               spotPrice = data.spotPrice;
               source = data.source;
               isLive = data.isLive;
-            } else {
-              throw new Error('Rate limited');
             }
           }
 
