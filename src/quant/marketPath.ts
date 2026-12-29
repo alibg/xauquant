@@ -40,7 +40,7 @@ export function buildMarketPathProjection(snapshot: AnalysisSnapshot | null): Ma
     (snapshot.atr[lastIdx] ?? Math.abs(lastBar.high - lastBar.low)) || currentPrice * 0.0025,
   );
   const dr = snapshot.dealingRange;
-  const r2 = (n: number) => Number(n.toFixed(snapshot.symbol === 'XAGUSD' ? 3 : 2));
+  const r2 = (n: number) => Number(n.toFixed(2));
 
   // Derive realistic structural liquidity / resistance & support magnets
   const bullTarget1 =

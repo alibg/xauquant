@@ -183,26 +183,26 @@ test('5. Quantitative Scoring: exact §6 weights sum to 100% and missing volume 
   assert.equal(cont.reversalStage, 'CONTINUATION');
 });
 
-test('6. Market Path Projection: non-guaranteed, valid invalidation ordering, XAGUSD 3-decimal precision', () => {
+test('6. Market Path Projection: non-guaranteed, valid invalidation ordering, XAUUSD 2-decimal precision', () => {
   const candles: Candle[] = Array.from({ length: 45 }, (_, i) => {
-    const p = 32.5 + Math.sin(i * 0.25) * 0.6;
-    return makeBar(1_700_000_000 + i * 900, p, p + 0.18, p - 0.16, p + 0.04, 200);
+    const p = 2915 + Math.sin(i * 0.25) * 18;
+    return makeBar(1_700_000_000 + i * 900, p, p + 4.5, p - 4.0, p + 1.2, 200);
   });
   const snap = {
-    symbol: 'XAGUSD',
+    symbol: 'XAUUSD',
     interval: '15m',
     candles,
-    atr: candles.map(() => 0.22),
+    atr: candles.map(() => 5.5),
     dealingRange: {
-      anchorHigh: 33.4,
-      anchorLow: 31.6,
+      anchorHigh: 2945,
+      anchorLow: 2885,
       anchorHighTime: candles[10].time,
       anchorLowTime: candles[20].time,
-      equilibrium: 32.5,
-      oteShortLow: 32.71,
-      oteShortHigh: 33.01,
-      oteLongHigh: 32.29,
-      oteLongLow: 31.99,
+      equilibrium: 2915,
+      oteShortLow: 2922,
+      oteShortHigh: 2932,
+      oteLongHigh: 2908,
+      oteLongLow: 2898,
       positionPct: 50,
       zone: 'EQUILIBRIUM',
     },
@@ -211,7 +211,7 @@ test('6. Market Path Projection: non-guaranteed, valid invalidation ordering, XA
   const path = buildMarketPathProjection(snap);
   assert.ok(path !== null);
   assert.equal(path.isGuaranteed, false);
-  assert.equal(path.symbol, 'XAGUSD');
+  assert.equal(path.symbol, 'XAUUSD');
   assert.equal(path.bullishPath.length, 4);
   assert.equal(path.bearishPath.length, 4);
   assert.ok(path.bullishInvalidation < path.currentPrice);
@@ -222,16 +222,16 @@ test('6. Market Path Projection: non-guaranteed, valid invalidation ordering, XA
 
 test('7. Signal Audit Log: append-only immutability and PROVISIONAL vs CONFIRMED separation', () => {
   const baseEvent = {
-    signalId: 'tf-XAGUSD-30m-s1',
+    signalId: 'tf-XAUUSD-30m-s1',
     signalTime: 1_700_000_000,
-    symbol: 'XAGUSD' as const,
+    symbol: 'XAUUSD' as const,
     interval: '30m' as const,
     direction: 'TOP_SHORT' as const,
-    entry: 32.456,
-    stopLoss: 32.756,
-    tp1: 32.006,
-    tp2: 31.706,
-    tp3: 31.256,
+    entry: 2915.45,
+    stopLoss: 2923.45,
+    tp1: 2903.45,
+    tp2: 2895.45,
+    tp3: 2883.45,
     score: 64,
     note: 'Developing reversal',
   };
@@ -250,10 +250,8 @@ test('7. Signal Audit Log: append-only immutability and PROVISIONAL vs CONFIRMED
   assert.equal(log3[1].score, 81);
 });
 
-test('8. XAGUSD formatting, defaults, and all 8 timeframe mappings (30m & 1w)', () => {
-  assert.equal(formatPrice(32.5184, 'XAGUSD'), '32.518');
+test('8. XAUUSD formatting, defaults, and all 8 timeframe mappings (30m & 1w)', () => {
   assert.equal(formatPrice(2915.429, 'XAUUSD'), '2,915.43');
-  assert.equal(getDefaultSettings('XAGUSD').spreadCost, 0.03);
   assert.equal(getDefaultSettings('XAUUSD').spreadCost, 0.22);
 
   const allTfs: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];

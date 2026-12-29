@@ -35,6 +35,5 @@ export function hydrateSettingsMap(
 ): Record<MarketSymbol, EngineSettings> {
   return {
     XAUUSD: { ...getDefaultSettings('XAUUSD'), ...(raw?.XAUUSD ?? {}) },
-    XAGUSD: { ...getDefaultSettings('XAGUSD'), ...(raw?.XAGUSD ?? {}) },
   };
 }

@@ -149,7 +149,7 @@ export default function App() {
     readJsonStorage<EngineMode>(STORAGE_KEYS.engineMode, 'IFCA') === 'BASELINE' ? 'BASELINE' : 'IFCA',
   );
   const [tab, setTab] = useState<ActiveTab>('terminal');
-  const [symbol, setSymbol] = useState<MarketSymbol>('XAUUSD');
+  const symbol: MarketSymbol = 'XAUUSD';
   const [interval, setInterval] = useState<Timeframe>('15m');
   const [deskOpen, setDeskOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false,
@@ -261,7 +261,7 @@ export default function App() {
         return;
       }
 
-      if (e.key >= '1' && e.key <= '6') {
+      if (e.key >= '1' && e.key <= '8') {
         const nextIv = TIMEFRAMES[Number(e.key) - 1];
         if (nextIv) {
           e.preventDefault();
@@ -947,13 +947,6 @@ export default function App() {
     [],
   );
 
-  const handleChangeSymbol = useCallback((nextSym: MarketSymbol) => {
-    setSymbol(nextSym);
-    setSelectedSignalId(null);
-    setFocusSignalTime(null);
-    resetLiveTick();
-  }, [resetLiveTick]);
-
   const handleChangeInterval = useCallback((nextIv: Timeframe) => {
     setInterval(nextIv);
     setSelectedSignalId(null);
@@ -965,32 +958,31 @@ export default function App() {
     try {
       const htfBySymbol: Record<MarketSymbol, Partial<Record<Timeframe, Candle[]>>> = {
         XAUUSD: {},
-        XAGUSD: {},
       };
       const nowRadar = Date.now();
+      const targetPairs = RADAR_PAIRS.filter((p) => p.symbol === symbol);
+      const scanFrames = TIMEFRAMES.filter((iv) => iv !== '1m');
       await Promise.allSettled(
-        (['XAUUSD', 'XAGUSD'] as const).flatMap((sym) =>
-          (['5m', '15m', '30m', '1h', '4h', '1d', '1w'] as const).map(async (iv) => {
-            const cached = clientHtfCacheRef.current.get(`${sym}:${iv}`);
-            if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
-              htfBySymbol[sym][iv] = cached.candles;
-              return;
+        scanFrames.map(async (iv) => {
+          const cached = clientHtfCacheRef.current.get(`${symbol}:${iv}`);
+          if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
+            htfBySymbol[symbol][iv] = cached.candles;
+            return;
+          }
+          const res = await fetch(`/api/market/candles?symbol=${symbol}&interval=${iv}&limit=320`);
+          if (!res.ok) return;
+          const data = (await res.json()) as MarketDataset;
+          if (data.candles?.length) {
+            htfBySymbol[symbol][iv] = data.candles;
+            if (!data.isFallback) {
+              clientHtfCacheRef.current.set(`${symbol}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
             }
-            const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=480`);
-            if (!res.ok) return;
-            const data = (await res.json()) as MarketDataset;
-            if (data.candles?.length) {
-              htfBySymbol[sym][iv] = data.candles;
-              if (!data.isFallback) {
-                clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
-              }
-            }
-          }),
-        ),
+          }
+        }),
       );
 
       const results = await Promise.allSettled(
-        RADAR_PAIRS.map(async ({ symbol: sym, interval: iv }) => {
+        targetPairs.map(async ({ symbol: sym, interval: iv }) => {
           const symHtf = htfBySymbol[sym];
           let candles = symHtf[iv];
           let spotPrice: number | null = null;
@@ -1099,10 +1091,13 @@ export default function App() {
     } finally {
       setRadarScanning(false);
     }
-  }, [settingsBySymbol, soundAlerts, engineMode]);
+  }, [symbol, settingsBySymbol, soundAlerts, engineMode]);
 
   useEffect(() => {
-    void runRadarScan();
+    const timer = window.setTimeout(() => {
+      void runRadarScan();
+    }, 650);
+    return () => window.clearTimeout(timer);
   }, [runRadarScan]);
 
   // Silent 60s auto-sync of closed bars + multi-TF radar when terminal is active & visible
@@ -1117,7 +1112,6 @@ export default function App() {
   }, [tab, symbol, interval, lookbackBars, fetchMarketData, runRadarScan]);
 
   const handleOpenFromRadar = (sym: MarketSymbol, iv: Timeframe, sigTime: number) => {
-    setSymbol(sym);
     setInterval(iv);
     setFocusSignalTime(sigTime);
     if (sym === symbol && iv === interval) {
@@ -1388,7 +1382,6 @@ export default function App() {
           tab={tab}
           onChangeTab={setTab}
           symbol={symbol}
-          onChangeSymbol={handleChangeSymbol}
           interval={interval}
           onChangeInterval={handleChangeInterval}
           livePrice={livePrice}

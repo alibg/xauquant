@@ -227,7 +227,7 @@ export function JournalView({
         const parsed: unknown = JSON.parse(String(reader.result));
         if (!Array.isArray(parsed)) return;
         const validSymbols = new Set(['XAUUSD']);
-        const validIntervals = new Set(['1m', '5m', '15m', '1h', '4h', '1d']);
+        const validIntervals = new Set(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']);
         const validDirs = new Set(['TOP_SHORT', 'BOTTOM_LONG']);
         const validStatuses = new Set(['PLANNED', 'OPEN', 'WIN', 'LOSS', 'BREAKEVEN']);
         const cleaned: JournalEntry[] = [];

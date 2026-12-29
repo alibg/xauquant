@@ -1,7 +1,7 @@
 import type { DataConnectionStatus } from './dataQuality';
 import type { ReversalLifecycleStage, SignalTier } from './scoringEngine';
 
-export type MarketSymbol = 'XAUUSD' | 'XAGUSD';
+export type MarketSymbol = 'XAUUSD';
 export type Timeframe = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w';
 export type Language = 'ar' | 'en';
 export type ActiveTab = 'terminal' | 'journal';

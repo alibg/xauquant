@@ -699,13 +699,12 @@ export function useLiveMarketFeed({
       }
     };
 
-    // Start WebSockets + immediate HTTP quote/depth/tape immediately on mount!
     connectBinance(0);
     connectOkx(0);
     connectBybit(0);
-    void pollQuote();
     void pollDepth();
     void pollTape();
+    void pollQuote();
 
     const quoteTimer = window.setInterval(() => {
       void pollQuote();

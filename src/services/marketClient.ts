@@ -4,7 +4,6 @@ export const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1
 
 export const RADAR_PAIRS: Array<{ symbol: MarketSymbol; interval: Timeframe }> = [
   ...TIMEFRAMES.map((interval) => ({ symbol: 'XAUUSD' as MarketSymbol, interval })),
-  ...TIMEFRAMES.map((interval) => ({ symbol: 'XAGUSD' as MarketSymbol, interval })),
 ];
 
 export function isPriceCompatible(price: number, refClose: number): boolean {
@@ -70,7 +69,6 @@ export async function fetchBrowserLiveDataset(
   limit: number,
   signal: AbortSignal,
 ): Promise<MarketDataset | null> {
-  // Never substitute gold (PAXGUSDT) candles for silver (XAGUSD).
   if (symbol !== 'XAUUSD') return null;
 
   const pair = 'PAXGUSDT';
