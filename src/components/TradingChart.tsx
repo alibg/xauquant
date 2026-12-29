@@ -1908,9 +1908,82 @@ export const TradingChart = memo(function TradingChart({
       }
     }
 
-    // 6. Signal Icons (prominent jewel-like vector badges with double halo, grade chip & status dot)
+    // 6. Signal Icons & Alternating Peak-Trough Swing Spine (قاع → قمة → قاع)
     if (ov.signals) {
+      const chronoSignals =
+        snap.signals.length > 1 && snap.signals[0].barIndex > snap.signals[1].barIndex
+          ? [...snap.signals].sort((a, b) => a.barIndex - b.barIndex)
+          : snap.signals;
+
+      // 6a. Draw alternating swing trajectory legs (قاع → قمة → قاع) behind badges
+      if (chronoSignals.length > 1) {
+        ctx.save();
+        for (let i = 1; i < chronoSignals.length; i++) {
+          const prevSig = chronoSignals[i - 1];
+          const curSig = chronoSignals[i];
+          if (curSig.barIndex < minIdx - 40 || prevSig.barIndex > maxIdx + 40) continue;
+          const prevCandle = snap.candles[prevSig.barIndex];
+          const curCandle = snap.candles[curSig.barIndex];
+          if (!prevCandle || !curCandle) continue;
+
+          const x1 = barToX(prevSig.barIndex, prevSig.time);
+          const x2 = barToX(curSig.barIndex, curSig.time);
+          const p1 = prevSig.direction === 'TOP_SHORT' ? prevCandle.high : prevCandle.low;
+          const p2 = curSig.direction === 'TOP_SHORT' ? curCandle.high : curCandle.low;
+          const y1 = series.priceToCoordinate(p1);
+          const y2 = series.priceToCoordinate(p2);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+
+          const isUpLeg = prevSig.direction === 'BOTTOM_LONG' && curSig.direction === 'TOP_SHORT';
+          const isDownLeg = prevSig.direction === 'TOP_SHORT' && curSig.direction === 'BOTTOM_LONG';
+          const legColor = isUpLeg ? bullColor : isDownLeg ? bearColor : goldColor;
+
+          // Soft ambient outer swing path
+          ctx.beginPath();
+          ctx.setLineDash([]);
+          ctx.strokeStyle = legColor;
+          ctx.globalAlpha = isUpLeg || isDownLeg ? 0.14 : 0.08;
+          ctx.lineWidth = 3.4;
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
+          // Crisp structural wave spine connecting قاع ↔ قمة
+          ctx.beginPath();
+          ctx.setLineDash(isUpLeg || isDownLeg ? [6, 4] : [2, 4]);
+          ctx.strokeStyle = legColor;
+          ctx.globalAlpha = isUpLeg || isDownLeg ? 0.62 : 0.34;
+          ctx.lineWidth = 1.65;
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+
+        // Wick vertex anchor dots directly on each turning candle extreme
+        ctx.setLineDash([]);
+        for (let i = 0; i < chronoSignals.length; i++) {
+          const sig = chronoSignals[i];
+          if (sig.barIndex < minIdx - 5 || sig.barIndex > maxIdx + 5) continue;
+          const c = snap.candles[sig.barIndex];
+          if (!c) continue;
+          const vx = barToX(sig.barIndex, sig.time);
+          const isShort = sig.direction === 'TOP_SHORT';
+          const vy = series.priceToCoordinate(isShort ? c.high : c.low);
+          if (vx === null || vy === null || vy < plotTop - 4 || vy > plotBottom + 4) continue;
+          ctx.globalAlpha = 0.92;
+          ctx.beginPath();
+          ctx.arc(vx, vy, 3.4, 0, Math.PI * 2);
+          ctx.fillStyle = isDark ? '#0B0F19' : '#FFFFFF';
+          ctx.fill();
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = isShort ? bearColor : bullColor;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       const allSorted = sortedSignalsRef.current.length > 0 ? sortedSignalsRef.current : snap.signals;
+      const isAr = langRef.current === 'ar';
 
       for (let i = 0; i < allSorted.length; i++) {
         const sig = allSorted[i];
@@ -1920,6 +1993,7 @@ export const TradingChart = memo(function TradingChart({
         if (x === null || !candle) continue;
 
         const isShort = sig.direction === 'TOP_SHORT';
+        const roleLabel = isAr ? (isShort ? 'قمة' : 'قاع') : (isShort ? 'TOP' : 'BOT');
         const isActive = activeSig?.id === sig.id;
         const isHovered = hoveredSignalIdRef.current === sig.id;
         const sigOutcome = outcomeBySignalId.get(sig.id) ?? null;
@@ -2076,15 +2150,20 @@ export const TradingChart = memo(function TradingChart({
 
         ctx.restore();
 
-        // Compact clickable R-outcome badge on non-active signals for an instant trade-map overview
-        if (!isActive && sigOutcome) {
-          const rSign = sigOutcome.netR >= 0 ? '+' : '';
-          const chipTxt = sigOutcome.isClosed
-            ? `${sigOutcome.statusTag} ${rSign}${sigOutcome.netR.toFixed(1)}R`
-            : `LIVE ${rSign}${sigOutcome.netR.toFixed(1)}R`;
-          ctx.font = '700 8px "IBM Plex Mono", monospace';
+        // Compact clickable structural role + R-outcome badge on non-active signals (قاع / قمة)
+        if (!isActive) {
+          const outcomeTxt = sigOutcome
+            ? (() => {
+                const rSign = sigOutcome.netR >= 0 ? '+' : '';
+                return sigOutcome.isClosed
+                  ? `${sigOutcome.statusTag} ${rSign}${sigOutcome.netR.toFixed(1)}R`
+                  : `LIVE ${rSign}${sigOutcome.netR.toFixed(1)}R`;
+              })()
+            : '';
+          const chipTxt = outcomeTxt ? `${roleLabel} · ${outcomeTxt}` : roleLabel;
+          ctx.font = '700 8px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
           const cw = ctx.measureText(chipTxt).width + 10;
-          const ch = 13.5;
+          const ch = 14;
           const cRect = grid.tryPlaceExact({
             x: cx - cw / 2,
             y: isShort ? placed.y - ch - 6 : placed.y + placed.h + 8,
@@ -2092,28 +2171,30 @@ export const TradingChart = memo(function TradingChart({
             h: ch,
           });
           if (cRect && cRect.y >= plotTop + 2 && cRect.y + cRect.h <= plotBottom - 2) {
-            const isWin = sigOutcome.netR > 0;
-            const isBe = sigOutcome.isClosed && sigOutcome.exitReason === 'BE';
-            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.92)';
-            ctx.strokeStyle = !sigOutcome.isClosed
-              ? (isDark ? 'rgba(212, 161, 62, 0.55)' : 'rgba(148, 112, 52, 0.45)')
+            const isWin = sigOutcome ? sigOutcome.netR > 0 : false;
+            const isBe = Boolean(sigOutcome?.isClosed && sigOutcome.exitReason === 'BE');
+            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+            ctx.strokeStyle = !sigOutcome || !sigOutcome.isClosed
+              ? (isShort
+                  ? (isDark ? 'rgba(239, 68, 68, 0.50)' : 'rgba(201, 50, 50, 0.42)')
+                  : (isDark ? 'rgba(16, 185, 129, 0.50)' : 'rgba(14, 143, 100, 0.42)'))
               : isWin
                 ? (isDark ? 'rgba(16, 185, 129, 0.48)' : 'rgba(14, 143, 100, 0.4)')
                 : isBe
                   ? (isDark ? 'rgba(148, 163, 184, 0.4)' : 'rgba(100, 116, 139, 0.35)')
                   : (isDark ? 'rgba(239, 68, 68, 0.48)' : 'rgba(201, 50, 50, 0.4)');
-            ctx.lineWidth = 0.8;
+            ctx.lineWidth = 0.85;
             drawRoundRect(ctx, cRect.x, cRect.y, cRect.w, cRect.h, 4);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = !sigOutcome.isClosed
-              ? goldColor
+            ctx.fillStyle = !sigOutcome || !sigOutcome.isClosed
+              ? (sigOutcome ? goldColor : (isShort ? bearColor : bullColor))
               : isWin
                 ? bullColor
                 : isBe
                   ? (isDark ? '#CBD5E1' : '#475569')
                   : bearColor;
-            ctx.fillText(chipTxt, cRect.x + 5, cRect.y + 9.6);
+            ctx.fillText(chipTxt, cRect.x + 5, cRect.y + 9.8);
             nextHitboxes.push({
               x: cRect.x - 5, y: cRect.y - 5, w: cRect.w + 10, h: cRect.h + 10,
               signal: sig,
@@ -2126,14 +2207,15 @@ export const TradingChart = memo(function TradingChart({
           const hasDiv = sig.factors.some((f) => f.key === 'rsiDivergence' && f.active);
           const hasCvd = sig.factors.some((f) => f.key === 'cvdDivergence' && f.active);
           const baseTag = hasDiv ? (isShort ? 'DIV−' : 'DIV+') : hasCvd ? 'ABS' : 'SWP';
-          const subTag = sig.ifca
+          const rawSubTag = sig.ifca
             ? sig.ifca.verdict === 'SCAR_VETO'
               ? `${baseTag} · SCAR✕`
               : sig.ifca.verdict === 'DEFENDER_SURVIVES'
                 ? `${baseTag} · HOLD`
                 : `${baseTag} · IFCA ${sig.ifca.margin >= 0 ? '+' : ''}${Math.round(sig.ifca.margin)}`
             : baseTag;
-          ctx.font = '700 8.5px "IBM Plex Mono", monospace';
+          const subTag = `${roleLabel} · ${rawSubTag}`;
+          ctx.font = '700 8.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
           const sw = ctx.measureText(`◆ ${subTag}`).width + 12;
           const subRect = grid.tryPlace(
             { x: x - sw / 2, y: isShort ? placed.y - 22 : placed.y + placed.h + 10, w: sw, h: 15 },

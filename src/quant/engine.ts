@@ -486,6 +486,8 @@ export function runAnalysisAndBacktest(
   } | null = null;
 
   let lastSignalBar = -999;
+  let lastSignalDir: 'TOP_SHORT' | 'BOTTOM_LONG' | null = null;
+  let lastSignalAnchorPrice: number | null = null;
   let lastStopDir: 'TOP_SHORT' | 'BOTTOM_LONG' | null = null;
   let lastStopBar = -999;
   let equity = settings.accountBalance;
@@ -729,12 +731,17 @@ export function runAnalysisAndBacktest(
     }
     if (!trap) continue;
 
-    // Prevent same-direction clustering while active trade is open; allow mature opposite Top/Bottom reversals
-    if (settings.highPrecisionOnly && activeTrade) {
-      if (activeTrade.signal.direction === trap.direction) continue;
-      const canFlip =
-        activeTrade.partialTaken || activeTrade.breakevenActive || i - activeTrade.entryBar >= 8;
-      if (!canFlip) continue;
+    // Enforce strict causal alternating sequence (Bottom -> Top -> Bottom) + mature opposite swing
+    if (settings.highPrecisionOnly) {
+      if (lastSignalDir === trap.direction) continue;
+      if (activeTrade) {
+        if (activeTrade.signal.direction === trap.direction) continue;
+        const canFlip =
+          activeTrade.partialTaken || activeTrade.breakevenActive || i - activeTrade.entryBar >= 8;
+        if (!canFlip) continue;
+      }
+    } else if (activeTrade && activeTrade.signal.direction === trap.direction) {
+      continue;
     }
 
     const isShort = trap.direction === 'TOP_SHORT';
@@ -938,20 +945,35 @@ export function runAnalysisAndBacktest(
     const hasMajorTurnProof =
       recentChoch && (hasCvdDiv || trap.hasDivergence || nearOb || nearFvg);
 
-    // Require minimum Bayesian posterior AND quality gates (account fairly when 1d has no HTF stream)
-    const effectiveMinPosterior = activeMtf ? settings.minPosterior : Math.max(46, settings.minPosterior - 5);
-    if (scored.posterior < effectiveMinPosterior || confluenceCount < 3 || localAtrPct < profile.atrPctMin) continue;
+    const localAtrVal = localAtr;
+    const minAnchorSwing = localAtrVal * 1.3;
+    if (settings.highPrecisionOnly && lastSignalDir && lastSignalAnchorPrice !== null) {
+      if (isShort && lastSignalDir === 'BOTTOM_LONG' && c.high < lastSignalAnchorPrice + minAnchorSwing) {
+        continue;
+      }
+      if (!isShort && lastSignalDir === 'TOP_SHORT' && c.low > lastSignalAnchorPrice - minAnchorSwing) {
+        continue;
+      }
+    }
+
+    // Require minimum Bayesian posterior AND high-precision confluence gates
+    const effectiveMinPosterior = activeMtf
+      ? Math.max(settings.highPrecisionOnly ? 52 : 50, settings.minPosterior)
+      : Math.max(settings.highPrecisionOnly ? 49 : 46, settings.minPosterior - 3);
+    const minConfluencesRequired = settings.highPrecisionOnly ? 4 : 3;
+    if (scored.posterior < effectiveMinPosterior || localAtrPct < profile.atrPctMin) continue;
+
     if (settings.highPrecisionOnly) {
       // 0. Timeframe-Calibrated Friction-to-Risk Gate (deducts real spread+fees honestly in backtest)
       const estFrictionR = riskAmount > 0 ? frictionPrice / riskAmount : 1;
       if (estFrictionR > profile.maxFrictionR) continue;
 
-      // 1. Directional Reversal Close Strength
+      // 1. Directional Reversal Close Strength & Dead-Volatility Rejection Guard
       const directionalCandle = isShort ? c.close < c.open : c.close > c.open;
       if (!directionalCandle) continue;
-      const minCs = interval === '1m' || interval === '5m' ? 0.54 : 0.51;
+      const minCs = interval === '1m' || interval === '5m' ? 0.56 : interval === '15m' ? 0.55 : 0.53;
       if (closeStrength < minCs) continue;
-      if (localAtrPct < 20 && closeStrength < 0.56) continue;
+      if (localAtrPct < 18 && (volRatio[i] < 1.22 || closeStrength < 0.58)) continue;
 
       const hasStretchZ = isShort ? localZ >= profile.minStretchZ : localZ <= -profile.minStretchZ;
       const isIntradayReversalTf = interval === '5m' || interval === '15m' || interval === '1h';
@@ -978,6 +1000,14 @@ export function runAnalysisAndBacktest(
           trap.strength >= 0.85 &&
           hasMajorTurnProof) ||
         (macroAnchoredSniper && (recentChoch || (hasCvdDiv && trap.hasDivergence)));
+
+      if (confluenceCount < minConfluencesRequired && !(majorExtremeSweep && confluenceCount >= 3)) continue;
+
+      // Guard against fading heavy toxic one-sided informed flow (VPIN) without structural CHoCH / LTF shift
+      if (crossScale.vpin >= 0.70 && !recentChoch && !crossScale.ltfMicroConfirm && !majorExtremeSweep) {
+        continue;
+      }
+
       if (activeMtf) {
         const minMtfAllowed = majorExtremeSweep ? -30 : stretchedIntradayExtreme ? -28 : -4;
         if (mtfScore < minMtfAllowed) continue;
@@ -1113,7 +1143,8 @@ export function runAnalysisAndBacktest(
 
       // 6. Candle Body + Causal Momentum / Reversal Confirmation (eliminates 2-bar lagging HA deadlock)
       const bodyAtr = Math.abs(c.close - c.open) / localAtr;
-      if (bodyAtr < profile.minBodyAtr) continue;
+      const minBodyRequired = isIntradayReversalTf ? Math.max(profile.minBodyAtr, 0.16) : profile.minBodyAtr;
+      if (bodyAtr < minBodyRequired) continue;
       const haAligned = haDir[i] === (isShort ? -1 : 1);
       const trendPullbackSnap =
         e21Aligned &&
@@ -1143,8 +1174,10 @@ export function runAnalysisAndBacktest(
         (interval === '1d' && e21Aligned && inOptimalZone);
       if (!stretchExempt && !hasStretchZ) continue;
       if (isShort ? localZ <= (recentChoch ? -1.45 : -0.95) : localZ >= (recentChoch ? 1.45 : 0.95)) continue;
-      const maxAnchorDist = recentChoch ? 2.1 : 1.15;
-      if (extDistPrevAtr > maxAnchorDist && !e21Aligned) continue;
+      const maxAnchorDist = recentChoch ? 1.35 : 0.72;
+      if (extDistPrevAtr > maxAnchorDist && !(recentChoch && nearOb)) continue;
+    } else if (confluenceCount < 3) {
+      continue;
     }
 
     // If an earlier opposite-direction trade is still open, only flip it early on high-conviction CHoCH/strong turn
@@ -1214,6 +1247,10 @@ export function runAnalysisAndBacktest(
 
     signals.push(signal);
     lastSignalBar = i;
+    lastSignalDir = trap.direction;
+    lastSignalAnchorPrice = isShort
+      ? Math.max(c.high, candles[Math.max(0, i - 1)].high)
+      : Math.min(c.low, candles[Math.max(0, i - 1)].low);
 
     // Open simulated trade if no trade is currently open
     if (!activeTrade) {

@@ -1085,10 +1085,15 @@ function evaluateSignalInCourt(
 
   const margin = prosecutorScore - defenderScore;
   const hostileGate = ctx.surpriseBrake >= 0.35;
-  const conditionalMinMargin = hostileGate ? 8 : 4;
-  const conditionalMinObl = hostileGate ? 0.08 : 0.0;
+  const conditionalMinMargin = hostileGate ? 11 : 7;
+  const conditionalMinObl = hostileGate ? 0.1 : 0.04;
   const rangeEdgeAligned =
     input.direction === 'TOP_SHORT' ? input.rangePos >= 58 : input.rangePos <= 42;
+  const hasConcreteInstitutionalTrigger =
+    laws.sweepRupture >= 0.55 ||
+    input.hasDivergenceFactor ||
+    Boolean(input.crossScale?.ltfMicroConfirm || input.crossScale?.macroExtremeMatch);
+  const macroAnchorAllowed = Boolean(input.crossScale?.macroExtremeMatch && laws.sweepRupture >= 0.72);
   let verdict: IfcaVerdict;
   let sizeMultiplier = 0;
 
@@ -1105,13 +1110,15 @@ function evaluateSignalInCourt(
           : 1.05;
   } else if (
     margin >= conditionalMinMargin &&
-    prosecutorScore >= 52 &&
-    obl.netBalance >= conditionalMinObl
+    prosecutorScore >= 54 &&
+    obl.netBalance >= conditionalMinObl &&
+    (rangeEdgeAligned || macroAnchorAllowed) &&
+    hasConcreteInstitutionalTrigger
   ) {
     verdict = 'CONDITIONAL_STRIKE';
     sizeMultiplier =
       ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45
-        ? 0.62
+        ? 0.65
         : margin >= 32 && obl.netBalance >= 0.28 && !isMidRange
           ? 1.0
           : isMidRange
@@ -1229,6 +1236,7 @@ export function runIfcaComparison(
   let scarVetoCount = 0;
   let marginSum = 0;
   let obligationSum = 0;
+  let lastApprovedDir: SignalDirection | null = null;
 
   for (const tr of chronTrades) {
     for (let i = pending.length - 1; i >= 0; i--) {
@@ -1263,19 +1271,32 @@ export function runIfcaComparison(
       crossScale: sig?.crossScale ?? null,
     });
 
-    if (ev.verdict === 'SCAR_VETO') {
+    // Enforce strict causal alternating sequence (Bottom -> Top -> Bottom) among IFCA-approved trades
+    let effectiveVerdict = ev.verdict;
+    let effectiveSizeMultiplier = ev.sizeMultiplier;
+    let effectiveBriefAr = ev.briefAr;
+    let effectiveBriefEn = ev.briefEn;
+    if (effectiveSizeMultiplier > 0 && lastApprovedDir === tr.direction) {
+      effectiveVerdict = 'DEFENDER_SURVIVES';
+      effectiveSizeMultiplier = 0;
+      effectiveBriefAr = 'بانتظار الطرف المعاكس للحفاظ على تسلسل قاع ← قمة ← قاع';
+      effectiveBriefEn = 'Awaiting opposite turn to preserve Top ↔ Bottom alternation';
+    }
+
+    if (effectiveVerdict === 'SCAR_VETO') {
       scarVetoCount += 1;
       abstainedCount += 1;
-    } else if (ev.verdict === 'COLLAPSE_CONVICTION') {
+    } else if (effectiveVerdict === 'COLLAPSE_CONVICTION') {
       convictionCount += 1;
-    } else if (ev.verdict === 'CONDITIONAL_STRIKE') {
+    } else if (effectiveVerdict === 'CONDITIONAL_STRIKE') {
       conditionalCount += 1;
     } else {
       abstainedCount += 1;
     }
 
-    const executed = ev.sizeMultiplier > 0;
-    const weightedNetR = executed ? Number((tr.netR * ev.sizeMultiplier).toFixed(3)) : 0;
+    const executed = effectiveSizeMultiplier > 0;
+    if (executed) lastApprovedDir = tr.direction;
+    const weightedNetR = executed ? Number((tr.netR * effectiveSizeMultiplier).toFixed(3)) : 0;
 
     const row: IfcaTrialRow = {
       signalId: tr.signalId,
@@ -1293,14 +1314,14 @@ export function runIfcaComparison(
       contradictionMargin: Number(ev.margin.toFixed(1)),
       scarSimilarity: Number((ev.scarSim * 100).toFixed(0)),
       victorySimilarity: Number((ev.victorySim * 100).toFixed(0)),
-      verdict: ev.verdict,
-      sizeMultiplier: Number(ev.sizeMultiplier.toFixed(2)),
+      verdict: effectiveVerdict,
+      sizeMultiplier: Number(effectiveSizeMultiplier.toFixed(2)),
       stageEpoch: ev.stageEpochUsed,
       demolishedAfter: false,
       actualNetR: Number(tr.netR.toFixed(2)),
       weightedNetR: Number(weightedNetR.toFixed(2)),
-      briefAr: ev.briefAr,
-      briefEn: ev.briefEn,
+      briefAr: effectiveBriefAr,
+      briefEn: effectiveBriefEn,
       leadingProofAr: ev.leadingProofAr,
       leadingProofEn: ev.leadingProofEn,
       leadingDefenseAr: ev.leadingDefenseAr,
@@ -1324,7 +1345,7 @@ export function runIfcaComparison(
       exitTime: tr.exitTime,
       netR: tr.netR,
       outcome: tr.netR > 0 ? 1 : 0,
-      verdict: ev.verdict,
+      verdict: effectiveVerdict,
       executed,
       prosecutorScore: ev.prosecutorScore,
       laws: ev.laws,
@@ -1466,6 +1487,7 @@ export function annotateSnapshotWithIfca(
   let approvedCount = 0;
   let convictionCount = 0;
   let vetoedCount = 0;
+  let lastApprovedDir: SignalDirection | null = null;
 
   for (const sig of chronSignals) {
     for (let i = pending.length - 1; i >= 0; i--) {
@@ -1501,17 +1523,33 @@ export function annotateSnapshotWithIfca(
       crossScale: sig.crossScale ?? null,
     });
 
-    if (ev.verdict === 'SCAR_VETO') {
+    // Enforce strict causal alternating sequence (Bottom -> Top -> Bottom) on chart signals
+    let effectiveVerdict = ev.verdict;
+    let effectiveSizeMultiplier = ev.sizeMultiplier;
+    let effectiveBriefAr = ev.briefAr;
+    let effectiveBriefEn = ev.briefEn;
+    if (effectiveSizeMultiplier > 0 && lastApprovedDir === sig.direction) {
+      effectiveVerdict = 'DEFENDER_SURVIVES';
+      effectiveSizeMultiplier = 0;
+      effectiveBriefAr = 'بانتظار الطرف المعاكس للحفاظ على تسلسل قاع ← قمة ← قاع';
+      effectiveBriefEn = 'Awaiting opposite turn to preserve Top ↔ Bottom alternation';
+    }
+
+    if (effectiveVerdict === 'SCAR_VETO') {
       vetoedCount += 1;
-    } else if (ev.verdict === 'COLLAPSE_CONVICTION') {
+    } else if (effectiveVerdict === 'COLLAPSE_CONVICTION') {
       approvedCount += 1;
       convictionCount += 1;
-    } else if (ev.verdict === 'CONDITIONAL_STRIKE') {
+    } else if (effectiveVerdict === 'CONDITIONAL_STRIKE') {
       approvedCount += 1;
     }
 
+    if (effectiveSizeMultiplier > 0) {
+      lastApprovedDir = sig.direction;
+    }
+
     assessments.set(sig.id, {
-      verdict: ev.verdict,
+      verdict: effectiveVerdict,
       prosecutorScore: Number(ev.prosecutorScore.toFixed(1)),
       defenderScore: Number(ev.defenderScore.toFixed(1)),
       margin: Number(ev.margin.toFixed(1)),
@@ -1522,9 +1560,9 @@ export function annotateSnapshotWithIfca(
       stageEpoch: ev.stageEpochUsed,
       scarSimilarity: Number((ev.scarSim * 100).toFixed(0)),
       victorySimilarity: Number((ev.victorySim * 100).toFixed(0)),
-      sizeMultiplier: Number(ev.sizeMultiplier.toFixed(2)),
-      briefAr: ev.briefAr,
-      briefEn: ev.briefEn,
+      sizeMultiplier: Number(effectiveSizeMultiplier.toFixed(2)),
+      briefAr: effectiveBriefAr,
+      briefEn: effectiveBriefEn,
       leadingProofAr: ev.leadingProofAr,
       leadingProofEn: ev.leadingProofEn,
       leadingDefenseAr: ev.leadingDefenseAr,
@@ -1537,8 +1575,8 @@ export function annotateSnapshotWithIfca(
         exitTime: resolvedTrade.exitTime,
         netR: resolvedTrade.netR,
         outcome: resolvedTrade.netR > 0 ? 1 : 0,
-        verdict: ev.verdict,
-        executed: ev.sizeMultiplier > 0,
+        verdict: effectiveVerdict,
+        executed: effectiveSizeMultiplier > 0,
         prosecutorScore: ev.prosecutorScore,
         laws: ev.laws,
         fingerprint: ev.fingerprint,
