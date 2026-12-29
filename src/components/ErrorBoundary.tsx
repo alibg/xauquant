@@ -31,6 +31,20 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.setState({ hasError: false, message: '' });
   };
 
+  private handleHardReload = () => {
+    try {
+      if ('caches' in window) {
+        void caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))));
+      }
+      if ('serviceWorker' in navigator) {
+        void navigator.serviceWorker.getRegistrations().then((regs) => Promise.all(regs.map((r) => r.unregister())));
+      }
+    } catch {
+      // ignore cleanup errors
+    }
+    window.setTimeout(() => window.location.reload(), 120);
+  };
+
   render(): ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
@@ -45,13 +59,22 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <p className="mt-2 font-mono text-xs text-[var(--agq-muted)] break-words">
             {this.state.message}
           </p>
-          <button
-            type="button"
-            onClick={this.handleReload}
-            className="mt-4 rounded-xl bg-[var(--agq-gold)] px-4 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 cursor-pointer"
-          >
-            إعادة المحاولة / Retry
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={this.handleReload}
+              className="rounded-xl bg-[var(--agq-gold)] px-4 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 cursor-pointer"
+            >
+              إعادة المحاولة / Retry
+            </button>
+            <button
+              type="button"
+              onClick={this.handleHardReload}
+              className="rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-surface)] px-4 py-2 text-xs font-semibold text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] cursor-pointer"
+            >
+              تحديث كامل / Hard Reload
+            </button>
+          </div>
         </div>
       </div>
     );

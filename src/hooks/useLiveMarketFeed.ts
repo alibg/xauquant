@@ -30,11 +30,19 @@ interface UseLiveMarketFeedResult {
 
 type VenueId = 'binance' | 'okx' | 'bybit';
 
+async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function fetchDirectBinanceTradesFallback(symbol: MarketSymbol): Promise<MarketTapeSnapshot | null> {
   try {
-    const res = await fetch('https://data-api.binance.vision/api/v3/trades?symbol=PAXGUSDT&limit=40', {
-      signal: AbortSignal.timeout(2200),
-    });
+    const res = await fetchWithTimeout('https://data-api.binance.vision/api/v3/trades?symbol=PAXGUSDT&limit=40', 2200);
     if (!res.ok) return null;
     const json = (await res.json()) as Array<{
       id?: number | string;
@@ -128,9 +136,7 @@ async function fetchDirectBinanceTradesFallback(symbol: MarketSymbol): Promise<M
 
 async function fetchDirectBinanceDepthFallback(symbol: MarketSymbol): Promise<MarketDepthSnapshot | null> {
   try {
-    const res = await fetch('https://data-api.binance.vision/api/v3/depth?symbol=PAXGUSDT&limit=50', {
-      signal: AbortSignal.timeout(2200),
-    });
+    const res = await fetchWithTimeout('https://data-api.binance.vision/api/v3/depth?symbol=PAXGUSDT&limit=50', 2200);
     if (!res.ok) return null;
     const json = (await res.json()) as { bids?: Array<[string, string]>; asks?: Array<[string, string]> };
     const bidsRaw = (json?.bids ?? [])

@@ -151,6 +151,10 @@ const candlesCache = new Map<string, CacheEntry<CandlesPayload>>();
 const quoteCache = new Map<string, CacheEntry<QuotePayload>>();
 const depthCache = new Map<string, CacheEntry<MarketDepthPayload>>();
 const tradesCache = new Map<string, CacheEntry<MarketTradesPayload>>();
+// Cloudflare Workers forbid awaiting I/O promises created in a different request handler (Error 1101).
+const ALLOW_SHARED_INFLIGHT =
+  typeof (globalThis as { WebSocketPair?: unknown }).WebSocketPair === 'undefined';
+
 const inFlightCandles = new Map<string, Promise<{ status: number; body: CandlesPayload | { error: string }; cacheSeconds: number }>>();
 const inFlightQuotes = new Map<string, Promise<{ status: number; body: QuotePayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
 const inFlightDepth = new Map<string, Promise<{ status: number; body: MarketDepthPayload | { symbol?: SymbolKey; isLive?: boolean; error: string }; cacheSeconds: number }>>();
@@ -650,8 +654,10 @@ export async function handleCandlesRequest(
     return { status: 200, body: cached.data, cacheSeconds: cached.data.isFallback ? 0 : 4 };
   }
 
-  const existingFlight = inFlightCandles.get(cacheKey);
-  if (existingFlight) return existingFlight;
+  if (ALLOW_SHARED_INFLIGHT) {
+    const existingFlight = inFlightCandles.get(cacheKey);
+    if (existingFlight) return existingFlight;
+  }
 
   const flight = (async () => {
     try {
@@ -766,11 +772,11 @@ export async function handleCandlesRequest(
       candlesCache.set(cacheKey, { expiresAt: Date.now() + 5_000, data: payload });
       return { status: 503, body: payload, cacheSeconds: 0 };
     } finally {
-      inFlightCandles.delete(cacheKey);
+      if (ALLOW_SHARED_INFLIGHT) inFlightCandles.delete(cacheKey);
     }
   })();
 
-  inFlightCandles.set(cacheKey, flight);
+  if (ALLOW_SHARED_INFLIGHT) inFlightCandles.set(cacheKey, flight);
   return flight;
 }
 
@@ -790,8 +796,10 @@ export async function handleQuoteRequest(
     return { status: 200, body: cached.data, cacheSeconds: 1 };
   }
 
-  const existingFlight = inFlightQuotes.get(symbolRaw);
-  if (existingFlight) return existingFlight;
+  if (ALLOW_SHARED_INFLIGHT) {
+    const existingFlight = inFlightQuotes.get(symbolRaw);
+    if (existingFlight) return existingFlight;
+  }
 
   const flight = (async () => {
     try {
@@ -850,10 +858,10 @@ export async function handleQuoteRequest(
         }
       }
 
-      const ttlMs = usedTwelveData ? 2_500 : 450;
+      const ttlMs = usedTwelveData ? 4_000 : 2_500;
       pruneCache(quoteCache, 16);
       quoteCache.set(symbolRaw, { expiresAt: Date.now() + ttlMs, data: payload });
-      return { status: 200, body: payload, cacheSeconds: usedTwelveData ? 2 : 0 };
+      return { status: 200, body: payload, cacheSeconds: usedTwelveData ? 4 : 2 };
     } catch {
       return {
         status: 503,
@@ -865,11 +873,11 @@ export async function handleQuoteRequest(
         cacheSeconds: 0,
       };
     } finally {
-      inFlightQuotes.delete(symbolRaw);
+      if (ALLOW_SHARED_INFLIGHT) inFlightQuotes.delete(symbolRaw);
     }
   })();
 
-  inFlightQuotes.set(symbolRaw, flight);
+  if (ALLOW_SHARED_INFLIGHT) inFlightQuotes.set(symbolRaw, flight);
   return flight;
 }
 
@@ -979,8 +987,10 @@ export async function handleDepthRequest(
     return { status: 200, body: cached.data, cacheSeconds: 2 };
   }
 
-  const existingFlight = inFlightDepth.get(symbolRaw);
-  if (existingFlight) return existingFlight;
+  if (ALLOW_SHARED_INFLIGHT) {
+    const existingFlight = inFlightDepth.get(symbolRaw);
+    if (existingFlight) return existingFlight;
+  }
 
   const tdKey = normalizeApiKey(apiKeys?.twelveDataApiKey);
 
@@ -1234,8 +1244,8 @@ export async function handleDepthRequest(
       };
 
       pruneCache(depthCache, 8);
-      depthCache.set(symbolRaw, { expiresAt: Date.now() + 1_500, data: payload });
-      return { status: 200, body: payload, cacheSeconds: 2 };
+      depthCache.set(symbolRaw, { expiresAt: Date.now() + 4_000, data: payload });
+      return { status: 200, body: payload, cacheSeconds: 4 };
     } catch {
       return {
         status: 503,
@@ -1247,11 +1257,11 @@ export async function handleDepthRequest(
         cacheSeconds: 0,
       };
     } finally {
-      inFlightDepth.delete(symbolRaw);
+      if (ALLOW_SHARED_INFLIGHT) inFlightDepth.delete(symbolRaw);
     }
   })();
 
-  inFlightDepth.set(symbolRaw, flight);
+  if (ALLOW_SHARED_INFLIGHT) inFlightDepth.set(symbolRaw, flight);
   return flight;
 }
 
@@ -1419,8 +1429,10 @@ export async function handleTradesRequest(
     return { status: 200, body: cached.data, cacheSeconds: 2 };
   }
 
-  const existingFlight = inFlightTrades.get(symbolRaw);
-  if (existingFlight) return existingFlight;
+  if (ALLOW_SHARED_INFLIGHT) {
+    const existingFlight = inFlightTrades.get(symbolRaw);
+    if (existingFlight) return existingFlight;
+  }
 
   const tdKey = normalizeApiKey(apiKeys?.twelveDataApiKey);
 
@@ -1571,8 +1583,8 @@ export async function handleTradesRequest(
       };
 
       pruneCache(tradesCache, 8);
-      tradesCache.set(symbolRaw, { expiresAt: Date.now() + 1_500, data: payload });
-      return { status: 200, body: payload, cacheSeconds: 2 };
+      tradesCache.set(symbolRaw, { expiresAt: Date.now() + 4_000, data: payload });
+      return { status: 200, body: payload, cacheSeconds: 4 };
     } catch {
       return {
         status: 503,
@@ -1584,11 +1596,11 @@ export async function handleTradesRequest(
         cacheSeconds: 0,
       };
     } finally {
-      inFlightTrades.delete(symbolRaw);
+      if (ALLOW_SHARED_INFLIGHT) inFlightTrades.delete(symbolRaw);
     }
   })();
 
-  inFlightTrades.set(symbolRaw, flight);
+  if (ALLOW_SHARED_INFLIGHT) inFlightTrades.set(symbolRaw, flight);
   return flight;
 }
 

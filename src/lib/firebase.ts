@@ -4,7 +4,8 @@ import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
 function readEnvOverride(key: string): string | undefined {
-  const value = (import.meta.env as Record<string, string | undefined>)[key];
+  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  const value = env?.[key];
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
