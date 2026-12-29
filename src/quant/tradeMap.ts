@@ -9,15 +9,16 @@ import type {
 export function getMaxHoldBars(interval: Timeframe): number {
   switch (interval) {
     case '1m':
-      return 36;
+      return 45;
     case '5m':
+      return 48;
     case '15m':
     case '1h':
-      return 48;
+      return 52;
     case '4h':
-      return 44;
+      return 48;
     case '1d':
-      return 38;
+      return 42;
   }
 }
 
@@ -189,8 +190,8 @@ export function resolveSignalOutcome(
       signal.riskAmount > 0
     ) {
       const favorable = isShort ? signal.entry - c.low : c.high - signal.entry;
-      if (favorable >= signal.riskAmount * 1.6) {
-        const beOffset = cfg.spreadCost * 0.25;
+      if (favorable >= signal.riskAmount * 0.95) {
+        const beOffset = (cfg.spreadCost + signal.entry * (cfg.commissionPct / 100)) * 1.05;
         currentStop = isShort ? signal.entry - beOffset : signal.entry + beOffset;
         breakevenActive = true;
       }

@@ -4,7 +4,7 @@ import type { EngineSettings, MarketSymbol } from '../quant/types';
 export const STORAGE_KEYS = {
   journal: 'agq_journal_v1',
   reports: 'agq_reports_v1',
-  settings: 'agq_settings_v3',
+  settings: 'agq_settings_v4',
   lang: 'agq_lang_v1',
   theme: 'agq_theme_v1',
   engineMode: 'agq_engine_mode_v1',

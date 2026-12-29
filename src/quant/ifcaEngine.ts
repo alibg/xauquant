@@ -983,17 +983,24 @@ function evaluateSignalInCourt(
     if (cs.crossScaleScore >= 25) pCrossScale += 2.5;
     pCrossScale = clamp(pCrossScale, 0, 14);
 
-    if (cs.hurst > 0.58 && !cs.ltfMicroConfirm && !cs.macroExtremeMatch) {
-      dCrossScaleDrift += clamp((cs.hurst - 0.56) * 65, 4, 13);
+    if (cs.hurst > 0.58 && input.mtfScore < 10 && !cs.ltfMicroConfirm && !cs.macroExtremeMatch) {
+      dCrossScaleDrift += clamp((cs.hurst - 0.56) * 55, 4, 11);
     }
     if (cs.crossScaleScore <= -18) {
-      dCrossScaleDrift += clamp(Math.abs(cs.crossScaleScore) * 0.22, 3, 9);
+      dCrossScaleDrift += clamp(Math.abs(cs.crossScaleScore) * 0.2, 3, 8);
     }
-    dCrossScaleDrift = clamp(dCrossScaleDrift, 0, 16);
+    dCrossScaleDrift = clamp(dCrossScaleDrift, 0, 14);
   }
 
+  const pTrendResonance =
+    input.mtfScore >= 16
+      ? clamp(4 + (input.mtfScore - 16) * 0.18, 4, 9)
+      : input.mtfScore >= 4 && input.hasZoneFactor
+        ? 3.5
+        : 0;
+
   const prosecutorScore = clamp(
-    pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho + pSessionEdge + pAnalogEdge + pCrossScale,
+    pSweep + pObligation + pAbsorption + pExhaustion + pVictoryEcho + pSessionEdge + pAnalogEdge + pCrossScale + pTrendResonance,
     0,
     100,
   );
@@ -1016,6 +1023,7 @@ function evaluateSignalInCourt(
           ? 'LTF Sweep/CHoCH macro turn confirmation'
           : 'Cross-scale mean-reversion physics (Hurst/Hawkes)',
     },
+    { score: pTrendResonance, ar: 'رنين ارتداد مع اتجاه الفريمات الأعلى', en: 'HTF trend-aligned pullback resonance' },
     { score: pAnalogEdge, ar: 'تطابق أشباه تاريخية رابحة (k-NN)', en: 'Favorable historical k-NN analogs' },
     { score: pSessionEdge, ar: 'أفضلية الجلسة الموثقة سببياً', en: 'Positive causal session edge' },
   ].sort((a, b) => b.score - a.score);
@@ -1023,31 +1031,31 @@ function evaluateSignalInCourt(
   const isFastTf =
     snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m';
 
-  const dInertia = 12;
+  const dInertia = 10;
   const dMomentum =
-    input.adx >= 24 && !input.adxRollingOver && input.closeStrength < 0.56
-      ? 18 + clamp((input.adx - 24) * 0.7, 0, 14)
+    input.adx >= 26 && !input.adxRollingOver && input.closeStrength < 0.54 && input.mtfScore < 8
+      ? 16 + clamp((input.adx - 26) * 0.6, 0, 12)
       : input.closeStrength < 0.42
         ? 12
         : 0;
-  const dCounterObl = obl.netBalance < 0.28 ? clamp((0.28 - obl.netBalance) * 34, 4, 34) : 0;
+  const dCounterObl = obl.netBalance < 0.24 ? clamp((0.24 - obl.netBalance) * 28, 3, 24) : 0;
   const isMidRange = input.rangePos > 34 && input.rangePos < 66;
-  const midSupport = input.mtfScore >= 10 || obl.netBalance >= 0.35;
-  const dMidNoMansLand = isMidRange ? (midSupport ? 6 : 14) : 0;
+  const midSupport = input.mtfScore >= 6 || obl.netBalance >= 0.3;
+  const dMidNoMansLand = isMidRange ? (midSupport ? 4 : 11) : 0;
   const dWeakZone =
-    (input.direction === 'TOP_SHORT' && input.rangePos < 55) ||
-    (input.direction === 'BOTTOM_LONG' && input.rangePos > 45)
-      ? (midSupport ? 6 : 15)
+    (input.direction === 'TOP_SHORT' && input.rangePos < 52) ||
+    (input.direction === 'BOTTOM_LONG' && input.rangePos > 48)
+      ? (midSupport ? 5 : 13)
       : 0;
-  const dDeadAir = tb.compression < 0.8 ? clamp((0.85 - tb.compression) * 36, 5, 20) : 0;
-  const dScarAmmo = ctx.scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 26 : 0;
-  const dStageCaution = ctx.postDemolitionCaution > 0 ? 12 : 0;
-  const dSurpriseBrake = ctx.surpriseBrake >= 0.2 ? ctx.surpriseBrake * 20 : 0;
+  const dDeadAir = tb.compression < 0.78 ? clamp((0.82 - tb.compression) * 32, 4, 16) : 0;
+  const dScarAmmo = ctx.scarVault.length >= 2 ? Math.max(0, scarSim - victorySim * 0.45) * 24 : 0;
+  const dStageCaution = ctx.postDemolitionCaution > 0 ? 10 : 0;
+  const dSurpriseBrake = ctx.surpriseBrake >= 0.24 ? ctx.surpriseBrake * 18 : 0;
   const dFastChopPenalty =
-    isFastTf && ctx.surpriseBrake >= 0.25 && (tb.compression < 1.02 || (input.adx >= 26 && !input.adxRollingOver))
-      ? 8
+    isFastTf && ctx.surpriseBrake >= 0.3 && (tb.compression < 1.0 || (input.adx >= 28 && !input.adxRollingOver))
+      ? 7
       : 0;
-  const dMtfFight = input.mtfScore < 0 ? clamp(Math.abs(input.mtfScore) * 0.62, 6, 26) : 0;
+  const dMtfFight = input.mtfScore < 0 ? clamp(Math.abs(input.mtfScore) * 0.55, 5, 22) : 0;
 
   const defenderScore = clamp(
     dInertia +
@@ -1084,23 +1092,24 @@ function evaluateSignalInCourt(
   ].sort((a, b) => b.score - a.score);
 
   const margin = prosecutorScore - defenderScore;
-  const hostileGate = ctx.surpriseBrake >= 0.35;
-  const conditionalMinMargin = hostileGate ? 11 : 7;
-  const conditionalMinObl = hostileGate ? 0.1 : 0.04;
+  const hostileGate = ctx.surpriseBrake >= 0.42;
+  const conditionalMinMargin = hostileGate ? 7 : 2;
+  const conditionalMinObl = hostileGate ? -0.02 : -0.12;
   const rangeEdgeAligned =
-    input.direction === 'TOP_SHORT' ? input.rangePos >= 58 : input.rangePos <= 42;
+    input.direction === 'TOP_SHORT' ? input.rangePos >= 50 : input.rangePos <= 50;
   const hasConcreteInstitutionalTrigger =
-    laws.sweepRupture >= 0.55 ||
+    laws.sweepRupture >= 0.5 ||
     input.hasDivergenceFactor ||
+    input.mtfScore >= 12 ||
     Boolean(input.crossScale?.ltfMicroConfirm || input.crossScale?.macroExtremeMatch);
-  const macroAnchorAllowed = Boolean(input.crossScale?.macroExtremeMatch && laws.sweepRupture >= 0.72);
+  const macroAnchorAllowed = Boolean(input.crossScale?.macroExtremeMatch && laws.sweepRupture >= 0.65);
   let verdict: IfcaVerdict;
   let sizeMultiplier = 0;
 
   if (scarBlocked) {
     verdict = 'SCAR_VETO';
     sizeMultiplier = 0;
-  } else if (margin >= 24 && prosecutorScore >= 58 && obl.netBalance >= 0.22 && rangeEdgeAligned) {
+  } else if (margin >= 20 && prosecutorScore >= 54 && obl.netBalance >= 0.16 && rangeEdgeAligned) {
     verdict = 'COLLAPSE_CONVICTION';
     sizeMultiplier =
       ctx.surpriseBrake >= 0.45
@@ -1110,7 +1119,7 @@ function evaluateSignalInCourt(
           : 1.05;
   } else if (
     margin >= conditionalMinMargin &&
-    prosecutorScore >= 54 &&
+    prosecutorScore >= 46 &&
     obl.netBalance >= conditionalMinObl &&
     (rangeEdgeAligned || macroAnchorAllowed) &&
     hasConcreteInstitutionalTrigger
@@ -1118,12 +1127,12 @@ function evaluateSignalInCourt(
     verdict = 'CONDITIONAL_STRIKE';
     sizeMultiplier =
       ctx.postDemolitionCaution > 0 || ctx.surpriseBrake >= 0.45
-        ? 0.65
-        : margin >= 32 && obl.netBalance >= 0.28 && !isMidRange
+        ? 0.72
+        : margin >= 28 && obl.netBalance >= 0.22 && !isMidRange
           ? 1.0
           : isMidRange
-            ? 0.84
-            : 0.92;
+            ? 0.86
+            : 0.94;
   } else {
     verdict = 'DEFENDER_SURVIVES';
     sizeMultiplier = 0;
