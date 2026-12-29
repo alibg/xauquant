@@ -618,15 +618,47 @@ export function useLiveMarketFeed({
       }
     };
 
-    const pollQuote = async () => {
+    let proxyBackoffUntil = 0;
+    let proxyBackoffLevel = 0;
+    let lastQuoteOkAt = 0;
+    let lastDepthOkAt = 0;
+    let lastTapeOkAt = 0;
+    let lastVisPollAt = 0;
+
+    const noteProxyRateLimit = () => {
+      proxyBackoffLevel = Math.min(4, proxyBackoffLevel + 1);
+      const waitMs = Math.min(120_000, 15_000 * Math.pow(2, proxyBackoffLevel - 1));
+      proxyBackoffUntil = Date.now() + waitMs;
+    };
+
+    const noteProxySuccess = () => {
+      proxyBackoffLevel = 0;
+    };
+
+    const pollQuote = async (force = false) => {
       if (!active || quoteInFlight || datasetIsFallbackRef.current) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now < proxyBackoffUntil) return;
+      const minIntervalMs = activeSockets.size > 0 ? 20_000 : 6_000;
+      if (!force && now - lastQuoteOkAt < minIntervalMs) return;
       quoteInFlight = true;
       try {
         const res = await fetch(`/api/market/quote?symbol=${encodeURIComponent(symbol)}`);
+        if (res.status === 429) {
+          noteProxyRateLimit();
+          return;
+        }
         if (!res.ok || !active) return;
+        const ct = res.headers.get('content-type') ?? '';
+        if (!ct.includes('application/json')) {
+          noteProxyRateLimit();
+          return;
+        }
         const q = (await res.json()) as { symbol: MarketSymbol; price: number; isLive: boolean; source?: string };
         if (!active || !q.isLive || !Number.isFinite(q.price) || q.symbol !== symbol) return;
+        lastQuoteOkAt = Date.now();
+        noteProxySuccess();
         recalibrateVenueBases(q.price);
         // Always update directly if no active WS stream OR if spot feed is a true XAU consensus feed
         if (activeSockets.size === 0 || !q.source?.includes('Binance')) {
@@ -639,50 +671,88 @@ export function useLiveMarketFeed({
       }
     };
 
-    const pollDepth = async () => {
+    const pollDepth = async (force = false) => {
       if (!active || depthInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (!force && now - lastDepthOkAt < 15_000) return;
       depthInFlight = true;
       try {
-        const res = await fetch(`/api/market/depth?symbol=${encodeURIComponent(symbol)}`);
-        if (res.ok && active) {
-          const d = (await res.json()) as MarketDepthSnapshot;
-          if (active && d?.isLive && Array.isArray(d.venues) && d.venues.length > 0) {
-            setDepth(d);
-            if (d.spotConsensus && Number.isFinite(d.spotConsensus)) {
-              recalibrateVenueBases(d.spotConsensus);
+        if (now >= proxyBackoffUntil) {
+          const res = await fetch(`/api/market/depth?symbol=${encodeURIComponent(symbol)}`);
+          if (res.status === 429) {
+            noteProxyRateLimit();
+          } else if (res.ok && active) {
+            const ct = res.headers.get('content-type') ?? '';
+            if (!ct.includes('application/json')) {
+              noteProxyRateLimit();
+            } else {
+              const d = (await res.json()) as MarketDepthSnapshot;
+              if (active && d?.isLive && Array.isArray(d.venues) && d.venues.length > 0) {
+                lastDepthOkAt = Date.now();
+                noteProxySuccess();
+                setDepth(d);
+                if (d.spotConsensus && Number.isFinite(d.spotConsensus)) {
+                  recalibrateVenueBases(d.spotConsensus);
+                }
+                return;
+              }
             }
-            return;
           }
         }
         const direct = await fetchDirectBinanceDepthFallback(symbol);
-        if (active && direct) setDepth(direct);
+        if (active && direct) {
+          lastDepthOkAt = Date.now();
+          setDepth(direct);
+        }
       } catch {
         const direct = await fetchDirectBinanceDepthFallback(symbol);
-        if (active && direct) setDepth(direct);
+        if (active && direct) {
+          lastDepthOkAt = Date.now();
+          setDepth(direct);
+        }
       } finally {
         depthInFlight = false;
       }
     };
 
-    const pollTape = async () => {
+    const pollTape = async (force = false) => {
       if (!active || tapeInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (!force && now - lastTapeOkAt < 15_000) return;
       tapeInFlight = true;
       try {
-        const res = await fetch(`/api/market/trades?symbol=${encodeURIComponent(symbol)}`);
-        if (res.ok && active) {
-          const tp = (await res.json()) as MarketTapeSnapshot;
-          if (active && tp?.isLive && Array.isArray(tp.trades) && tp.trades.length > 0) {
-            setTape(tp);
-            return;
+        if (now >= proxyBackoffUntil) {
+          const res = await fetch(`/api/market/trades?symbol=${encodeURIComponent(symbol)}`);
+          if (res.status === 429) {
+            noteProxyRateLimit();
+          } else if (res.ok && active) {
+            const ct = res.headers.get('content-type') ?? '';
+            if (!ct.includes('application/json')) {
+              noteProxyRateLimit();
+            } else {
+              const tp = (await res.json()) as MarketTapeSnapshot;
+              if (active && tp?.isLive && Array.isArray(tp.trades) && tp.trades.length > 0) {
+                lastTapeOkAt = Date.now();
+                noteProxySuccess();
+                setTape(tp);
+                return;
+              }
+            }
           }
         }
         const direct = await fetchDirectBinanceTradesFallback(symbol);
-        if (active && direct) setTape(direct);
+        if (active && direct) {
+          lastTapeOkAt = Date.now();
+          setTape(direct);
+        }
       } catch {
         const direct = await fetchDirectBinanceTradesFallback(symbol);
-        if (active && direct) setTape(direct);
+        if (active && direct) {
+          lastTapeOkAt = Date.now();
+          setTape(direct);
+        }
       } finally {
         tapeInFlight = false;
       }
@@ -690,9 +760,13 @@ export function useLiveMarketFeed({
 
     const onVisibility = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void pollQuote();
-        void pollDepth();
-        void pollTape();
+        const now = Date.now();
+        if (now - lastVisPollAt >= 5_000) {
+          lastVisPollAt = now;
+          void pollQuote(false);
+          void pollDepth(false);
+          void pollTape(false);
+        }
         if (!activeSockets.has('binance')) connectBinance(0);
         if (!activeSockets.has('okx')) connectOkx(0);
         if (!activeSockets.has('bybit')) connectBybit(0);
@@ -702,23 +776,27 @@ export function useLiveMarketFeed({
     connectBinance(0);
     connectOkx(0);
     connectBybit(0);
-    void pollDepth();
-    void pollTape();
-    void pollQuote();
+    // Stagger initial proxy polls slightly after chart boot so Vite + primary candles never burst together
+    const initQuoteTimer = window.setTimeout(() => void pollQuote(true), 1200);
+    const initDepthTimer = window.setTimeout(() => void pollDepth(true), 2200);
+    const initTapeTimer = window.setTimeout(() => void pollTape(true), 3200);
 
     const quoteTimer = window.setInterval(() => {
-      void pollQuote();
-    }, 950);
+      void pollQuote(false);
+    }, 6_000);
     const depthTimer = window.setInterval(() => {
-      void pollDepth();
-    }, 2200);
+      void pollDepth(false);
+    }, 15_000);
     const tapeTimer = window.setInterval(() => {
-      void pollTape();
-    }, 2200);
+      void pollTape(false);
+    }, 15_000);
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       active = false;
+      window.clearTimeout(initQuoteTimer);
+      window.clearTimeout(initDepthTimer);
+      window.clearTimeout(initTapeTimer);
       if (flushTimerRef.current !== null) {
         window.clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;

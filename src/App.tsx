@@ -427,8 +427,8 @@ export default function App() {
       const htfList = getHigherTimeframes(iv);
       const crossList = getCrossScaleFetchTimeframes(iv);
       const htfLimit = Math.min(480, Math.max(320, Math.ceil(limit * 0.6)));
-      const freshPrimaryMs = iv === '1m' ? 12_000 : iv === '5m' ? 18_000 : 28_000;
-      const freshHtfMs = 45_000;
+      const freshPrimaryMs = iv === '1m' ? 20_000 : iv === '5m' ? 30_000 : 60_000;
+      const freshHtfMs = 180_000;
       const now = Date.now();
 
       const applyHtfFromCacheOrFetch = (
@@ -519,6 +519,21 @@ export default function App() {
             fetchedAt: new Date().toISOString(),
             connectionStatus: 'LIVE_UNAVAILABLE',
             warning: `DATA UNAVAILABLE (HTTP ${primaryRes.status})`,
+          };
+        } else if (!(primaryRes.headers.get('content-type') ?? '').includes('application/json')) {
+          data = {
+            symbol: sym,
+            interval: iv,
+            candles: [],
+            source: 'DATA UNAVAILABLE',
+            spotPrice: null,
+            basisCalibrated: false,
+            isLive: false,
+            isFallback: true,
+            change24hPct: 0,
+            fetchedAt: new Date().toISOString(),
+            connectionStatus: 'LIVE_UNAVAILABLE',
+            warning: 'Proxy rate limit reached — switching to direct live feed',
           };
         } else {
           data = (await primaryRes.json()) as MarketDataset;
@@ -962,24 +977,45 @@ export default function App() {
       const nowRadar = Date.now();
       const targetPairs = RADAR_PAIRS.filter((p) => p.symbol === symbol);
       const scanFrames = TIMEFRAMES.filter((iv) => iv !== '1m');
-      await Promise.allSettled(
-        scanFrames.map(async (iv) => {
-          const cached = clientHtfCacheRef.current.get(`${symbol}:${iv}`);
-          if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
-            htfBySymbol[symbol][iv] = cached.candles;
-            return;
-          }
-          const res = await fetch(`/api/market/candles?symbol=${symbol}&interval=${iv}&limit=320`);
-          if (!res.ok) return;
-          const data = (await res.json()) as MarketDataset;
-          if (data.candles?.length) {
-            htfBySymbol[symbol][iv] = data.candles;
-            if (!data.isFallback) {
-              clientHtfCacheRef.current.set(`${symbol}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
+      let rateLimited = false;
+      const staleFrames = scanFrames.filter((iv) => {
+        const cached = clientHtfCacheRef.current.get(`${symbol}:${iv}`);
+        if (cached && nowRadar - cached.cachedAt < 180_000 && cached.candles.length >= 120) {
+          htfBySymbol[symbol][iv] = cached.candles;
+          return false;
+        }
+        return true;
+      });
+      // Fetch stale frames in gentle sequential pairs to avoid triggering preview proxy rate limits
+      for (let i = 0; i < staleFrames.length && !rateLimited; i += 2) {
+        const chunk = staleFrames.slice(i, i + 2);
+        await Promise.allSettled(
+          chunk.map(async (iv) => {
+            if (rateLimited) return;
+            const res = await fetch(`/api/market/candles?symbol=${symbol}&interval=${iv}&limit=320`);
+            if (res.status === 429) {
+              rateLimited = true;
+              return;
             }
-          }
-        }),
-      );
+            if (!res.ok) return;
+            const ct = res.headers.get('content-type') ?? '';
+            if (!ct.includes('application/json')) {
+              rateLimited = true;
+              return;
+            }
+            const data = (await res.json()) as MarketDataset;
+            if (data.candles?.length) {
+              htfBySymbol[symbol][iv] = data.candles;
+              if (!data.isFallback) {
+                clientHtfCacheRef.current.set(`${symbol}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
+              }
+            }
+          }),
+        );
+        if (i + 2 < staleFrames.length && !rateLimited) {
+          await new Promise((r) => window.setTimeout(r, 150));
+        }
+      }
 
       const results = await Promise.allSettled(
         targetPairs.map(async ({ symbol: sym, interval: iv }) => {
@@ -991,16 +1027,22 @@ export default function App() {
 
           if (!candles || candles.length < 120) {
             const cachedLocal = clientHtfCacheRef.current.get(`${sym}:${iv}`);
-            if (cachedLocal && nowRadar - cachedLocal.cachedAt < 45_000 && cachedLocal.candles.length >= 120) {
+            if (cachedLocal && nowRadar - cachedLocal.cachedAt < 180_000 && cachedLocal.candles.length >= 120) {
               candles = cachedLocal.candles;
-            } else {
+            } else if (!rateLimited) {
               const res = await fetch(`/api/market/candles?symbol=${sym}&interval=${iv}&limit=480`);
+              if (res.status === 429 || !(res.headers.get('content-type') ?? '').includes('application/json')) {
+                rateLimited = true;
+                throw new Error('Rate limited');
+              }
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
               const data = (await res.json()) as MarketDataset;
               candles = data.candles;
               spotPrice = data.spotPrice;
               source = data.source;
               isLive = data.isLive;
+            } else {
+              throw new Error('Rate limited');
             }
           }
 
@@ -1096,18 +1138,22 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void runRadarScan();
-    }, 650);
+    }, 4_500);
     return () => window.clearTimeout(timer);
   }, [runRadarScan]);
 
-  // Silent 60s auto-sync of closed bars + multi-TF radar when terminal is active & visible
+  // Gentle auto-sync (WS handles live ticks & bar rollover continuously without hitting the proxy)
   useEffect(() => {
     if (tab !== 'terminal') return;
+    let tickCount = 0;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      tickCount += 1;
       void fetchMarketData(symbol, interval, lookbackBars, false);
-      void runRadarScan();
-    }, 60_000);
+      if (tickCount % 2 === 0) {
+        void runRadarScan();
+      }
+    }, 90_000);
     return () => window.clearInterval(timer);
   }, [tab, symbol, interval, lookbackBars, fetchMarketData, runRadarScan]);
 
