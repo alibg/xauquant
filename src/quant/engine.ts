@@ -357,6 +357,24 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         strongTopMin: 68,
         strongBotMax: 32,
       };
+    case '30m':
+      return {
+        dealingLookback: 80,
+        majorLookback: 230,
+        maxHoldBars: getMaxHoldBars('30m'),
+        cooldownBars: 6,
+        stopCooldownBars: 8,
+        maxFrictionR: 0.21,
+        minAdx: 11,
+        atrPctMin: 12,
+        minBodyAtr: 0.12,
+        atrMinMult: 1.6,
+        minStretchZ: 0.52,
+        rangeTopMin: 60,
+        rangeBotMax: 40,
+        strongTopMin: 68,
+        strongBotMax: 32,
+      };
     case '1h':
       return {
         dealingLookback: 80,
@@ -406,6 +424,24 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         minBodyAtr: 0.1,
         atrMinMult: 1.5,
         minStretchZ: 0.4,
+        rangeTopMin: 60,
+        rangeBotMax: 40,
+        strongTopMin: 68,
+        strongBotMax: 32,
+      };
+    case '1w':
+      return {
+        dealingLookback: 70,
+        majorLookback: 180,
+        maxHoldBars: getMaxHoldBars('1w'),
+        cooldownBars: 4,
+        stopCooldownBars: 6,
+        maxFrictionR: 0.14,
+        minAdx: 10,
+        atrPctMin: 5,
+        minBodyAtr: 0.1,
+        atrMinMult: 1.45,
+        minStretchZ: 0.35,
         rangeTopMin: 60,
         rangeBotMax: 40,
         strongTopMin: 68,

@@ -17,6 +17,7 @@ import {
   updateCloudJournalEntry,
 } from './services/journalStore';
 import { runAnalysisAndBacktest } from './quant/engine';
+import { evaluateDataQuality, type DataQualityReport } from './quant/dataQuality';
 import {
   buildAutoJournalCandidates,
   isAutoJournalId,
@@ -24,6 +25,9 @@ import {
 } from './quant/autoJournal';
 import { playSniperTone } from './quant/format';
 import { annotateSnapshotWithIfca, evaluateIfcaBundle } from './quant/ifcaEngine';
+import { buildMarketPathProjection } from './quant/marketPath';
+import { computeQuantitativeScore } from './quant/scoringEngine';
+import { appendAuditEvents, loadAuditLog, saveAuditLog, type ImmutableSignalLogEntry } from './quant/signalAudit';
 import { getSniperWindowBars } from './quant/sniper';
 import {
   buildMTFContext,
@@ -33,6 +37,7 @@ import {
 } from './quant/mtf';
 import { resolveSignalOutcome } from './quant/tradeMap';
 import { evaluateUnifiedBrain } from './quant/unifiedBrain';
+import { readArchivedSeries, upsertArchivedSeries } from './services/historicalArchive';
 import type {
   ActiveTab,
   BacktestTrade,
@@ -492,18 +497,64 @@ export default function App() {
           ),
         ]);
 
-        if (!primaryRes.ok) throw new Error(`HTTP ${primaryRes.status}`);
-        let data = (await primaryRes.json()) as MarketDataset;
+        let data: MarketDataset;
+        if (!primaryRes.ok) {
+          // Parse truthful 503 DATA UNAVAILABLE payload if server returned JSON
+          let fallbackJson: MarketDataset | null = null;
+          try {
+            fallbackJson = (await primaryRes.json()) as MarketDataset;
+          } catch {
+            fallbackJson = null;
+          }
+          data = fallbackJson ?? {
+            symbol: sym,
+            interval: iv,
+            candles: [],
+            source: 'DATA UNAVAILABLE',
+            spotPrice: null,
+            basisCalibrated: false,
+            isLive: false,
+            isFallback: true,
+            change24hPct: 0,
+            fetchedAt: new Date().toISOString(),
+            connectionStatus: 'LIVE_UNAVAILABLE',
+            warning: `DATA UNAVAILABLE (HTTP ${primaryRes.status})`,
+          };
+        } else {
+          data = (await primaryRes.json()) as MarketDataset;
+        }
         if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
 
-        // Recover real live candles directly from CORS-enabled public hosts if server hit rate limits
-        if (data.isFallback) {
+        // Recover real live candles directly from CORS-enabled public hosts if server hit rate limits (XAUUSD only)
+        if (data.isFallback || data.candles.length === 0) {
           const directLive = await fetchBrowserLiveDataset(sym, iv, limit, controller.signal);
           if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
-          if (directLive) data = directLive;
+          if (directLive) {
+            data = directLive;
+          } else {
+            // Fall back honestly to locally archived historical candles if available — NEVER fabricate prices
+            const archived = await readArchivedSeries(sym, iv);
+            if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
+            if (archived && archived.candles.length >= 20) {
+              data = {
+                symbol: sym,
+                interval: iv,
+                candles: archived.candles,
+                source: `Archive (${archived.source})`,
+                spotPrice: archived.candles[archived.candles.length - 1].close,
+                basisCalibrated: false,
+                isLive: false,
+                isFallback: true,
+                change24hPct: 0,
+                fetchedAt: archived.updatedAt,
+                connectionStatus: 'HISTORICAL_ONLY',
+                warning: `HISTORICAL ONLY — Live feed unreachable. Showing archived candles last updated ${archived.updatedAt.slice(0, 16).replace('T', ' ')}Z.`,
+              };
+            }
+          }
         }
 
-        if (!data.isFallback) {
+        if (!data.isFallback && data.candles.length >= 20) {
           clientMarketCacheRef.current.set(primaryKey, { dataset: data, cachedAt: Date.now() });
           if (clientMarketCacheRef.current.size > 24) {
             const oldest = clientMarketCacheRef.current.keys().next().value;
@@ -512,6 +563,14 @@ export default function App() {
           if (data.candles.length >= 120) {
             clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
           }
+          // Incrementally archive verified live candles into IndexedDB
+          void upsertArchivedSeries({
+            symbol: sym,
+            interval: iv,
+            incoming: data.candles,
+            source: data.source,
+            fetchedAt: data.fetchedAt,
+          });
         }
 
         setDatasetIsFallback(Boolean(data.isFallback));
@@ -519,8 +578,26 @@ export default function App() {
         applyHtfFromCacheOrFetch(data, htfResponses);
       } catch (err) {
         if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
-        if (!hasInstantCache) {
-          setErrorMsg(err instanceof Error ? err.message : 'Network error');
+        const archived = await readArchivedSeries(sym, iv);
+        if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
+        if (archived && archived.candles.length >= 20) {
+          setDatasetIsFallback(true);
+          setDataset({
+            symbol: sym,
+            interval: iv,
+            candles: archived.candles,
+            source: `Archive (${archived.source})`,
+            spotPrice: archived.candles[archived.candles.length - 1].close,
+            basisCalibrated: false,
+            isLive: false,
+            isFallback: true,
+            change24hPct: 0,
+            fetchedAt: archived.updatedAt,
+            connectionStatus: 'HISTORICAL_ONLY',
+            warning: `HISTORICAL ONLY — Network unavailable. Showing archived candles from ${archived.updatedAt.slice(0, 16).replace('T', ' ')}Z.`,
+          });
+        } else if (!hasInstantCache) {
+          setErrorMsg(err instanceof Error ? err.message : 'DATA UNAVAILABLE');
         }
       } finally {
         if (showSpinner && seq === fetchSeqRef.current) setLoading(false);
@@ -611,6 +688,25 @@ export default function App() {
     return chartDisplaySnapshot.sniper ?? null;
   }, [chartDisplaySnapshot]);
 
+  const dataQuality = useMemo<DataQualityReport | null>(() => {
+    if (!dataset) return null;
+    const report = evaluateDataQuality({
+      candles: dataset.candles,
+      interval: dataset.interval,
+      source: dataset.source,
+      fetchedAt: dataset.fetchedAt,
+      isLive: dataset.isLive,
+      isFallback: dataset.isFallback,
+    });
+    return dataset.connectionStatus === 'HISTORICAL_ONLY'
+      ? { ...report, status: 'HISTORICAL_ONLY', isLive: false }
+      : report;
+  }, [dataset]);
+
+  const marketPath = useMemo(() => buildMarketPathProjection(chartDisplaySnapshot), [chartDisplaySnapshot]);
+
+  const auditLogRef = useRef<ImmutableSignalLogEntry[] | null>(null);
+
   // Scope the floating radar HUD strictly to freshly discovered active signals on the current symbol & timeframe
   const activeTimeframeRadarItems = useMemo<RadarOpportunity[]>(() => {
     if (!chartDisplaySnapshot || freshSignals.length === 0) return [];
@@ -637,6 +733,20 @@ export default function App() {
           : distanceAtr <= 1.25
             ? 'APPROACHING_ZONE'
             : 'WATCH';
+      const scored = computeQuantitativeScore(sig, {
+        volumeAvailable: dataQuality?.volumeAvailable,
+        isInvalidated: false,
+      });
+      const radarStatus: RadarOpportunity['radarStatus'] =
+        status === 'ACTIVE_LOCK'
+          ? 'ACTIVE'
+          : scored.reversalStage === 'CONFIRMED'
+            ? 'CONFIRMED'
+            : scored.reversalStage === 'DEVELOPING'
+              ? 'DEVELOPING'
+              : 'WATCHING';
+      const activeEvidence = sig.factors.filter((f) => f.active);
+
       return {
         id: `tf-${symbol}-${interval}-${sig.id}`,
         symbol,
@@ -650,8 +760,12 @@ export default function App() {
         distanceAtr: Number(distanceAtr.toFixed(2)),
         entry: sig.entry,
         stopLoss: sig.stopLoss,
+        tp1: sig.tp1,
         tp2: sig.tp2,
+        tp3: sig.tp3,
+        rr1: sig.rr1,
         rr2: sig.rr2,
+        rr3: sig.rr3,
         status,
         signalTime: sig.time,
         regime: chartDisplaySnapshot.markov.currentRegime,
@@ -660,9 +774,49 @@ export default function App() {
         ifcaVerdict: sig.ifca?.verdict,
         ifcaMargin: sig.ifca?.margin,
         ifcaSizeMultiplier: sig.ifca?.sizeMultiplier,
+        score: scored.totalScore,
+        scoreTier: scored.tier,
+        scoreTierAr: scored.tierLabelAr,
+        scoreTierEn: scored.tierLabelEn,
+        reversalStage: scored.reversalStage,
+        reversalLabelAr: scored.reversalLabelAr,
+        reversalLabelEn: scored.reversalLabelEn,
+        invalidation: sig.stopLoss,
+        radarStatus,
+        evidenceAr: activeEvidence.map((f) => f.detailAr),
+        evidenceEn: activeEvidence.map((f) => f.detailEn),
       };
     });
-  }, [chartDisplaySnapshot, freshSignals, symbol, interval, dataset, livePriceOverride]);
+  }, [chartDisplaySnapshot, freshSignals, symbol, interval, dataset, livePriceOverride, dataQuality]);
+
+  // Append-only immutable signal audit log (separating PROVISIONAL vs CONFIRMED events)
+  useEffect(() => {
+    if (activeTimeframeRadarItems.length === 0) return;
+    if (auditLogRef.current === null) {
+      auditLogRef.current = loadAuditLog();
+    }
+    const events = activeTimeframeRadarItems.map((item) => ({
+      signalId: item.id,
+      signalTime: item.signalTime,
+      symbol: item.symbol,
+      interval: item.interval,
+      direction: item.direction,
+      certainty: (item.reversalStage === 'CONFIRMED' ? 'CONFIRMED' : 'PROVISIONAL') as 'CONFIRMED' | 'PROVISIONAL',
+      status: item.radarStatus ?? 'WATCHING',
+      entry: item.entry,
+      stopLoss: item.stopLoss,
+      tp1: item.tp1 ?? item.tp2,
+      tp2: item.tp2,
+      tp3: item.tp3 ?? item.tp2,
+      score: item.score ?? Math.round(item.posterior),
+      note: item.reversalLabelEn ?? item.patternLabelEn,
+    }));
+    const nextLog = appendAuditEvents(auditLogRef.current, events);
+    if (nextLog.length !== auditLogRef.current.length) {
+      auditLogRef.current = nextLog;
+      saveAuditLog(nextLog);
+    }
+  }, [activeTimeframeRadarItems]);
 
   // Automatic Extraction & Firebase Persistence Loop (feeds Vault C, Bayesian, Causal Gate & Adaptive Sizing)
   useEffect(() => {
@@ -793,6 +947,13 @@ export default function App() {
     [],
   );
 
+  const handleChangeSymbol = useCallback((nextSym: MarketSymbol) => {
+    setSymbol(nextSym);
+    setSelectedSignalId(null);
+    setFocusSignalTime(null);
+    resetLiveTick();
+  }, [resetLiveTick]);
+
   const handleChangeInterval = useCallback((nextIv: Timeframe) => {
     setInterval(nextIv);
     setSelectedSignalId(null);
@@ -804,11 +965,12 @@ export default function App() {
     try {
       const htfBySymbol: Record<MarketSymbol, Partial<Record<Timeframe, Candle[]>>> = {
         XAUUSD: {},
+        XAGUSD: {},
       };
       const nowRadar = Date.now();
       await Promise.allSettled(
-        (['XAUUSD'] as const).flatMap((sym) =>
-          (['5m', '15m', '1h', '4h', '1d'] as const).map(async (iv) => {
+        (['XAUUSD', 'XAGUSD'] as const).flatMap((sym) =>
+          (['5m', '15m', '30m', '1h', '4h', '1d', '1w'] as const).map(async (iv) => {
             const cached = clientHtfCacheRef.current.get(`${sym}:${iv}`);
             if (cached && nowRadar - cached.cachedAt < 45_000 && cached.candles.length >= 120) {
               htfBySymbol[sym][iv] = cached.candles;
@@ -1226,6 +1388,7 @@ export default function App() {
           tab={tab}
           onChangeTab={setTab}
           symbol={symbol}
+          onChangeSymbol={handleChangeSymbol}
           interval={interval}
           onChangeInterval={handleChangeInterval}
           livePrice={livePrice}
@@ -1298,6 +1461,8 @@ export default function App() {
                         onToggleEngineMode={handleToggleEngineMode}
                         ifcaCounts={ifcaCounts}
                         onToggleOverlay={toggleOverlay}
+                        dataQuality={dataQuality}
+                        marketPath={marketPath}
                       />
                     </ErrorBoundary>
                   )}
@@ -1314,8 +1479,9 @@ export default function App() {
                     </button>
                   )}
 
-                  {/* Circular Rotating Intelligence Radar HUD + Floating Trade Message Box (active timeframe only) */}
+                  {/* Circular Rotating Intelligence Radar HUD + Floating Trade Message Box (active symbol & timeframe only) */}
                   <ChartRadarOverlay
+                    activeSymbol={symbol}
                     activeInterval={interval}
                     opportunities={activeTimeframeRadarItems}
                     sniper={activeTimeframeSniper}

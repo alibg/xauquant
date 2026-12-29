@@ -16,7 +16,9 @@ import {
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
+import type { DataQualityReport } from '../quant/dataQuality';
 import { formatPrice, formatTimestamp } from '../quant/format';
+import type { MarketPathProjection } from '../quant/marketPath';
 import {
   buildSignalOutcomeMap,
   type ResolvedTradeOutcome,
@@ -70,6 +72,8 @@ interface TradingChartProps {
   ifcaCounts?: { approved: number; total: number } | null;
   onToggleOverlay?: (key: keyof ChartOverlays) => void;
   onChartReadyToggle?: () => void;
+  dataQuality?: DataQualityReport | null;
+  marketPath?: MarketPathProjection | null;
 }
 
 function formatShortTradeDate(unixSeconds: number): string {
@@ -348,6 +352,8 @@ export const TradingChart = memo(function TradingChart({
   onToggleEngineMode,
   ifcaCounts = null,
   onToggleOverlay,
+  dataQuality = null,
+  marketPath = null,
 }: TradingChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -379,6 +385,9 @@ export const TradingChart = memo(function TradingChart({
   const settingsRef = useRef<Partial<EngineSettings> | undefined>(settings);
   const livePriceRef = useRef<number | null>(livePrice);
   const engineModeRef = useRef<EngineMode>(engineMode);
+  const dataQualityRef = useRef<DataQualityReport | null>(dataQuality);
+  const marketPathRef = useRef<MarketPathProjection | null>(marketPath);
+  const showMarketPathRef = useRef<boolean>(true);
   const lastSymbolIntervalRef = useRef<string>('');
   const signalHitboxesRef = useRef<SignalHitbox[]>([]);
   const annotationHitboxesRef = useRef<AnnotationHitbox[]>([]);
@@ -398,6 +407,8 @@ export const TradingChart = memo(function TradingChart({
   const lastDataEmaRef = useRef<boolean>(overlays.ema);
   const lastDataThemeRef = useRef<'light' | 'dark'>(theme);
 
+  const [showMarketPath, setShowMarketPath] = useState<boolean>(true);
+
   snapshotRef.current = snapshot;
   liveTickRef.current = liveTick;
   selectedRef.current = selectedSignal;
@@ -410,6 +421,9 @@ export const TradingChart = memo(function TradingChart({
   settingsRef.current = settings;
   livePriceRef.current = livePrice;
   engineModeRef.current = engineMode;
+  dataQualityRef.current = dataQuality;
+  marketPathRef.current = marketPath;
+  showMarketPathRef.current = showMarketPath;
   onSelectSignalRef.current = onSelectSignal;
 
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -2290,8 +2304,11 @@ export const TradingChart = memo(function TradingChart({
     const snap = snapshotRef.current;
     const container = containerRef.current;
     const sniper = snap?.sniper ?? null;
+    const mp = showMarketPathRef.current ? marketPathRef.current : null;
+    const hasSniperToDraw = Boolean(overlaysRef.current.sniper && sniper && snap && snap.candles.length > 0);
+    const hasPathToDraw = Boolean(mp && snap && snap.candles.length >= 30);
 
-    if (!canvas || !chart || !series || !snap || !container || !overlaysRef.current.sniper || !sniper || snap.candles.length === 0) {
+    if (!canvas || !chart || !series || !snap || !container || (!hasSniperToDraw && !hasPathToDraw)) {
       sniperHitboxesRef.current = [];
       if (canvas) {
         const c = canvas.getContext('2d');
@@ -2336,6 +2353,122 @@ export const TradingChart = memo(function TradingChart({
       }
       return timeScale.logicalToCoordinate(idx as unknown as Parameters<typeof timeScale.logicalToCoordinate>[0]);
     };
+
+    const drawMarketPathLayer = (ctx2: CanvasRenderingContext2D) => {
+      if (!mp) return;
+      const anchorXRaw = barToX(mp.anchorBarIndex, mp.anchorTime);
+      const anchorYRaw = series.priceToCoordinate(mp.currentPrice);
+      if (anchorXRaw === null || anchorYRaw === null) return;
+      const anchorX = Number(anchorXRaw);
+      const anchorY = Number(anchorYRaw);
+      const rightSpace = plotRight - anchorX;
+      if (rightSpace < 24) return;
+      const maxSpanX = Math.min(130, Math.max(46, rightSpace - 10));
+
+      const mapPts = (pts: typeof mp.bullishPath) =>
+        pts
+          .map((p) => {
+            const py = series.priceToCoordinate(p.price);
+            if (py === null) return null;
+            return {
+              x: Math.min(plotRight - 4, anchorX + (p.barOffset / 18) * maxSpanX),
+              y: Math.max(plotTop + 14, Math.min(plotBottom - 14, Number(py))),
+              label: p.label,
+              price: p.price,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const bullPts = mapPts(mp.bullishPath);
+      const bearPts = mapPts(mp.bearishPath);
+
+      const strokeScenario = (pts: typeof bullPts, color: string, fillSoft: string, tag: string) => {
+        if (pts.length < 2) return;
+        ctx2.save();
+        ctx2.setLineDash([4, 3.5]);
+        ctx2.lineWidth = 1.45;
+        ctx2.strokeStyle = color;
+        ctx2.globalAlpha = 0.72;
+        ctx2.beginPath();
+        ctx2.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          ctx2.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx2.stroke();
+        ctx2.setLineDash([]);
+
+        // Waypoint nodes
+        ctx2.fillStyle = color;
+        for (let i = 1; i < pts.length; i++) {
+          ctx2.beginPath();
+          ctx2.arc(pts[i].x, pts[i].y, i === pts.length - 1 ? 3 : 2, 0, Math.PI * 2);
+          ctx2.fill();
+        }
+
+        // Terminal analytical scenario badge (non-guaranteed)
+        const end = pts[pts.length - 1];
+        const lbl = `${tag}?`;
+        ctx2.font = '700 8px "IBM Plex Mono", sans-serif';
+        const lw = ctx2.measureText(lbl).width + 8;
+        const bx = Math.min(plotRight - lw - 2, end.x - lw / 2);
+        const by = end.y < anchorY ? end.y - 16 : end.y + 5;
+        ctx2.globalAlpha = 0.9;
+        ctx2.fillStyle = fillSoft;
+        ctx2.strokeStyle = color;
+        ctx2.lineWidth = 0.8;
+        drawRoundRect(ctx2, bx, by, lw, 12, 3);
+        ctx2.fill();
+        ctx2.stroke();
+        ctx2.fillStyle = color;
+        ctx2.fillText(lbl, bx + 4, by + 8.5);
+        ctx2.restore();
+      };
+
+      strokeScenario(
+        bullPts,
+        bullColor,
+        isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 143, 100, 0.12)',
+        isAr ? 'صعود' : 'BULL',
+      );
+      strokeScenario(
+        bearPts,
+        bearColor,
+        isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(201, 50, 50, 0.12)',
+        isAr ? 'هبوط' : 'BEAR',
+      );
+
+      // Anchor dot + invalidation ticks
+      ctx2.save();
+      ctx2.fillStyle = goldColor;
+      ctx2.beginPath();
+      ctx2.arc(anchorX, anchorY, 2.5, 0, Math.PI * 2);
+      ctx2.fill();
+
+      const drawInvTick = (price: number, color: string) => {
+        const iy = series.priceToCoordinate(price);
+        if (iy === null) return;
+        const yNum = Number(iy);
+        if (yNum < plotTop || yNum > plotBottom) return;
+        ctx2.strokeStyle = color;
+        ctx2.setLineDash([2, 2]);
+        ctx2.lineWidth = 0.9;
+        ctx2.globalAlpha = 0.5;
+        ctx2.beginPath();
+        ctx2.moveTo(anchorX, yNum);
+        ctx2.lineTo(Math.min(plotRight - 4, anchorX + 34), yNum);
+        ctx2.stroke();
+        ctx2.setLineDash([]);
+      };
+      drawInvTick(mp.bullishInvalidation, bullColor);
+      drawInvTick(mp.bearishInvalidation, bearColor);
+      ctx2.restore();
+    };
+
+    if (!hasSniperToDraw || !sniper) {
+      sniperHitboxesRef.current = [];
+      drawMarketPathLayer(ctx);
+      return;
+    }
 
     const startXRaw = barToX(sniper.startBarIndex);
     const endXRaw = barToX(sniper.endBarIndex);
@@ -2667,6 +2800,7 @@ export const TradingChart = memo(function TradingChart({
 
     sniperHitboxesRef.current = nextSniperHitboxes;
     ctx.restore();
+    drawMarketPathLayer(ctx);
   };
   drawSniperLayerRef.current = drawSniperOverlay;
 
@@ -3258,6 +3392,10 @@ export const TradingChart = memo(function TradingChart({
     scheduleOverlayDraw();
   }, [inspectedSignalId]);
 
+  useEffect(() => {
+    drawSniperLayerRef.current(performance.now(), true);
+  }, [marketPath, showMarketPath]);
+
   const hitTestLocal = (mx: number, my: number) => {
     const snBoxes = sniperHitboxesRef.current;
     for (let i = snBoxes.length - 1; i >= 0; i--) {
@@ -3373,6 +3511,19 @@ export const TradingChart = memo(function TradingChart({
           ref={sniperCanvasRef}
           className="pointer-events-none absolute inset-0 z-[11] h-full w-full will-change-transform transform-gpu"
         />
+
+        {(!snapshot || snapshot.candles.length === 0) && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[var(--agq-chart)]/92 px-6 text-center backdrop-blur-sm">
+            <span className="rounded-md border border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] px-2.5 py-1 font-mono text-[11px] font-bold tracking-wider text-[var(--agq-bear)]">
+              DATA UNAVAILABLE
+            </span>
+            <p className="max-w-xs text-[11.5px] leading-relaxed text-[var(--agq-muted)]">
+              {lang === 'ar'
+                ? 'تعذّر الوصول إلى بث البيانات الحقيقية لهذه الأداة حالياً. لا يتم عرض أو تصنيع أي أسعار وهمية.'
+                : 'Live market feeds are currently unreachable for this instrument. No simulated prices are displayed.'}
+            </p>
+          </div>
+        )}
 
         {inspectedSignal && snapshot && (
           <SignalInsightCard
@@ -3495,14 +3646,71 @@ export const TradingChart = memo(function TradingChart({
                   )}
                 </button>
               )}
+              {dataQuality && (() => {
+                const st = dataQuality.status;
+                const badgeCls =
+                  st === 'CONNECTED'
+                    ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
+                    : st === 'DELAYED'
+                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                      : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]';
+                const label =
+                  st === 'CONNECTED'
+                    ? 'LIVE'
+                    : st === 'DELAYED'
+                      ? 'DELAYED'
+                      : st === 'HISTORICAL_ONLY'
+                        ? 'HIST'
+                        : 'NO DATA';
+                const lastUpd = dataQuality.fetchedAt ? dataQuality.fetchedAt.slice(11, 16) : '';
+                return (
+                  <span
+                    title={
+                      lang === 'ar'
+                        ? `مصدر: ${dataQuality.source} · جودة: ${dataQuality.qualityScore}%`
+                        : `Source: ${dataQuality.source} · Quality: ${dataQuality.qualityScore}%`
+                    }
+                    className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${badgeCls}`}
+                  >
+                    <span>{label}</span>
+                    <span className="opacity-80">{dataQuality.qualityScore}%</span>
+                    {lastUpd && <span className="hidden md:inline opacity-65">{lastUpd}Z</span>}
+                  </span>
+                );
+              })()}
+              {marketPath && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMarketPath((v) => {
+                      const next = !v;
+                      showMarketPathRef.current = next;
+                      requestAnimationFrame(() => drawSniperLayerRef.current(performance.now(), true));
+                      return next;
+                    });
+                  }}
+                  title={
+                    lang === 'ar'
+                      ? marketPath.assumptionsAr
+                      : marketPath.assumptionsEn
+                  }
+                  className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                    showMarketPath
+                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                      : 'border-[var(--agq-border)] bg-[var(--agq-card)]/80 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                  }`}
+                >
+                  <span>{lang === 'ar' ? 'مسار؟' : 'PATH?'}</span>
+                </button>
+              )}
               {onToggleOverlay && (
                 <button
                   type="button"
                   onClick={() => onToggleOverlay('sniper')}
                   title={
                     lang === 'ar'
-                      ? `إظهار/إخفاء أيقونة القنص المتحركة على آخر ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' ? 60 : 30)} شمعة`
-                      : `Toggle live Sniper reticle scanning the trailing ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' ? 60 : 30)} candles`
+                      ? `إظهار/إخفاء أيقونة القنص المتحركة على آخر ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)} شمعة`
+                      : `Toggle live Sniper reticle scanning the trailing ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)} candles`
                   }
                   className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
                     overlays.sniper
@@ -3513,7 +3721,7 @@ export const TradingChart = memo(function TradingChart({
                   <Crosshair className="h-3 w-3" />
                   <span>
                     {lang === 'ar' ? 'قنص' : 'SNP'}{' '}
-                    {snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' ? 60 : 30)}
+                    {snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)}
                   </span>
                 </button>
               )}

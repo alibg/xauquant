@@ -1,12 +1,12 @@
 import type { BacktestTrade, EngineSettings, MarketSymbol } from './types';
 
-export function getDefaultSettings(_symbol: MarketSymbol = 'XAUUSD'): EngineSettings {
+export function getDefaultSettings(symbol: MarketSymbol = 'XAUUSD'): EngineSettings {
   return {
     pivotLeft: 4,
     pivotRight: 3,
     minPosterior: 50,
     atrStopBuffer: 1.0,
-    spreadCost: 0.22,
+    spreadCost: symbol === 'XAGUSD' ? 0.03 : 0.22,
     commissionPct: 0.008,
     riskPerTradePct: 1.0,
     accountBalance: 10000,
@@ -17,11 +17,12 @@ export function getDefaultSettings(_symbol: MarketSymbol = 'XAUUSD'): EngineSett
   };
 }
 
-export function formatPrice(price: number | null | undefined, _symbol: MarketSymbol = 'XAUUSD'): string {
+export function formatPrice(price: number | null | undefined, symbol: MarketSymbol = 'XAUUSD'): string {
   if (price === null || price === undefined || !Number.isFinite(price)) return '—';
+  const decimals = symbol === 'XAGUSD' && Math.abs(price) < 500 ? 3 : 2;
   return price.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
 }
 
@@ -33,7 +34,7 @@ export function formatUsd(val: number): string {
 export function formatTimestamp(unixSeconds: number, interval: string, lang: 'ar' | 'en'): string {
   const d = new Date(unixSeconds * 1000);
   const locale = lang === 'ar' ? 'ar-u-nu-latn' : 'en-GB';
-  if (interval === '1d') {
+  if (interval === '1d' || interval === '1w') {
     return d.toLocaleDateString(locale, { month: 'short', day: '2-digit', year: '2-digit' });
   }
   return d.toLocaleString(locale, {

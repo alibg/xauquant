@@ -1,5 +1,8 @@
-export type MarketSymbol = 'XAUUSD';
-export type Timeframe = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
+import type { DataConnectionStatus } from './dataQuality';
+import type { ReversalLifecycleStage, SignalTier } from './scoringEngine';
+
+export type MarketSymbol = 'XAUUSD' | 'XAGUSD';
+export type Timeframe = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w';
 export type Language = 'ar' | 'en';
 export type ActiveTab = 'terminal' | 'journal';
 
@@ -24,6 +27,7 @@ export interface MarketDataset {
   change24hPct: number;
   fetchedAt: string;
   warning?: string;
+  connectionStatus?: DataConnectionStatus;
 }
 
 export type SwingType = 'HIGH' | 'LOW';
@@ -468,8 +472,12 @@ export interface RadarOpportunity {
   distanceAtr: number;
   entry: number;
   stopLoss: number;
+  tp1?: number;
   tp2: number;
+  tp3?: number;
+  rr1?: number;
   rr2: number;
+  rr3?: number;
   status: 'ACTIVE_LOCK' | 'APPROACHING_ZONE' | 'WATCH';
   signalTime: number;
   regime: MarketRegime;
@@ -478,6 +486,18 @@ export interface RadarOpportunity {
   ifcaVerdict?: IfcaVerdict;
   ifcaMargin?: number;
   ifcaSizeMultiplier?: number;
+  // v2.7.0 Institutional Intelligence Fields
+  score?: number;
+  scoreTier?: SignalTier;
+  scoreTierAr?: string;
+  scoreTierEn?: string;
+  reversalStage?: ReversalLifecycleStage;
+  reversalLabelAr?: string;
+  reversalLabelEn?: string;
+  invalidation?: number;
+  radarStatus?: 'WATCHING' | 'DEVELOPING' | 'CONFIRMED' | 'ACTIVE' | 'INVALIDATED' | 'COMPLETED';
+  evidenceAr?: string[];
+  evidenceEn?: string[];
 }
 
 export interface JournalEntry {

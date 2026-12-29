@@ -12,6 +12,7 @@ import type {
 } from '../quant/types';
 
 interface ChartRadarOverlayProps {
+  activeSymbol?: MarketSymbol;
   activeInterval: Timeframe;
   opportunities: RadarOpportunity[];
   sniper?: SniperScanState | null;
@@ -28,6 +29,7 @@ interface ChartRadarOverlayProps {
 }
 
 export function ChartRadarOverlay({
+  activeSymbol = 'XAUUSD',
   activeInterval,
   opportunities,
   sniper = null,
@@ -363,7 +365,7 @@ export function ChartRadarOverlay({
                   <span className="text-[var(--agq-ink)] tabular-nums">{activeSniper.score}</span>
                 </div>
                 <div className="truncate font-mono text-[8.5px] text-[var(--agq-muted)] tabular-nums" dir="ltr">
-                  {formatPrice(activeSniper.price, 'XAUUSD')} · {activeSniper.distanceAtr} ATR
+                  {formatPrice(activeSniper.price, activeSymbol)} · {activeSniper.distanceAtr} ATR
                   {activeSniper.sweptPrior ? (lang === 'ar' ? ' · سحب' : ' · SWP') : ''}
                 </div>
               </div>
@@ -417,7 +419,7 @@ export function ChartRadarOverlay({
                         : 'hover:bg-[var(--agq-surface)]/75'
                   }`}
                 >
-                  <div className="flex flex-col min-w-0">
+                  <div className="flex flex-col min-w-0 flex-1">
                     <div className="flex items-center gap-1" dir="ltr">
                       <span
                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -425,7 +427,7 @@ export function ChartRadarOverlay({
                         }`}
                       />
                       <span className="font-mono text-[10.5px] font-bold text-[var(--agq-ink)]">
-                        XAU
+                        {opp.symbol === 'XAGUSD' ? 'XAG' : 'XAU'}
                       </span>
                       <span className="rounded bg-[var(--agq-bg)] px-1 font-mono text-[8.5px] font-bold text-[var(--agq-muted)]">
                         {opp.interval.toUpperCase()}
@@ -439,16 +441,29 @@ export function ChartRadarOverlay({
                       </span>
                     </div>
                     <span className="truncate text-[9px] text-[var(--agq-muted)]">
-                      {lang === 'ar' ? opp.patternLabelAr : opp.patternLabelEn}
+                      {lang === 'ar' ? (opp.reversalLabelAr ?? opp.patternLabelAr) : (opp.reversalLabelEn ?? opp.patternLabelEn)}
                     </span>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 font-mono text-[8px] tabular-nums text-[var(--agq-muted)]" dir="ltr">
+                      <span className="text-[var(--agq-bear)]">SL {formatPrice(opp.stopLoss, opp.symbol)}</span>
+                      {opp.tp1 !== undefined && (
+                        <span>TP1 {formatPrice(opp.tp1, opp.symbol)}</span>
+                      )}
+                      <span>TP2 {formatPrice(opp.tp2, opp.symbol)}</span>
+                      {opp.tp3 !== undefined && (
+                        <span className="text-[var(--agq-bull)]">TP3 {formatPrice(opp.tp3, opp.symbol)}</span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-col items-end shrink-0 font-mono tabular-nums leading-tight" dir="ltr">
                     <span className="text-[10px] font-bold text-[var(--agq-gold)]">
                       {formatPrice(opp.entry, opp.symbol)}
                     </span>
-                    <span className="text-[9px] font-semibold text-[var(--agq-ink)]">
-                      {opp.posterior.toFixed(0)}%
+                    <span className="text-[9px] font-bold text-[var(--agq-ink)]">
+                      {opp.score !== undefined ? `${opp.score}/100` : `${opp.posterior.toFixed(0)}%`}
+                    </span>
+                    <span className="text-[8px] text-[var(--agq-muted)]">
+                      {opp.rr3 !== undefined ? `R:${opp.rr3.toFixed(1)}` : `R:${opp.rr2.toFixed(1)}`}
                     </span>
                   </div>
                 </button>

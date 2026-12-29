@@ -13,31 +13,37 @@ import type {
 
 export function getHigherTimeframes(interval: Timeframe): Timeframe[] {
   if (interval === '1m') return ['5m', '15m'];
-  if (interval === '5m') return ['15m', '1h'];
-  if (interval === '15m') return ['1h', '4h'];
+  if (interval === '5m') return ['15m', '30m'];
+  if (interval === '15m') return ['30m', '1h'];
+  if (interval === '30m') return ['1h', '4h'];
   if (interval === '1h') return ['4h', '1d'];
-  if (interval === '4h') return ['1d'];
+  if (interval === '4h') return ['1d', '1w'];
+  if (interval === '1d') return ['1w'];
   return [];
 }
 
 /**
  * Bidirectional Cross-Scale frames to fetch alongside primary chart:
- * includes higher macro anchors (4H/1D) for lower frames AND lower micro frames (5m/15m) for higher frames.
+ * includes higher macro anchors (4H/1D/1W) for lower frames AND lower micro frames (5m/15m) for higher frames.
  */
 export function getCrossScaleFetchTimeframes(interval: Timeframe): Timeframe[] {
   switch (interval) {
     case '1m':
       return ['5m', '15m', '4h', '1d'];
     case '5m':
-      return ['15m', '1h', '4h', '1d'];
+      return ['15m', '30m', '4h', '1d'];
     case '15m':
-      return ['5m', '1h', '4h', '1d'];
+      return ['5m', '30m', '1h', '4h', '1d'];
+    case '30m':
+      return ['15m', '1h', '4h', '1d'];
     case '1h':
-      return ['15m', '4h', '1d'];
+      return ['15m', '30m', '4h', '1d'];
     case '4h':
-      return ['5m', '15m', '1d'];
+      return ['15m', '1h', '1d', '1w'];
     case '1d':
-      return ['15m', '1h', '4h'];
+      return ['15m', '1h', '4h', '1w'];
+    case '1w':
+      return ['1h', '4h', '1d'];
   }
 }
 
@@ -149,12 +155,16 @@ export function intervalSeconds(iv: Timeframe): number {
       return 300;
     case '15m':
       return 900;
+    case '30m':
+      return 1800;
     case '1h':
       return 3600;
     case '4h':
       return 14400;
     case '1d':
       return 86400;
+    case '1w':
+      return 604800;
   }
 }
 

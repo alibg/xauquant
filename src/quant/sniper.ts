@@ -6,7 +6,7 @@ import type {
 } from './types';
 
 export function getSniperWindowBars(interval: Timeframe): number {
-  return interval === '1m' || interval === '5m' || interval === '15m' ? 60 : 30;
+  return interval === '1m' || interval === '5m' || interval === '15m' || interval === '30m' ? 60 : 30;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -15,7 +15,7 @@ function clamp(value: number, min: number, max: number): number {
 
 /**
  * Strictly causal Sniper Expert scanner.
- * Scans only the trailing 60 bars (1m / 5m / 15m) or 30 bars (1h / 4h / 1d)
+ * Scans only the trailing 60 bars (1m / 5m / 15m / 30m) or 30 bars (1h / 4h / 1d / 1w)
  * up to `candles.length - 1` with zero future look-ahead.
  */
 export function computeSniperScanState(params: {

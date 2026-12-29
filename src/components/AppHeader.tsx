@@ -26,6 +26,7 @@ interface AppHeaderProps {
   tab: ActiveTab;
   onChangeTab: (tab: ActiveTab) => void;
   symbol: MarketSymbol;
+  onChangeSymbol?: (symbol: MarketSymbol) => void;
   interval: Timeframe;
   onChangeInterval: (interval: Timeframe) => void;
   livePrice: number | null;
@@ -49,6 +50,7 @@ export const AppHeader = memo(function AppHeader({
   tab,
   onChangeTab,
   symbol,
+  onChangeSymbol,
   interval,
   onChangeInterval,
   livePrice,
@@ -171,9 +173,31 @@ export const AppHeader = memo(function AppHeader({
 
           <span className="h-3.5 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
 
-          <span className="hidden sm:inline font-mono text-[10.5px] font-semibold tracking-[0.08em] text-[var(--agq-muted)]">
-            {symbol === 'XAUUSD' ? 'XAU/USD' : symbol}
-          </span>
+          {onChangeSymbol ? (
+            <div className="inline-flex h-6 items-center rounded-md border border-[var(--agq-border)] bg-[var(--agq-surface)]/80 p-0.5 font-mono text-[9.5px] font-bold">
+              {(['XAUUSD', 'XAGUSD'] as const).map((sym) => {
+                const active = symbol === sym;
+                return (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => onChangeSymbol(sym)}
+                    className={`rounded px-1.5 py-0.5 leading-none transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--agq-card)] text-[var(--agq-gold)] shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                        : 'text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                    }`}
+                  >
+                    {sym === 'XAUUSD' ? 'XAU' : 'XAG'}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="hidden sm:inline font-mono text-[10.5px] font-semibold tracking-[0.08em] text-[var(--agq-muted)]">
+              {symbol === 'XAUUSD' ? 'XAU/USD' : 'XAG/USD'}
+            </span>
+          )}
 
           <div className="relative flex h-full items-center">
             <span

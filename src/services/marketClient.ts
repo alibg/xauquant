@@ -1,14 +1,10 @@
 import type { Candle, MarketDataset, MarketSymbol, Timeframe } from '../quant/types';
 
-export const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1h', '4h', '1d'];
+export const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
 
 export const RADAR_PAIRS: Array<{ symbol: MarketSymbol; interval: Timeframe }> = [
-  { symbol: 'XAUUSD', interval: '1m' },
-  { symbol: 'XAUUSD', interval: '5m' },
-  { symbol: 'XAUUSD', interval: '15m' },
-  { symbol: 'XAUUSD', interval: '1h' },
-  { symbol: 'XAUUSD', interval: '4h' },
-  { symbol: 'XAUUSD', interval: '1d' },
+  ...TIMEFRAMES.map((interval) => ({ symbol: 'XAUUSD' as MarketSymbol, interval })),
+  ...TIMEFRAMES.map((interval) => ({ symbol: 'XAGUSD' as MarketSymbol, interval })),
 ];
 
 export function isPriceCompatible(price: number, refClose: number): boolean {
@@ -23,7 +19,7 @@ export function computeClient24hChange(candles: Candle[], interval: Timeframe): 
   const last = candles[candles.length - 1];
   const targetTime = last.time - 86400;
   let ref = candles[0];
-  if (interval === '1d') {
+  if (interval === '1d' || interval === '1w') {
     ref = candles[Math.max(0, candles.length - 2)];
   } else {
     for (let i = candles.length - 1; i >= 0; i--) {
@@ -74,6 +70,9 @@ export async function fetchBrowserLiveDataset(
   limit: number,
   signal: AbortSignal,
 ): Promise<MarketDataset | null> {
+  // Never substitute gold (PAXGUSDT) candles for silver (XAGUSD).
+  if (symbol !== 'XAUUSD') return null;
+
   const pair = 'PAXGUSDT';
   const reqLimit = Math.min(1000, Math.max(120, limit));
 
@@ -98,6 +97,7 @@ export async function fetchBrowserLiveDataset(
             isFallback: false,
             change24hPct: computeClient24hChange(candles, interval),
             fetchedAt: new Date().toISOString(),
+            connectionStatus: 'CONNECTED',
           };
         }
       }

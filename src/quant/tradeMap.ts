@@ -13,12 +13,15 @@ export function getMaxHoldBars(interval: Timeframe): number {
     case '5m':
       return 48;
     case '15m':
+    case '30m':
     case '1h':
       return 52;
     case '4h':
       return 48;
     case '1d':
       return 42;
+    case '1w':
+      return 36;
   }
 }
 

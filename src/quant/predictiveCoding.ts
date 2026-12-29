@@ -12,12 +12,14 @@
 
 import type { AnalysisSnapshot, MarketRegime, QuantSignal, Timeframe } from './types';
 
-const HIERARCHY_ORDER: Timeframe[] = ['1d', '4h', '1h', '15m', '5m', '1m'];
+const HIERARCHY_ORDER: Timeframe[] = ['1w', '1d', '4h', '1h', '30m', '15m', '5m', '1m'];
 
 const LAYER_WEIGHT: Record<Timeframe, number> = {
+  '1w': 1.45,
   '1d': 1.35,
   '4h': 1.2,
   '1h': 1.0,
+  '30m': 0.92,
   '15m': 0.85,
   '5m': 0.7,
   '1m': 0.55,
