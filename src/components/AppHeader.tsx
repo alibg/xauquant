@@ -1,5 +1,4 @@
 import {
-  BookOpen,
   Check,
   ChevronDown,
   Maximize2,
@@ -106,11 +105,6 @@ export const AppHeader = memo(function AppHeader({
     };
   }, [tfMenuOpen]);
 
-  const navItems: Array<{ key: ActiveTab; label: string }> = [
-    { key: 'terminal', label: t.navTerminal },
-    { key: 'journal', label: t.navJournal },
-  ];
-
   const sigIsLong = selectedSignal ? selectedSignal.direction === 'BOTTOM_LONG' : true;
   const setupToneClass = selectedTradeClosed
     ? selectedOutcome?.isWin
@@ -166,34 +160,6 @@ export const AppHeader = memo(function AppHeader({
               </span>
             </span>
           </button>
-
-          <span className="hidden md:block h-4 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
-
-          <nav className="hidden md:flex h-full items-center gap-5 text-[12px]" aria-label={lang === 'ar' ? 'التنقل الرئيسي' : 'Primary navigation'}>
-            {navItems.map((item) => {
-              const active = tab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => onChangeTab(item.key)}
-                  className={`relative flex h-full items-center transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'font-semibold text-[var(--agq-ink)]'
-                      : 'font-medium text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--agq-gold)]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
         </div>
 
         {/* Zone 2: Unboxed Live XAU/USD Telemetry & Session Strip */}
@@ -337,19 +303,6 @@ export const AppHeader = memo(function AppHeader({
                 ))}
               </div>
             </>
-          )}
-
-          {/* Mobile quick Journal switcher when on terminal (< md) */}
-          {tab === 'terminal' && (
-            <button
-              type="button"
-              onClick={() => onChangeTab('journal')}
-              className="relative flex md:hidden h-8 w-7 sm:w-8 items-center justify-center rounded-lg text-[var(--agq-muted)] transition-colors duration-150 hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer"
-              aria-label={t.navJournal}
-              title={t.navJournal}
-            >
-              <BookOpen className="h-[14px] w-[14px] sm:h-[15px] sm:w-[15px]" />
-            </button>
           )}
 
           <span className="hidden sm:block h-4 w-px bg-[var(--agq-border)] shrink-0" aria-hidden="true" />
