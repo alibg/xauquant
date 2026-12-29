@@ -565,6 +565,70 @@ export default function App() {
 
   const backtestTrades = useMemo(() => backtest?.trades ?? EMPTY_TRADES, [backtest]);
 
+  const activeTimeframeSniper = useMemo(() => {
+    if (!displaySnapshot || displaySnapshot.symbol !== symbol || displaySnapshot.interval !== interval) {
+      return null;
+    }
+    return displaySnapshot.sniper ?? null;
+  }, [displaySnapshot, symbol, interval]);
+
+  // Scope the floating radar HUD strictly to signals discovered on the active symbol & timeframe
+  const activeTimeframeRadarItems = useMemo<RadarOpportunity[]>(() => {
+    if (!displaySnapshot || displaySnapshot.symbol !== symbol || displaySnapshot.interval !== interval) {
+      return [];
+    }
+    const candles = displaySnapshot.candles;
+    const lastBar = candles[candles.length - 1];
+    if (!lastBar || displaySnapshot.signals.length === 0) return [];
+    const lastAtr =
+      displaySnapshot.atr[displaySnapshot.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
+    const liveSpot =
+      livePriceOverride !== null &&
+      !dataset?.isFallback &&
+      isPriceCompatible(livePriceOverride, lastBar.close)
+        ? livePriceOverride
+        : dataset?.spotPrice ?? lastBar.close;
+
+    const latestSignals = [...displaySnapshot.signals]
+      .sort((a, b) => b.time - a.time)
+      .slice(0, 12);
+
+    return latestSignals.map((sig) => {
+      const barsAgo = Math.max(0, candles.length - 1 - sig.barIndex);
+      const distanceAtr = lastAtr > 0 ? Math.abs(lastBar.close - sig.entry) / lastAtr : 0;
+      const status: RadarOpportunity['status'] =
+        barsAgo <= 4
+          ? 'ACTIVE_LOCK'
+          : distanceAtr <= 1.25
+            ? 'APPROACHING_ZONE'
+            : 'WATCH';
+      return {
+        id: `tf-${symbol}-${interval}-${sig.id}`,
+        symbol,
+        interval,
+        spotPrice: liveSpot,
+        direction: sig.direction,
+        patternLabelAr: sig.patternLabelAr,
+        patternLabelEn: sig.patternLabelEn,
+        posterior: sig.posterior,
+        rangePositionPct: displaySnapshot.dealingRange.positionPct,
+        distanceAtr: Number(distanceAtr.toFixed(2)),
+        entry: sig.entry,
+        stopLoss: sig.stopLoss,
+        tp2: sig.tp2,
+        rr2: sig.rr2,
+        status,
+        signalTime: sig.time,
+        regime: displaySnapshot.markov.currentRegime,
+        source: dataset?.source ?? 'Live',
+        isLive: Boolean(dataset?.isLive),
+        ifcaVerdict: sig.ifca?.verdict,
+        ifcaMargin: sig.ifca?.margin,
+        ifcaSizeMultiplier: sig.ifca?.sizeMultiplier,
+      };
+    });
+  }, [displaySnapshot, symbol, interval, dataset, livePriceOverride]);
+
   // Automatic Extraction & Firebase Persistence Loop (feeds Vault C, Bayesian, Causal Gate & Adaptive Sizing)
   useEffect(() => {
     if (!autoJournalEnabled) return;
@@ -859,6 +923,10 @@ export default function App() {
     setSymbol(sym);
     setInterval(iv);
     setFocusSignalTime(sigTime);
+    if (sym === symbol && iv === interval && displaySnapshot) {
+      const match = displaySnapshot.signals.find((s) => s.time === sigTime);
+      if (match) setSelectedSignalId(match.id);
+    }
     setTab('terminal');
   };
 
@@ -1211,13 +1279,24 @@ export default function App() {
                     </button>
                   )}
 
-                  {/* Circular Rotating Intelligence Radar HUD + Floating Trade Message Box */}
+                  {/* Circular Rotating Intelligence Radar HUD + Floating Trade Message Box (active timeframe only) */}
                   <ChartRadarOverlay
-                    opportunities={radarItems}
-                    scanning={radarScanning}
+                    activeInterval={interval}
+                    opportunities={activeTimeframeRadarItems}
+                    sniper={activeTimeframeSniper}
+                    sniperEnabled={overlays.sniper}
+                    onToggleSniper={() => toggleOverlay('sniper')}
+                    onFocusSniper={(time) => {
+                      setFocusSignalTime(time);
+                      setTab('terminal');
+                    }}
+                    scanning={loading || radarScanning}
                     soundEnabled={soundAlerts}
                     onToggleSound={() => setSoundAlerts((v) => !v)}
-                    onScan={() => void runRadarScan()}
+                    onScan={() => {
+                      void fetchMarketData(symbol, interval, lookbackBars, true);
+                      void runRadarScan();
+                    }}
                     onOpenChart={handleOpenFromRadar}
                     t={t}
                     lang={lang}

@@ -1,11 +1,23 @@
-import { Minus, RefreshCw, Volume2, VolumeX, X } from 'lucide-react';
+import { Crosshair, Minus, RefreshCw, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice } from '../quant/format';
-import type { Language, MarketSymbol, RadarOpportunity, Timeframe } from '../quant/types';
+import type {
+  Language,
+  MarketSymbol,
+  RadarOpportunity,
+  SniperScanState,
+  SniperTarget,
+  Timeframe,
+} from '../quant/types';
 
 interface ChartRadarOverlayProps {
+  activeInterval: Timeframe;
   opportunities: RadarOpportunity[];
+  sniper?: SniperScanState | null;
+  sniperEnabled?: boolean;
+  onToggleSniper?: () => void;
+  onFocusSniper?: (time: number) => void;
   scanning: boolean;
   soundEnabled: boolean;
   onToggleSound: () => void;
@@ -16,7 +28,12 @@ interface ChartRadarOverlayProps {
 }
 
 export function ChartRadarOverlay({
+  activeInterval,
   opportunities,
+  sniper = null,
+  sniperEnabled = true,
+  onToggleSniper,
+  onFocusSniper,
   scanning,
   soundEnabled,
   onToggleSound,
@@ -31,6 +48,10 @@ export function ChartRadarOverlay({
   );
   const [selectedBlipId, setSelectedBlipId] = useState<string | null>(null);
   const activeLockCount = opportunities.filter((o) => o.status === 'ACTIVE_LOCK').length;
+
+  useEffect(() => {
+    setSelectedBlipId(null);
+  }, [activeInterval]);
 
   useEffect(() => {
     if (!boxOpen) return;
@@ -54,6 +75,22 @@ export function ChartRadarOverlay({
     const cy = 70 + Math.sin(angle) * Math.min(58, baseRadius);
     return { opp, cx, cy };
   });
+
+  // Map active timeframe Sniper Kit targets (peak & trough) directly onto the radar dial
+  const sniperBlips = ([sniper?.topTarget, sniper?.bottomTarget] as Array<SniperTarget | null | undefined>)
+    .filter((tg): tg is SniperTarget => Boolean(tg))
+    .map((target) => {
+      const isTop = target.direction === 'TOP_SHORT';
+      const angle = isTop ? -Math.PI / 2 + 0.25 : Math.PI / 2 - 0.25;
+      const radius = target.status === 'LOCKED' ? 24 : target.status === 'ARMED' ? 37 : 49;
+      return {
+        target,
+        isTop,
+        cx: 70 + Math.cos(angle) * radius,
+        cy: 70 + Math.sin(angle) * radius,
+      };
+    });
+  const activeSniper = sniper?.activeTarget ?? null;
 
   // Collapsed state: sleek standalone circular radar icon (no bar)
   if (!expanded) {
@@ -182,6 +219,27 @@ export function ChartRadarOverlay({
                 </g>
               );
             })}
+
+            {sniperEnabled && sniperBlips.map(({ target, isTop, cx, cy }) => {
+              const col = isTop ? 'var(--agq-bear)' : 'var(--agq-bull)';
+              return (
+                <g
+                  key={`snp-${activeInterval}-${target.direction}-${target.barIndex}`}
+                  onClick={() => onFocusSniper?.(target.time)}
+                  className="cursor-pointer"
+                >
+                  <title>
+                    {`${activeInterval.toUpperCase()} ${lang === 'ar' ? target.labelAr : target.labelEn} • ${target.score}/100`}
+                  </title>
+                  <circle cx={cx} cy={cy} r="6.5" fill="none" stroke={col} strokeWidth="1" strokeDasharray="2 2" opacity="0.9" />
+                  <line x1={cx - 8.5} y1={cy} x2={cx - 4} y2={cy} stroke={col} strokeWidth="1.1" />
+                  <line x1={cx + 4} y1={cy} x2={cx + 8.5} y2={cy} stroke={col} strokeWidth="1.1" />
+                  <line x1={cx} y1={cy - 8.5} x2={cx} y2={cy - 4} stroke={col} strokeWidth="1.1" />
+                  <line x1={cx} y1={cy + 4} x2={cx} y2={cy + 8.5} stroke={col} strokeWidth="1.1" />
+                  <circle cx={cx} cy={cy} r="1.8" fill={col} />
+                </g>
+              );
+            })}
           </svg>
         </div>
 
@@ -233,7 +291,9 @@ export function ChartRadarOverlay({
               }`}
             />
             <span className="truncate font-mono text-[10px] font-bold tracking-wide text-[var(--agq-ink)]">
-              {lang === 'ar' ? `إشارات • ${opportunities.length}` : `SIGNALS • ${opportunities.length}`}
+              {lang === 'ar'
+                ? `إشارات ${activeInterval.toUpperCase()} • ${opportunities.length}`
+                : `${activeInterval.toUpperCase()} SIGNALS • ${opportunities.length}`}
             </span>
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
@@ -272,11 +332,69 @@ export function ChartRadarOverlay({
           </div>
         </div>
 
-        {/* Scrollable Live Trade Messages */}
+        {/* Timeframe-Scoped Sniper Kit Readout */}
+        {sniper && activeSniper && (
+          <div className="flex items-center justify-between gap-1.5 border-b border-[var(--agq-border)] bg-[var(--agq-gold-soft)]/30 px-2 py-1.5">
+            <button
+              type="button"
+              onClick={() => onFocusSniper?.(activeSniper.time)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-start cursor-pointer hover:opacity-90"
+              title={lang === 'ar' ? 'التركيز على هدف القنص الحالي' : 'Focus active Sniper target'}
+            >
+              <Crosshair
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  activeSniper.direction === 'TOP_SHORT' ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-bull)]'
+                }`}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1 font-mono text-[9.5px] font-bold">
+                  <span className="text-[var(--agq-gold)]">
+                    {lang === 'ar' ? `قنص ${sniper.windowBars}` : `SNP ${sniper.windowBars}`}
+                  </span>
+                  <span
+                    className={
+                      activeSniper.direction === 'TOP_SHORT' ? 'text-[var(--agq-bear)]' : 'text-[var(--agq-bull)]'
+                    }
+                  >
+                    {activeSniper.direction === 'TOP_SHORT'
+                      ? (lang === 'ar' ? 'قمة ↓' : 'TOP ↓')
+                      : (lang === 'ar' ? 'قاع ↑' : 'BOT ↑')}
+                  </span>
+                  <span className="text-[var(--agq-ink)] tabular-nums">{activeSniper.score}</span>
+                </div>
+                <div className="truncate font-mono text-[8.5px] text-[var(--agq-muted)] tabular-nums" dir="ltr">
+                  {formatPrice(activeSniper.price, 'XAUUSD')} · {activeSniper.distanceAtr} ATR
+                  {activeSniper.sweptPrior ? (lang === 'ar' ? ' · سحب' : ' · SWP') : ''}
+                </div>
+              </div>
+            </button>
+            {onToggleSniper && (
+              <button
+                type="button"
+                onClick={onToggleSniper}
+                aria-label={lang === 'ar' ? 'إظهار/إخفاء أيقونة القنص' : 'Toggle Sniper reticle'}
+                title={lang === 'ar' ? 'إظهار/إخفاء أيقونة القنص على الشارت' : 'Toggle Sniper reticle on chart'}
+                className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[8.5px] font-bold cursor-pointer transition-colors ${
+                  sniperEnabled
+                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'border-[var(--agq-border)] bg-[var(--agq-card)] text-[var(--agq-muted)]'
+                }`}
+              >
+                {sniperEnabled ? 'ON' : 'OFF'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Scrollable Live Trade Messages (strictly active timeframe) */}
         <div className="agq-no-scrollbar flex flex-col divide-y divide-[var(--agq-border)] overflow-y-auto overscroll-contain">
           {opportunities.length === 0 ? (
-            <div className="py-3.5 text-center text-[10px] text-[var(--agq-muted)]">
-              {scanning ? t.scanning : t.radarEmpty}
+            <div className="py-3.5 px-2 text-center text-[10px] text-[var(--agq-muted)]">
+              {scanning
+                ? t.scanning
+                : lang === 'ar'
+                  ? `لا توجد صفقات مكتشفة على فريم ${activeInterval.toUpperCase()} حالياً`
+                  : `No signals on ${activeInterval.toUpperCase()} yet`}
             </div>
           ) : (
             opportunities.map((opp) => {

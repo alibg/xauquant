@@ -3081,6 +3081,7 @@ export const TradingChart = memo(function TradingChart({
 
     let cancelled = false;
     sniperLastFrameRef.current = 0;
+    sniperStartMsRef.current = 0;
 
     const tick = (now: number) => {
       if (cancelled) return;
