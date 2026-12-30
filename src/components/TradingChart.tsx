@@ -677,7 +677,7 @@ export const TradingChart = memo(function TradingChart({
                     : isDark ? 'rgba(185, 28, 28, 0.92)' : 'rgba(201, 50, 50, 0.92)'
                 : isShort ? bearColor : bullColor,
               border: activeIsClosed ? 'rgba(255, 255, 255, 0.35)' : isShort ? bearColor : bullColor,
-              label: `${isShort ? '▼ SELL' : '▲ BUY'}${multTxt} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
+              label: `${langRef.current === 'ar' ? 'دخول' : 'ENTRY'}${multTxt} · ${formatPrice(activeSig.entry, snap.symbol)} · ${statusTag}`,
               isEntry: true,
             },
             {
@@ -2203,8 +2203,8 @@ export const TradingChart = memo(function TradingChart({
 
         ctx.restore();
 
-        // High-contrast BUY / SELL confirmation pill attached cleanly to every signal icon
-        const actionTag = isShort ? '▼ SELL' : '▲ BUY';
+        // Single clean outcome / direction pill per signal (no duplicate BUY/SELL labels)
+        const actionTag = isShort ? 'SELL' : 'BUY';
         if (!isActive) {
           const outcomeTxt = sigOutcome
             ? (() => {
@@ -2214,7 +2214,7 @@ export const TradingChart = memo(function TradingChart({
                   : `LIVE ${rSign}${sigOutcome.netR.toFixed(1)}R`;
               })()
             : '';
-          const chipTxt = outcomeTxt ? `${actionTag} · ${outcomeTxt}` : `${actionTag} · ${roleLabel}`;
+          const chipTxt = outcomeTxt ? `${actionTag} · ${outcomeTxt}` : actionTag;
           ctx.font = '800 8.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
           const cw = ctx.measureText(chipTxt).width + 11;
           const ch = 15;
@@ -2256,7 +2256,7 @@ export const TradingChart = memo(function TradingChart({
             : baseTag;
 
           // Primary solid BUY / SELL confirmation badge (fast layered glow halo instead of heavy GPU shadowBlur)
-          const primaryTxt = `${actionTag} · ${Math.round(sig.posterior)}%`;
+          const primaryTxt = `${isShort ? '▼ SELL' : '▲ BUY'} · ${Math.round(sig.posterior)}%`;
           ctx.font = '800 9.5px "IBM Plex Mono", sans-serif';
           const pw = measureTextCached(ctx, primaryTxt) + 14;
           const ph = 18;
@@ -2743,9 +2743,7 @@ export const TradingChart = memo(function TradingChart({
       info: buildInfo(active),
     });
 
-    // 2. Subtle anchor rings + micro BUY/SELL tags on best peak (TOP_SHORT) and best trough (BOTTOM_LONG)
-    const signalTimes = new Set<number>(snap.signals.map((s) => s.time));
-    const lastScreenX = lastCandleXRaw !== null ? Number(lastCandleXRaw) : null;
+    // 2. Subtle anchor rings on best peak (TOP_SHORT) and best trough (BOTTOM_LONG) — no duplicate BUY/SELL text
     const anchors = [sniper.topTarget, sniper.bottomTarget].filter((x): x is SniperTarget => Boolean(x));
     for (const anc of anchors) {
       const ax = barToX(anc.barIndex, anc.time);
@@ -2767,26 +2765,6 @@ export const TradingChart = memo(function TradingChart({
       ctx.arc(ax, ay, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Add a crisp compact BUY/SELL micro-tag on distinct historical sniper anchor candles
-      // (skip if overlapping the last candle reticle or already labeled by a confirmed signal arrow)
-      const overlapsLast = lastScreenX !== null && Math.abs(ax - lastScreenX) < 34;
-      const hasMarkerHere = overlaysRef.current.signals && signalTimes.has(anc.time);
-      if (!overlapsLast && !hasMarkerHere && anc.barIndex < lastIdx) {
-        const tag = isTop ? 'SELL' : 'BUY';
-        ctx.font = '700 8px "IBM Plex Mono", sans-serif';
-        const tw = measureTextCached(ctx, tag) + 8;
-        const th = 12.5;
-        const tx = Math.max(4, Math.min(plotRight - tw - 4, ax - tw / 2));
-        const ty = isTop ? Math.max(frameTop + 2, ay - 22) : Math.min(plotBottom - th - 2, ay + 10);
-        ctx.globalAlpha = 0.92;
-        ctx.fillStyle = isTop
-          ? (isDark ? 'rgba(127, 29, 29, 0.88)' : 'rgba(201, 50, 50, 0.92)')
-          : (isDark ? 'rgba(6, 78, 59, 0.88)' : 'rgba(14, 143, 100, 0.92)');
-        drawRoundRect(ctx, tx, ty, tw, th, 3);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(tag, tx + 4, ty + 9);
-      }
       ctx.restore();
     }
 
@@ -3378,8 +3356,8 @@ export const TradingChart = memo(function TradingChart({
           position: s.direction === 'TOP_SHORT' ? 'aboveBar' : 'belowBar',
           color: s.direction === 'TOP_SHORT' ? (theme === 'dark' ? '#EF4444' : '#C93232') : (theme === 'dark' ? '#10B981' : '#0E8F64'),
           shape: s.direction === 'TOP_SHORT' ? 'arrowDown' : 'arrowUp',
-          text: s.direction === 'TOP_SHORT' ? 'SELL' : 'BUY',
-          size: selectedSignal?.id === s.id ? 1.3 : 1.0,
+          text: '',
+          size: selectedSignal?.id === s.id ? 1.15 : 0.85,
         }));
       markersApi.setMarkers(sortedMarkers);
     } else {
