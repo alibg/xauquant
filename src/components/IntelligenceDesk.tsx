@@ -24,7 +24,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice, formatTimestamp } from '../quant/format';
 import type {
@@ -87,6 +87,7 @@ interface IntelligenceDeskProps {
   ifcaPersonalStats?: { scars: number; wins: number } | null;
   unifiedBrain?: UnifiedBrainSummary | null;
   isOverlayMode?: boolean;
+  requestedDeskTab?: { tab: DeskTab; nonce: number } | null;
   t: Translations;
   lang: Language;
 }
@@ -241,6 +242,7 @@ export function IntelligenceDesk({
   ifcaPersonalStats = null,
   unifiedBrain = null,
   isOverlayMode = false,
+  requestedDeskTab = null,
   t,
   lang,
 }: IntelligenceDeskProps) {
@@ -248,6 +250,12 @@ export function IntelligenceDesk({
   const [depthView, setDepthView] = useState<'ladder' | 'venues' | 'tape'>('ladder');
   const [journalFilter, setJournalFilter] = useState<'ALL' | 'ACTIVE' | 'CLOSED'>('ALL');
   const [savedId, setSavedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (requestedDeskTab) {
+      setDeskTab(requestedDeskTab.tab);
+    }
+  }, [requestedDeskTab]);
   const [intelOpen, setIntelOpen] = useState<{
     factors: boolean;
     regime: boolean;
@@ -2527,8 +2535,8 @@ export function IntelligenceDesk({
 
           <div className="mt-2.5 hidden items-center justify-between gap-2 text-[9.5px] text-[var(--agq-subtle)] lg:flex">
             {[
-              { k: '1–6', l: isAr ? 'فريم' : 'TF' },
-              { k: 'D', l: isAr ? 'القائمة' : 'Menu' },
+              { k: '1–8', l: isAr ? 'فريم' : 'TF' },
+              { k: 'D', l: isAr ? 'المكتب' : 'Desk' },
               { k: 'R', l: isAr ? 'ملاءمة' : 'Fit' },
               { k: 'J', l: isAr ? 'الأحدث' : 'Live' },
               { k: 'F', l: isAr ? 'تكبير' : 'Full' },

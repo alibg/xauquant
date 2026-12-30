@@ -658,8 +658,8 @@ export function useLiveMarketFeed({
     let lastVisPollAt = 0;
 
     const noteProxyRateLimit = () => {
-      proxyBackoffLevel = Math.min(4, proxyBackoffLevel + 1);
-      const waitMs = Math.min(120_000, 15_000 * Math.pow(2, proxyBackoffLevel - 1));
+      proxyBackoffLevel = Math.min(3, proxyBackoffLevel + 1);
+      const waitMs = Math.min(180_000, 45_000 * Math.pow(2, proxyBackoffLevel - 1));
       proxyBackoffUntil = Date.now() + waitMs;
     };
 
@@ -672,7 +672,7 @@ export function useLiveMarketFeed({
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = Date.now();
       if (now < proxyBackoffUntil) return;
-      const minIntervalMs = activeSockets.size > 0 ? 20_000 : 6_000;
+      const minIntervalMs = activeSockets.size > 0 ? 45_000 : 10_000;
       if (!force && now - lastQuoteOkAt < minIntervalMs) return;
       quoteInFlight = true;
       try {
@@ -707,7 +707,7 @@ export function useLiveMarketFeed({
       if (!active || depthInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (!force && now - lastDepthOkAt < 15_000) return;
+      if (!force && now - lastDepthOkAt < 25_000) return;
       depthInFlight = true;
       try {
         if (now >= proxyBackoffUntil) {
@@ -752,7 +752,7 @@ export function useLiveMarketFeed({
       if (!active || tapeInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (!force && now - lastTapeOkAt < 15_000) return;
+      if (!force && now - lastTapeOkAt < 25_000) return;
       tapeInFlight = true;
       try {
         if (now >= proxyBackoffUntil) {
@@ -808,20 +808,20 @@ export function useLiveMarketFeed({
     connectBinance(0);
     connectOkx(0);
     connectBybit(0);
-    // Stagger initial proxy polls slightly after chart boot so Vite + primary candles never burst together
-    const initQuoteTimer = window.setTimeout(() => void pollQuote(true), 1200);
-    const initDepthTimer = window.setTimeout(() => void pollDepth(true), 2200);
-    const initTapeTimer = window.setTimeout(() => void pollTape(true), 3200);
+    // Stagger initial proxy polls after Vite + primary candles settle so preview proxy never bursts
+    const initQuoteTimer = window.setTimeout(() => void pollQuote(true), 2_200);
+    const initDepthTimer = window.setTimeout(() => void pollDepth(true), 3_400);
+    const initTapeTimer = window.setTimeout(() => void pollTape(true), 4_600);
 
     const quoteTimer = window.setInterval(() => {
       void pollQuote(false);
-    }, 6_000);
+    }, 10_000);
     const depthTimer = window.setInterval(() => {
       void pollDepth(false);
-    }, 15_000);
+    }, 25_000);
     const tapeTimer = window.setInterval(() => {
       void pollTape(false);
-    }, 15_000);
+    }, 25_000);
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {

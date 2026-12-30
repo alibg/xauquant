@@ -54,6 +54,7 @@ import type {
   Timeframe,
 } from './quant/types';
 import { fetchBrowserLiveDataset, isPriceCompatible, RADAR_PAIRS, TIMEFRAMES } from './services/marketClient';
+import type { DeskTab } from './components/IntelligenceDesk';
 
 const IntelligenceDesk = lazy(() =>
   import('./components/IntelligenceDesk').then((m) => ({ default: m.IntelligenceDesk })),
@@ -154,6 +155,8 @@ export default function App() {
   const [deskOpen, setDeskOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : false,
   );
+  const [requestedDeskTab, setRequestedDeskTab] = useState<{ tab: DeskTab; nonce: number } | null>(null);
+  const deskReqSeqRef = useRef(0);
   const [autoFitKey, setAutoFitKey] = useState(0);
   const [jumpLatestKey, setJumpLatestKey] = useState(0);
   const [chartFullscreen, setChartFullscreen] = useState(false);
@@ -524,37 +527,15 @@ export default function App() {
           });
         }
 
-        // Fire HTF fetches concurrently without blocking the primary chart paint!
-        const htfPromise =
-          htfNeedFetch.length > 0
-            ? Promise.all(
-                htfNeedFetch.map(async (htf) => {
-                  try {
-                    const r = await fetch(
-                      `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(htf)}&limit=${htfLimit}`,
-                      { signal: controller.signal },
-                    );
-                    const ct = r.headers.get('content-type') ?? '';
-                    if (r.ok && ct.includes('application/json')) {
-                      const payload = (await r.json()) as MarketDataset;
-                      if (!payload.isFallback && payload.candles?.length) {
-                        return { htf, data: payload };
-                      }
-                    }
-                    const directHtf = await fetchBrowserLiveDataset(sym, htf, htfLimit, controller.signal);
-                    return { htf, data: directHtf };
-                  } catch {
-                    return { htf, data: null as MarketDataset | null };
-                  }
-                }),
-              )
-            : Promise.resolve([] as Array<{ htf: Timeframe; data: MarketDataset | null }>);
-
-        // Stage 2: Await primary candles ONLY and paint chart immediately
+        // Stage 2: Await primary candles ONLY and paint chart immediately (no HTF burst on boot)
         const primaryRes = await fetch(
           `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}&limit=${limit}`,
           { signal: controller.signal },
         );
+
+        const proxyRateLimited =
+          primaryRes.status === 429 ||
+          (primaryRes.ok && !(primaryRes.headers.get('content-type') ?? '').includes('application/json'));
 
         let data: MarketDataset;
         if (!primaryRes.ok) {
@@ -578,7 +559,7 @@ export default function App() {
             connectionStatus: 'LIVE_UNAVAILABLE',
             warning: `DATA UNAVAILABLE (HTTP ${primaryRes.status})`,
           };
-        } else if (!(primaryRes.headers.get('content-type') ?? '').includes('application/json')) {
+        } else if (proxyRateLimited) {
           data = {
             symbol: sym,
             interval: iv,
@@ -649,9 +630,39 @@ export default function App() {
         applyHtfFromCacheOrFetch(data, []);
         if (seq === fetchSeqRef.current) setLoading(false);
 
-        // Stage 3: Hydrate HTF frames asynchronously without delaying primary chart render
-        if (htfNeedFetch.length > 0) {
-          const htfResponses = await htfPromise;
+        // Stage 3: Hydrate HTF frames asynchronously without bursting or delaying primary chart render
+        if (htfNeedFetch.length > 0 && !controller.signal.aborted && seq === fetchSeqRef.current) {
+          let skipProxyHtf = proxyRateLimited;
+          const htfResponses: Array<{ htf: Timeframe; data: MarketDataset | null }> = [];
+          for (const htf of htfNeedFetch) {
+            if (controller.signal.aborted || seq !== fetchSeqRef.current) break;
+            try {
+              if (!skipProxyHtf) {
+                const r = await fetch(
+                  `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(htf)}&limit=${htfLimit}`,
+                  { signal: controller.signal },
+                );
+                if (r.status === 429) {
+                  skipProxyHtf = true;
+                } else {
+                  const ct = r.headers.get('content-type') ?? '';
+                  if (r.ok && ct.includes('application/json')) {
+                    const payload = (await r.json()) as MarketDataset;
+                    if (!payload.isFallback && payload.candles?.length) {
+                      htfResponses.push({ htf, data: payload });
+                      continue;
+                    }
+                  } else if (r.ok) {
+                    skipProxyHtf = true;
+                  }
+                }
+              }
+              const directHtf = await fetchBrowserLiveDataset(sym, htf, htfLimit, controller.signal);
+              htfResponses.push({ htf, data: directHtf });
+            } catch {
+              htfResponses.push({ htf, data: null });
+            }
+          }
           if (seq === fetchSeqRef.current && !controller.signal.aborted) {
             applyHtfFromCacheOrFetch(data, htfResponses);
           }
@@ -1044,7 +1055,12 @@ export default function App() {
     setFocusSignalTime(sig.time);
   }, []);
 
-  const handleOpenDesk = useCallback(() => setDeskOpen(true), []);
+  const handleOpenDesk = useCallback((section?: DeskTab) => {
+    if (section) {
+      setRequestedDeskTab({ tab: section, nonce: ++deskReqSeqRef.current });
+    }
+    setDeskOpen(true);
+  }, []);
   const handleToggleEngineMode = useCallback(
     () => setEngineMode((prev) => (prev === 'IFCA' ? 'BASELINE' : 'IFCA')),
     [],
@@ -1435,6 +1451,15 @@ export default function App() {
     setTab('terminal');
   }, []);
   const handleToggleSound = useCallback(() => setSoundAlerts((v) => !v), []);
+  const handleToggleLang = useCallback(
+    () => setLang((prev) => (prev === 'ar' ? 'en' : 'ar')),
+    [],
+  );
+  const handleAutoFit = useCallback(() => setAutoFitKey((k) => k + 1), []);
+  const handleJumpLatest = useCallback(() => setJumpLatestKey((k) => k + 1), []);
+  const handleRefresh = useCallback(() => {
+    void fetchMarketData(symbol, interval, lookbackBars, true);
+  }, [fetchMarketData, symbol, interval, lookbackBars]);
   const handleRadarScanAll = useCallback(() => {
     void fetchMarketData(symbol, interval, lookbackBars, true);
     void runRadarScan();
@@ -1442,6 +1467,9 @@ export default function App() {
 
   const handleNavigateTab = useCallback((target: ActiveTab) => {
     setTab(target);
+    if (target === 'terminal') {
+      setDeskOpen(false);
+    }
   }, []);
 
   const datasetLastClose = dataset?.candles.length ? dataset.candles[dataset.candles.length - 1].close : null;
@@ -1524,9 +1552,9 @@ export default function App() {
       overlays={overlays}
       onToggleOverlay={toggleOverlay}
       onApplyOverlayPreset={applyOverlayPreset}
-      onAutoFit={() => setAutoFitKey((k) => k + 1)}
-      onJumpLatest={() => setJumpLatestKey((k) => k + 1)}
-      onRefresh={() => void fetchMarketData(symbol, interval, lookbackBars, true)}
+      onAutoFit={handleAutoFit}
+      onJumpLatest={handleJumpLatest}
+      onRefresh={handleRefresh}
       onToggleFullscreen={handleToggleFullscreen}
       loading={loading}
       activeTab={tab}
@@ -1538,13 +1566,14 @@ export default function App() {
       autoSyncEnabled={autoJournalEnabled}
       onToggleAutoSync={() => setAutoJournalEnabled((v) => !v)}
       autoSyncBusy={autoSyncBusy}
-      onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+      onToggleLang={handleToggleLang}
       engineMode={engineMode}
       onToggleEngineMode={handleToggleEngineMode}
       ifcaCounts={ifcaCounts}
       ifcaPersonalStats={ifcaPersonalStats}
       unifiedBrain={unifiedBrain}
       isOverlayMode={isOverlayMode}
+      requestedDeskTab={requestedDeskTab}
       t={t}
       lang={lang}
       />
@@ -1578,6 +1607,17 @@ export default function App() {
           deskOpen={deskOpen}
           onToggleDesk={handleToggleDesk}
           onOpenDesk={handleOpenDesk}
+          engineMode={engineMode}
+          onToggleEngineMode={handleToggleEngineMode}
+          ifcaCounts={ifcaCounts}
+          soundAlerts={soundAlerts}
+          onToggleSound={handleToggleSound}
+          onToggleLang={handleToggleLang}
+          onAutoFit={handleAutoFit}
+          onJumpLatest={handleJumpLatest}
+          onRefresh={handleRefresh}
+          loading={loading}
+          journalCount={journal.length}
           t={t}
           lang={lang}
         />
