@@ -65,21 +65,21 @@ export function drawManipulationZoneLayer(params: MarketPathLayerParams): void {
   const labelText = isAr ? activeManip.labelAr : activeManip.labelEn;
   const shortTag = `${labelText} · ${activeManip.evidenceScore}`;
   ctx.font = isAr
-    ? '600 9px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
-    : '600 8.5px "IBM Plex Mono", sans-serif';
-  const tw = ctx.measureText(shortTag).width + 10;
+    ? '600 8px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+    : '600 7.5px "IBM Plex Mono", sans-serif';
+  const tw = ctx.measureText(shortTag).width + 8;
   const lx = Math.max(4, Math.min(plotRight - tw - 4, mx));
   const ly =
     activeManip.direction === 'BEARISH'
-      ? Math.max(plotTop + 2, yTop - 16)
-      : Math.min(plotBottom - 16, yBot + 4);
-  ctx.globalAlpha = 0.92;
+      ? Math.max(plotTop + 2, yTop - 14.5)
+      : Math.min(plotBottom - 14.5, yBot + 4);
+  ctx.globalAlpha = 0.90;
   ctx.fillStyle = isDark ? 'rgba(18, 16, 13, 0.88)' : 'rgba(252, 250, 246, 0.94)';
-  drawRoundRect(ctx, lx, ly, tw, 13, 3);
+  drawRoundRect(ctx, lx, ly, tw, 12, 3);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = mColor;
-  ctx.fillText(shortTag, lx + 5, ly + 9.5);
+  ctx.fillText(shortTag, lx + 4, ly + 8.6);
   ctx.restore();
 }
 
@@ -184,25 +184,25 @@ export function drawMarketPathAndManipulationLayer(params: MarketPathLayerParams
     ctx.fillStyle = s.color;
     for (let i = 1; i < s.pts.length; i++) {
       ctx.beginPath();
-      ctx.arc(s.pts[i].x, s.pts[i].y, i === s.pts.length - 1 ? 2.8 : 1.8, 0, Math.PI * 2);
+      ctx.arc(s.pts[i].x, s.pts[i].y, i === s.pts.length - 1 ? 2.1 : 1.4, 0, Math.PI * 2);
       ctx.fill();
     }
 
     const lbl = `${s.tag}?`;
     ctx.font = isAr
-      ? '700 8.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
-      : '700 8px "IBM Plex Mono", sans-serif';
-    const lw = ctx.measureText(lbl).width + 8;
+      ? '700 7.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+      : '700 7px "IBM Plex Mono", sans-serif';
+    const lw = ctx.measureText(lbl).width + 7;
     const bx = Math.max(4, Math.min(plotRight - lw - 2, end.x - lw / 2));
-    ctx.globalAlpha = 0.92;
+    ctx.globalAlpha = 0.90;
     ctx.fillStyle = s.fillSoft;
     ctx.strokeStyle = s.color;
-    ctx.lineWidth = 0.8;
-    drawRoundRect(ctx, bx, by, lw, 12.5, 3);
+    ctx.lineWidth = 0.7;
+    drawRoundRect(ctx, bx, by, lw, 11.5, 3);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = s.color;
-    ctx.fillText(lbl, bx + 4, by + 9);
+    ctx.fillText(lbl, bx + 3.5, by + 8.3);
     ctx.restore();
   }
 

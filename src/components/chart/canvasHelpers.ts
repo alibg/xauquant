@@ -51,7 +51,7 @@ export class CollisionGrid {
   }
 
   private collides(a: Rect): boolean {
-    const pad = 6;
+    const pad = 7;
     for (const b of this.placed) {
       if (
         a.x < b.x + b.w + pad &&

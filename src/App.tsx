@@ -119,14 +119,14 @@ function useThrottledValue<T>(value: T, intervalMs: number): T {
 
 const DEFAULT_OVERLAYS: ChartOverlays = {
   zones: true,
-  smcFull: true,
-  ote: true,
+  smcFull: false,
+  ote: false,
   signals: true,
   ema: true,
-  sessions: true,
+  sessions: false,
   cvd: true,
   volumeProfile: true,
-  radarArcs: true,
+  radarArcs: false,
   sniper: true,
 };
 
