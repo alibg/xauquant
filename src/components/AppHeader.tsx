@@ -122,15 +122,16 @@ export const AppHeader = memo(function AppHeader({
   const isAr = lang === 'ar';
 
   useEffect(() => {
-    if (livePrice === null) {
+    if (livePrice === null || !Number.isFinite(livePrice)) {
       prevPriceRef.current = null;
+      setTickDir(null);
       return;
     }
     const prev = prevPriceRef.current;
     prevPriceRef.current = livePrice;
     if (prev === null || livePrice === prev) return;
     setTickDir(livePrice > prev ? 'up' : 'down');
-    const timer = window.setTimeout(() => setTickDir(null), 200);
+    const timer = window.setTimeout(() => setTickDir(null), 550);
     return () => window.clearTimeout(timer);
   }, [livePrice]);
 
@@ -181,18 +182,18 @@ export const AppHeader = memo(function AppHeader({
         className="pointer-events-none h-[1.5px] w-full bg-gradient-to-r from-transparent via-[var(--agq-gold)]/55 to-transparent"
       />
 
-      <div className="grid h-12 md:h-[52px] grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 px-3 sm:px-5">
+      <div className="grid h-12 md:h-[52px] grid-cols-[auto_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 px-2.5 sm:px-5">
         {/* ZONE 1: Minimal Brand Wordmark */}
         <div className="flex h-full items-center justify-self-start min-w-0">
           <button
             type="button"
             onClick={() => onChangeTab('terminal')}
-            className="group flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="group flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             dir="ltr"
             aria-label="ALI QUANT"
           >
-            <BrandMark size={19} framed={false} />
-            <span className="font-mono text-[11px] sm:text-[13px] font-bold tracking-[0.07em] sm:tracking-[0.11em] leading-none">
+            <BrandMark size={18} framed={false} />
+            <span className="font-mono text-[10.5px] sm:text-[13px] font-bold tracking-[0.06em] sm:tracking-[0.11em] leading-none">
               <span className="text-[var(--agq-ink)]">ALI</span>{' '}
               <span className="text-[var(--agq-gold)] transition-opacity duration-150 group-hover:opacity-80">
                 QUANT
@@ -201,51 +202,81 @@ export const AppHeader = memo(function AppHeader({
           </button>
         </div>
 
-        {/* ZONE 2: Unboxed Live XAU/USD Ticker & Forex Session */}
+        {/* ZONE 2: Precision Zero-Jitter Live XAU/USD Price Counter */}
         <div
           dir="ltr"
-          className="flex h-full items-center justify-self-center gap-1.5 sm:gap-2.5 whitespace-nowrap"
+          className="flex h-full items-center justify-self-center gap-1.5 sm:gap-2 whitespace-nowrap min-w-0"
         >
           <ForexSessionBadge lang={lang} />
 
-          <span className="h-3.5 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
-
-          <span className="hidden sm:inline font-mono text-[10px] sm:text-[10.5px] font-semibold tracking-[0.06em] sm:tracking-[0.08em] text-[var(--agq-muted)]">
-            XAU/USD
-          </span>
-
-          <div className="relative flex h-full items-center">
+          <div
+            className={`inline-flex h-8 items-center gap-1.5 sm:gap-2 rounded-xl border px-2 sm:px-2.5 transition-colors duration-200 motion-reduce:transition-none ${
+              tickDir === 'up'
+                ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]/80'
+                : tickDir === 'down'
+                  ? 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)]/80'
+                  : 'border-[var(--agq-border)] bg-[var(--agq-surface)]/55'
+            }`}
+            aria-live="off"
+          >
             <span
-              className={`font-mono text-[12.5px] sm:text-[14.5px] font-bold leading-none tracking-tight tabular-nums transition-colors duration-75 motion-reduce:transition-none ${
-                tickDir === 'up'
-                  ? 'text-[var(--agq-bull)]'
-                  : tickDir === 'down'
-                    ? 'text-[var(--agq-bear)]'
-                    : 'text-[var(--agq-ink)]'
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-200 ${
+                livePrice === null
+                  ? 'bg-[var(--agq-subtle)] animate-pulse'
+                  : tickDir === 'up'
+                    ? 'bg-[var(--agq-bull)]'
+                    : tickDir === 'down'
+                      ? 'bg-[var(--agq-bear)]'
+                      : 'bg-[var(--agq-bull)]/85'
+              }`}
+            />
+
+            <span className="hidden sm:inline font-mono text-[10px] font-semibold tracking-[0.07em] text-[var(--agq-muted)]">
+              XAU/USD
+            </span>
+
+            <span
+              className={`min-w-[68px] sm:min-w-[74px] text-center font-mono text-[12.5px] sm:text-[14px] font-extrabold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
+                livePrice === null
+                  ? 'text-[var(--agq-subtle)]'
+                  : tickDir === 'up'
+                    ? 'text-[var(--agq-bull)]'
+                    : tickDir === 'down'
+                      ? 'text-[var(--agq-bear)]'
+                      : 'text-[var(--agq-ink)]'
               }`}
             >
               {formatPrice(livePrice, symbol)}
             </span>
+
             <span
               aria-hidden="true"
-              className={`pointer-events-none absolute inset-x-0 bottom-1.5 h-[1.5px] rounded-full transition-colors duration-75 motion-reduce:transition-none ${
+              className={`w-2.5 text-center font-mono text-[8.5px] leading-none transition-opacity duration-150 ${
                 tickDir === 'up'
-                  ? 'bg-[var(--agq-bull)]'
+                  ? 'text-[var(--agq-bull)] opacity-100'
                   : tickDir === 'down'
-                    ? 'bg-[var(--agq-bear)]'
-                    : 'bg-transparent'
+                    ? 'text-[var(--agq-bear)] opacity-100'
+                    : 'opacity-0'
               }`}
-            />
-          </div>
+            >
+              {tickDir === 'up' ? '▲' : '▼'}
+            </span>
 
-          <span
-            className={`hidden sm:inline font-mono text-[10.5px] font-semibold tabular-nums ${
-              changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
-            }`}
-          >
-            {changePct >= 0 ? '+' : ''}
-            {changePct.toFixed(2)}%
-          </span>
+            {livePrice !== null && (
+              <>
+                <span className="hidden sm:inline h-3 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
+                <span
+                  className={`hidden sm:inline min-w-[46px] text-end font-mono text-[10.5px] font-bold leading-none tabular-nums ${
+                    changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
+                  }`}
+                >
+                  {changePct >= 0 ? '+' : ''}
+                  {changePct.toFixed(2)}%
+                </span>
+              </>
+            )}
+          </div>
 
           {tab === 'terminal' && selectedSignal && (
             <>

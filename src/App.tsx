@@ -1482,7 +1482,22 @@ export default function App() {
       : null;
   const livePrice = safeLiveOverride ?? dataset?.spotPrice ?? datasetLastClose;
   const slowLivePrice = useThrottledValue(livePrice, 600);
-  const changePct = dataset?.change24hPct ?? 0;
+  const baseChangePct = dataset?.change24hPct ?? 0;
+  const changePct = (() => {
+    if (
+      livePrice !== null &&
+      datasetLastClose !== null &&
+      datasetLastClose > 0 &&
+      Number.isFinite(baseChangePct) &&
+      baseChangePct > -99
+    ) {
+      const ref24h = datasetLastClose / (1 + baseChangePct / 100);
+      if (ref24h > 0 && Number.isFinite(ref24h)) {
+        return Number((((livePrice - ref24h) / ref24h) * 100).toFixed(2));
+      }
+    }
+    return baseChangePct;
+  })();
 
   const selectedTrade = useMemo(
     () =>

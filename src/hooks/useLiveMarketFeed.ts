@@ -442,15 +442,36 @@ export function useLiveMarketFeed({
       if (active) setWsLive(activeSockets.size > 0);
     };
 
+    const venueLastTickAt: Record<VenueId, number> = {
+      binance: 0,
+      okx: 0,
+      bybit: 0,
+    };
+
     const pushCalibratedVenueTick = (venue: VenueId, rawPrice: number, addVol = 0) => {
       if (!active || !Number.isFinite(rawPrice) || rawPrice <= 500) return;
+      const nowMs = Date.now();
       venueRawMidRef.current[venue] = rawPrice;
+      venueLastTickAt[venue] = nowMs;
       const anchor = spotAnchorRef.current;
       if (anchor && venueBasisRef.current[venue] === 0 && Math.abs(anchor.price - rawPrice) / rawPrice <= 0.035) {
         venueBasisRef.current[venue] = anchor.price - rawPrice;
       }
+      // Prevent cross-exchange micro-spread ping-pong: prefer one fresh primary venue with auto-failover.
+      const binanceFresh = nowMs - venueLastTickAt.binance < 8_000;
+      const okxFresh = nowMs - venueLastTickAt.okx < 8_000;
+      const primaryVenue: VenueId = binanceFresh ? 'binance' : okxFresh ? 'okx' : 'bybit';
       const calibrated = rawPrice + venueBasisRef.current[venue];
-      commitPriceTick(calibrated, addVol);
+      if (venue === primaryVenue) {
+        commitPriceTick(calibrated, addVol);
+      } else if (addVol > 0) {
+        // Still accumulate real trade volume from secondary venues without jumping the spot readout
+        const refPrice =
+          venueRawMidRef.current[primaryVenue] > 500
+            ? venueRawMidRef.current[primaryVenue] + venueBasisRef.current[primaryVenue]
+            : calibrated;
+        commitPriceTick(refPrice, addVol);
+      }
     };
 
     const pushLiveTradePrint = (print: LiveTradePrint) => {
