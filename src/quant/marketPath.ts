@@ -8,6 +8,12 @@ export interface ProjectionWaypoint {
   label: string;
 }
 
+export interface MarketPathStrengthPct {
+  bullish: number;
+  neutral: number;
+  bearish: number;
+}
+
 export interface MarketPathProjection {
   version: string;
   symbol: MarketSymbol;
@@ -16,6 +22,8 @@ export interface MarketPathProjection {
   anchorTime: number;
   currentPrice: number;
   atr: number;
+  strengthPct: MarketPathStrengthPct;
+  dominantScenario: 'BULLISH' | 'NEUTRAL' | 'BEARISH';
   bullishPath: ProjectionWaypoint[];
   bearishPath: ProjectionWaypoint[];
   neutralPath: ProjectionWaypoint[];
@@ -37,6 +45,191 @@ export interface MarketPathProjection {
   isGuaranteed: false;
 }
 
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function roundToSum100(rawBull: number, rawNeutral: number, rawBear: number): MarketPathStrengthPct {
+  const safe = [
+    Number.isFinite(rawBull) ? rawBull : 0,
+    Number.isFinite(rawNeutral) ? rawNeutral : 0,
+    Number.isFinite(rawBear) ? rawBear : 0,
+  ];
+  // Calibrated softmax with gentle temperature to avoid fake 0% / 100% certainty
+  const temp = 1.25;
+  const maxLogit = Math.max(...safe);
+  const exps = safe.map((v) => Math.exp((v - maxLogit) / temp));
+  const sumExp = exps[0] + exps[1] + exps[2] || 1;
+  // Bound each probability gently in [5, 85] before final exact normalization
+  const rawPct = exps.map((e) => clamp((e / sumExp) * 100, 5, 85));
+  const rawTotal = rawPct[0] + rawPct[1] + rawPct[2];
+  const scaled = rawPct.map((p) => (p / rawTotal) * 100);
+  const floored = scaled.map((p) => Math.floor(p));
+  let remainder = 100 - (floored[0] + floored[1] + floored[2]);
+  const order = scaled
+    .map((p, idx) => ({ idx, frac: p - floored[idx] }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < order.length && remainder > 0; i++) {
+    floored[order[i].idx] += 1;
+    remainder -= 1;
+  }
+  return {
+    bullish: floored[0],
+    neutral: floored[1],
+    bearish: floored[2],
+  };
+}
+
+/**
+ * Derives causal, non-lookahead directional scenario weights from current snapshot evidence.
+ * Missing optional indicators cleanly contribute 0 (never fabricated).
+ */
+function computeScenarioStrengths(
+  snapshot: AnalysisSnapshot,
+  lastIdx: number,
+  currentPrice: number,
+  atr: number,
+): { strengthPct: MarketPathStrengthPct; dominantScenario: 'BULLISH' | 'NEUTRAL' | 'BEARISH' } {
+  let bull = 0;
+  let bear = 0;
+  let neutral = 0.25; // slight baseline prior toward range uncertainty
+
+  // 1) Markov regime & next-bar transition matrix
+  const markov = snapshot.markov;
+  if (markov?.currentRegime) {
+    const row = markov.matrix?.[markov.currentRegime];
+    if (row && Number.isFinite(row.BULLISH) && Number.isFinite(row.BEARISH) && Number.isFinite(row.RANGING)) {
+      bull += (row.BULLISH - 0.33) * 2.1;
+      bear += (row.BEARISH - 0.33) * 2.1;
+      neutral += (row.RANGING - 0.33) * 2.1;
+    } else if (markov.currentRegime === 'BULLISH') {
+      bull += 0.65;
+    } else if (markov.currentRegime === 'BEARISH') {
+      bear += 0.65;
+    } else {
+      neutral += 0.65;
+    }
+  }
+
+  // 2) EMA trend stack relative to current price
+  const e21 = snapshot.ema21?.[lastIdx];
+  const e50 = snapshot.ema50?.[lastIdx];
+  const e200 = snapshot.ema200?.[lastIdx];
+  if (typeof e21 === 'number' && typeof e50 === 'number' && Number.isFinite(e21) && Number.isFinite(e50)) {
+    const spreadAtr = (e21 - e50) / atr;
+    if (spreadAtr > 0.15) {
+      bull += clamp(spreadAtr * 0.35, 0.1, 0.75);
+    } else if (spreadAtr < -0.15) {
+      bear += clamp(-spreadAtr * 0.35, 0.1, 0.75);
+    } else {
+      neutral += 0.35;
+    }
+    if (currentPrice > e21 && e21 > e50) bull += 0.35;
+    else if (currentPrice < e21 && e21 < e50) bear += 0.35;
+  }
+  if (typeof e200 === 'number' && Number.isFinite(e200)) {
+    if (currentPrice > e200) bull += 0.25;
+    else if (currentPrice < e200) bear += 0.25;
+  }
+
+  // 3) ADX trend intensity (low ADX strongly favors RANGE; high ADX reinforces directional leader)
+  const adx = snapshot.adx?.[lastIdx];
+  if (typeof adx === 'number' && Number.isFinite(adx)) {
+    if (adx < 18) {
+      neutral += clamp((18 - adx) * 0.09, 0.2, 0.95);
+    } else if (adx < 23) {
+      neutral += 0.2;
+    } else {
+      const boost = clamp((adx - 23) * 0.04, 0.1, 0.65);
+      if (bull > bear) bull += boost;
+      else if (bear > bull) bear += boost;
+    }
+  }
+
+  // 4) Recent structural breaks (BOS / CHoCH, strictly <= lastIdx)
+  if (Array.isArray(snapshot.breaks) && snapshot.breaks.length > 0) {
+    const recentBreaks = snapshot.breaks
+      .filter((b) => b.index <= lastIdx && lastIdx - b.index <= 45)
+      .slice(-3);
+    recentBreaks.forEach((b, i) => {
+      const recencyWeight = (i + 1) / recentBreaks.length;
+      const kindWeight = b.kind === 'CHoCH' ? 0.45 : 0.32;
+      if (b.direction === 'BULLISH') bull += kindWeight * recencyWeight;
+      else bear += kindWeight * recencyWeight;
+    });
+  }
+
+  // 5) RSI momentum & equilibrium tension
+  const rsi = snapshot.rsi?.[lastIdx];
+  if (typeof rsi === 'number' && Number.isFinite(rsi)) {
+    if (rsi >= 55 && rsi <= 72) bull += 0.35;
+    else if (rsi <= 45 && rsi >= 28) bear += 0.35;
+    else if (rsi > 74) {
+      // Overbought tension tempers bullish chase and raises rotation risk
+      bear += 0.25;
+      neutral += 0.2;
+    } else if (rsi < 26) {
+      bull += 0.25;
+      neutral += 0.2;
+    } else {
+      neutral += 0.25;
+    }
+  }
+
+  // 6) Dealing range mean-reversion pressure
+  const pos = snapshot.dealingRange?.positionPct;
+  if (typeof pos === 'number' && Number.isFinite(pos)) {
+    if (pos <= 32) {
+      bull += clamp((32 - pos) * 0.018, 0.1, 0.45);
+    } else if (pos >= 68) {
+      bear += clamp((pos - 68) * 0.018, 0.1, 0.45);
+    } else if (pos >= 42 && pos <= 58) {
+      neutral += 0.3;
+    }
+  }
+
+  // 7) Higher-timeframe alignment (when present)
+  if (snapshot.mtf) {
+    const netAlign = snapshot.mtf.alignmentLong - snapshot.mtf.alignmentShort;
+    if (Math.abs(netAlign) < 18) {
+      neutral += 0.35;
+    } else if (netAlign > 0) {
+      bull += clamp(netAlign / 75, 0.15, 0.85);
+    } else {
+      bear += clamp(-netAlign / 75, 0.15, 0.85);
+    }
+  }
+
+  // 8) Recent order-flow delta (only when real non-zero volume exists)
+  if (Array.isArray(snapshot.barDelta) && snapshot.barDelta.length > 0) {
+    const lookback = Math.min(10, lastIdx + 1, snapshot.barDelta.length);
+    let deltaSum = 0;
+    let absSum = 0;
+    for (let i = lastIdx - lookback + 1; i <= lastIdx; i++) {
+      const d = snapshot.barDelta[i];
+      if (typeof d === 'number' && Number.isFinite(d)) {
+        deltaSum += d;
+        absSum += Math.abs(d);
+      }
+    }
+    if (absSum > 0) {
+      const flowRatio = deltaSum / absSum; // -1..+1
+      if (flowRatio > 0.15) bull += clamp(flowRatio * 0.45, 0.05, 0.4);
+      else if (flowRatio < -0.15) bear += clamp(-flowRatio * 0.45, 0.05, 0.4);
+    }
+  }
+
+  const strengthPct = roundToSum100(bull, neutral, bear);
+  const dominantScenario: 'BULLISH' | 'NEUTRAL' | 'BEARISH' =
+    strengthPct.bullish >= strengthPct.neutral && strengthPct.bullish >= strengthPct.bearish
+      ? 'BULLISH'
+      : strengthPct.bearish >= strengthPct.neutral
+        ? 'BEARISH'
+        : 'NEUTRAL';
+
+  return { strengthPct, dominantScenario };
+}
+
 /**
  * Generates analytical bullish, bearish & neutral market-path scenarios anchored strictly to
  * current structure, dealing range, liquidity zones, and ATR volatility.
@@ -53,6 +246,7 @@ export function buildMarketPathProjection(snapshot: AnalysisSnapshot | null): Ma
   );
   const dr = snapshot.dealingRange;
   const r2 = (n: number) => Number(n.toFixed(2));
+  const { strengthPct, dominantScenario } = computeScenarioStrengths(snapshot, lastIdx, currentPrice, atr);
 
   // Derive realistic structural liquidity / resistance & support magnets
   const bullTarget1 =
@@ -88,8 +282,12 @@ export function buildMarketPathProjection(snapshot: AnalysisSnapshot | null): Ma
   const neutralLow = r2(Math.min(currentPrice, eqAnchor) - neutralHalfBand);
   const neutralHigh = r2(Math.max(currentPrice, eqAnchor) + neutralHalfBand);
 
-  const supportingFactorsAr: string[] = [];
-  const supportingFactorsEn: string[] = [];
+  const supportingFactorsAr: string[] = [
+    `أوزان القوة الاحتمالية: صعود ${strengthPct.bullish}% · عرضي ${strengthPct.neutral}% · هبوط ${strengthPct.bearish}%.`,
+  ];
+  const supportingFactorsEn: string[] = [
+    `Directional scenario weights: Bullish ${strengthPct.bullish}% · Range ${strengthPct.neutral}% · Bearish ${strengthPct.bearish}%.`,
+  ];
   const weakeningFactorsAr: string[] = [];
   const weakeningFactorsEn: string[] = [];
 
@@ -137,6 +335,8 @@ export function buildMarketPathProjection(snapshot: AnalysisSnapshot | null): Ma
     anchorTime: lastBar.time,
     currentPrice: r2(currentPrice),
     atr: r2(atr),
+    strengthPct,
+    dominantScenario,
     bullishPath: [
       { barOffset: 0, price: r2(currentPrice), label: 'NOW' },
       { barOffset: 5, price: r2(currentPrice + (bullTarget1 - currentPrice) * 0.45), label: 'B-LEG' },

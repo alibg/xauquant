@@ -58,9 +58,9 @@ export function ChartHudBar({
       : 30);
 
   return (
-    <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--agq-border)] bg-[var(--agq-chart)] px-2.5 py-1.5 sm:px-3.5">
+    <div className="z-20 flex shrink-0 flex-wrap sm:flex-nowrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--agq-border)] bg-[var(--agq-chart)] px-2.5 py-1.5 sm:px-3.5">
       {/* Left Zone: Quiet Unboxed OHLC + Data Feed Metadata */}
-      <div className="flex min-w-0 items-center gap-x-2 sm:gap-x-3 font-mono text-[10.5px] sm:text-[11px] tabular-nums text-[var(--agq-muted)]">
+      <div className="flex min-w-0 max-w-full overflow-hidden items-center gap-x-2 sm:gap-x-3 font-mono text-[10.5px] sm:text-[11px] tabular-nums text-[var(--agq-muted)]">
         <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[var(--agq-ink)]">
           <span
             className={`h-1.5 w-1.5 shrink-0 rounded-full ${

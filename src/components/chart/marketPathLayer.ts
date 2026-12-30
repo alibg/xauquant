@@ -126,42 +126,52 @@ export function drawMarketPathAndManipulationLayer(params: MarketPathLayerParams
 
   const scenarios = [
     {
+      key: 'BULLISH' as const,
       pts: mapPts(mp.bullishPath),
       color: bullColor,
-      fillSoft: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 143, 100, 0.12)',
+      fillSoft: isDark ? 'rgba(16, 185, 129, 0.16)' : 'rgba(14, 143, 100, 0.13)',
       tag: isAr ? 'صعود' : 'BULL',
+      pct: mp.strengthPct.bullish,
+      isDominant: mp.dominantScenario === 'BULLISH',
     },
     {
+      key: 'NEUTRAL' as const,
       pts: mapPts(mp.neutralPath),
       color: goldColor,
-      fillSoft: isDark ? 'rgba(245, 196, 81, 0.13)' : 'rgba(155, 112, 32, 0.11)',
+      fillSoft: isDark ? 'rgba(245, 196, 81, 0.14)' : 'rgba(155, 112, 32, 0.12)',
       tag: isAr ? 'عرضي' : 'RANGE',
+      pct: mp.strengthPct.neutral,
+      isDominant: mp.dominantScenario === 'NEUTRAL',
     },
     {
+      key: 'BEARISH' as const,
       pts: mapPts(mp.bearishPath),
       color: bearColor,
-      fillSoft: isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(201, 50, 50, 0.12)',
+      fillSoft: isDark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(201, 50, 50, 0.13)',
       tag: isAr ? 'هبوط' : 'BEAR',
+      pct: mp.strengthPct.bearish,
+      isDominant: mp.dominantScenario === 'BEARISH',
     },
   ].filter((s) => s.pts.length >= 2);
 
   // Enforce vertical separation so the 3 endpoint badges never collide
+  const badgeH = 14;
   const badgeItems = scenarios
     .map((s) => {
       const end = s.pts[s.pts.length - 1];
-      const preferredY = end.y < anchorY ? end.y - 15 : end.y + 4;
-      return { s, end, by: Math.max(plotTop + 2, Math.min(plotBottom - 15, preferredY)) };
+      const preferredY = end.y < anchorY ? end.y - (badgeH + 3) : end.y + 4;
+      return { s, end, by: Math.max(plotTop + 2, Math.min(plotBottom - (badgeH + 2), preferredY)) };
     })
     .sort((a, b) => a.by - b.by);
 
-  const minGap = 16;
+  const minGap = badgeH + 4;
   for (let i = 1; i < badgeItems.length; i++) {
     if (badgeItems[i].by - badgeItems[i - 1].by < minGap) {
       badgeItems[i].by = badgeItems[i - 1].by + minGap;
     }
   }
-  if (badgeItems.length > 0 && badgeItems[badgeItems.length - 1].by > plotBottom - 14) {
-    const overflow = badgeItems[badgeItems.length - 1].by - (plotBottom - 14);
+  if (badgeItems.length > 0 && badgeItems[badgeItems.length - 1].by > plotBottom - (badgeH + 2)) {
+    const overflow = badgeItems[badgeItems.length - 1].by - (plotBottom - (badgeH + 2));
     for (const item of badgeItems) {
       item.by = Math.max(plotTop + 2, item.by - overflow);
     }
@@ -169,10 +179,10 @@ export function drawMarketPathAndManipulationLayer(params: MarketPathLayerParams
 
   for (const { s, end, by } of badgeItems) {
     ctx.save();
-    ctx.setLineDash([4, 3.5]);
-    ctx.lineWidth = 1.4;
+    ctx.setLineDash(s.isDominant ? [4.5, 3] : [3.5, 4]);
+    ctx.lineWidth = s.isDominant ? 1.8 : 1.15;
     ctx.strokeStyle = s.color;
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = s.isDominant ? 0.88 : 0.48;
     ctx.beginPath();
     ctx.moveTo(s.pts[0].x, s.pts[0].y);
     for (let i = 1; i < s.pts.length; i++) {
@@ -184,25 +194,56 @@ export function drawMarketPathAndManipulationLayer(params: MarketPathLayerParams
     ctx.fillStyle = s.color;
     for (let i = 1; i < s.pts.length; i++) {
       ctx.beginPath();
-      ctx.arc(s.pts[i].x, s.pts[i].y, i === s.pts.length - 1 ? 2.1 : 1.4, 0, Math.PI * 2);
+      const dotR = i === s.pts.length - 1 ? (s.isDominant ? 2.5 : 1.9) : s.isDominant ? 1.55 : 1.15;
+      ctx.arc(s.pts[i].x, s.pts[i].y, dotR, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    const lbl = `${s.tag}?`;
+    const nameTxt = `${s.tag}?`;
+    const pctTxt = `${s.pct}%`;
     ctx.font = isAr
       ? '700 7.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
       : '700 7px "IBM Plex Mono", sans-serif';
-    const lw = ctx.measureText(lbl).width + 7;
-    const bx = Math.max(4, Math.min(plotRight - lw - 2, end.x - lw / 2));
-    ctx.globalAlpha = 0.90;
-    ctx.fillStyle = s.fillSoft;
+    const nameW = ctx.measureText(nameTxt).width;
+    ctx.font = '700 7.2px "IBM Plex Mono", sans-serif';
+    const pctW = ctx.measureText(pctTxt).width;
+    const gap = 3.5;
+    const padX = 4;
+    const lw = padX * 2 + nameW + gap + pctW;
+    const bx = Math.max(4, Math.min(plotRight - lw - 2, end.x - lw + 8));
+
+    ctx.globalAlpha = s.isDominant ? 0.96 : 0.82;
+    ctx.fillStyle = isDark ? 'rgba(15, 18, 25, 0.86)' : 'rgba(252, 250, 246, 0.92)';
     ctx.strokeStyle = s.color;
-    ctx.lineWidth = 0.7;
-    drawRoundRect(ctx, bx, by, lw, 11.5, 3);
+    ctx.lineWidth = s.isDominant ? 1.05 : 0.65;
+    drawRoundRect(ctx, bx, by, lw, badgeH, 3);
     ctx.fill();
     ctx.stroke();
+
+    // Subtle tinted backdrop + bottom proportional strength meter bar
+    ctx.save();
+    drawRoundRect(ctx, bx + 0.5, by + 0.5, lw - 1, badgeH - 1, 2.5);
+    ctx.clip();
+    ctx.fillStyle = s.fillSoft;
+    ctx.fillRect(bx, by, lw, badgeH);
+    const barTrackW = lw - 2;
+    const barFillW = Math.max(2, (barTrackW * s.pct) / 100);
+    ctx.globalAlpha = s.isDominant ? 0.85 : 0.5;
     ctx.fillStyle = s.color;
-    ctx.fillText(lbl, bx + 3.5, by + 8.3);
+    ctx.fillRect(bx + 1, by + badgeH - 2.2, barFillW, 1.8);
+    ctx.restore();
+
+    ctx.globalAlpha = s.isDominant ? 1 : 0.85;
+    ctx.fillStyle = s.color;
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = isAr
+      ? '700 7.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+      : '700 7px "IBM Plex Mono", sans-serif';
+    ctx.fillText(nameTxt, bx + padX, by + 9.2);
+
+    ctx.font = '700 7.2px "IBM Plex Mono", sans-serif';
+    ctx.fillStyle = isDark ? '#F5F2EB' : '#1B1916';
+    ctx.fillText(pctTxt, bx + padX + nameW + gap, by + 9.2);
     ctx.restore();
   }
 

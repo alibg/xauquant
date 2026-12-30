@@ -218,6 +218,44 @@ test('6. Market Path Projection: non-guaranteed, valid invalidation ordering, XA
   assert.ok(path.bearishInvalidation > path.currentPrice);
   assert.ok(path.bullishPath.every((w) => Number.isFinite(w.price)));
   assert.ok(path.bearishPath.every((w) => Number.isFinite(w.price)));
+  const sp = path.strengthPct;
+  assert.equal(sp.bullish + sp.neutral + sp.bearish, 100);
+  assert.ok([sp.bullish, sp.neutral, sp.bearish].every((v) => Number.isInteger(v) && v >= 5 && v <= 85));
+
+  const bullSnap = {
+    ...snap,
+    ema21: candles.map(() => 2914),
+    ema50: candles.map(() => 2906),
+    ema200: candles.map(() => 2890),
+    adx: candles.map(() => 34),
+    rsi: candles.map(() => 62),
+    markov: {
+      currentRegime: 'BULLISH',
+      matrix: {
+        BULLISH: { BULLISH: 0.72, RANGING: 0.2, BEARISH: 0.08 },
+        RANGING: { BULLISH: 0.4, RANGING: 0.4, BEARISH: 0.2 },
+        BEARISH: { BULLISH: 0.2, RANGING: 0.3, BEARISH: 0.5 },
+      },
+      counts: {
+        BULLISH: { BULLISH: 10, RANGING: 3, BEARISH: 1 },
+        RANGING: { BULLISH: 4, RANGING: 4, BEARISH: 2 },
+        BEARISH: { BULLISH: 2, RANGING: 3, BEARISH: 5 },
+      },
+      reversalProbability: 0.28,
+      regimeBars: 12,
+    },
+    breaks: [{ index: 40, time: candles[40].time, price: 2920, direction: 'BULLISH', kind: 'BOS' }],
+    mtf: { alignmentLong: 80, alignmentShort: 15 },
+    barDelta: candles.map(() => 120),
+  } as unknown as AnalysisSnapshot;
+  const bullPath = buildMarketPathProjection(bullSnap);
+  assert.ok(bullPath !== null);
+  assert.equal(bullPath.dominantScenario, 'BULLISH');
+  assert.ok(bullPath.strengthPct.bullish > bullPath.strengthPct.bearish);
+  assert.equal(
+    bullPath.strengthPct.bullish + bullPath.strengthPct.neutral + bullPath.strengthPct.bearish,
+    100,
+  );
 });
 
 test('7. Signal Audit Log: append-only immutability and PROVISIONAL vs CONFIRMED separation', () => {

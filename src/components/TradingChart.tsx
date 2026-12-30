@@ -2842,7 +2842,7 @@ export const TradingChart = memo(function TradingChart({
   useEffect(() => {
     scheduleOverlayDraw();
     drawSniperLayerRef.current(performance.now());
-  }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode]);
+  }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode, marketPath, showMarketPath]);
 
   // 3b) Lightweight ~24fps animation loop exclusively for the Sniper Expert reticle overlay
   useEffect(() => {
