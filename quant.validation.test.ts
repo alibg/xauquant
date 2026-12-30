@@ -6,6 +6,7 @@
  * invariants (never used as production market data).
  */
 import assert from 'node:assert/strict';
+import { evaluateStatisticalCalibration } from './src/quant/calibration';
 import { runAnalysisAndBacktest } from './src/quant/engine';
 import {
   ALL_MANIPULATION_PATTERNS,
@@ -215,6 +216,47 @@ test('MTF engine: Exact spec RADAR_TIMEFRAME_WEIGHTS and HTF Veto logic', () => 
   const longVeto = checkHigherTimeframeVeto('BOTTOM_LONG', mockMtf);
   assert.equal(shortVeto.vetoed, true);
   assert.equal(longVeto.vetoed, false);
+});
+
+// 7) Statistical Calibration (DSR, Moving Block Bootstrap, Rolling Walk-Forward)
+test('Calibration engine: DSR, deterministic Block Bootstrap & Walk-Forward bounds', () => {
+  const mkTrade = (i: number, netR: number) => ({
+    id: `t-${i}`,
+    signalId: `s-${i}`,
+    direction: 'BOTTOM_LONG' as const,
+    pattern: 'WYCKOFF_SPRING' as const,
+    patternLabelAr: 'سبرينج',
+    patternLabelEn: 'Spring',
+    entryTime: 1730000000 + i * 3600,
+    exitTime: 1730003600 + i * 3600,
+    entryPrice: 2650,
+    exitPrice: 2650 + netR * 5,
+    stopLoss: 2645,
+    targetPrice: 2660,
+    exitReason: (netR > 0 ? 'TP' : 'SL') as 'TP' | 'SL',
+    grossR: netR,
+    netR,
+    pnlUsd: netR * 100,
+    equityAfter: 10000 + i * 20,
+    posterior: 68,
+    sampleSegment: 'OUT_OF_SAMPLE' as const,
+    barsHeld: 4,
+  });
+
+  const small = [mkTrade(0, 1.5), mkTrade(1, -1)];
+  const smallRep = evaluateStatisticalCalibration(small);
+  assert.equal(smallRep.verdict, 'INSUFFICIENT_SAMPLE');
+
+  const sample = Array.from({ length: 40 }, (_, i) => mkTrade(i, i % 3 === 0 ? -1.0 : 1.4));
+  const repA = evaluateStatisticalCalibration(sample, { numTrials: 6, bootstrapIterations: 300, folds: 4 });
+  const repB = evaluateStatisticalCalibration(sample, { numTrials: 6, bootstrapIterations: 300, folds: 4 });
+  assert.deepEqual(repA, repB, 'Bootstrap must be deterministic');
+  assert.ok(repA.deflatedSharpeProb >= 0 && repA.deflatedSharpeProb <= 1);
+  assert.ok(repA.bootstrap.expectancyP5R <= repA.bootstrap.expectancyP50R);
+  assert.ok(repA.bootstrap.expectancyP50R <= repA.bootstrap.expectancyP95R);
+  assert.ok(repA.bootstrap.maxDrawdownP95R >= 0);
+  assert.equal(repA.walkForwardFolds.length, 4);
+  assert.equal(repA.verdict, 'PROVISIONAL');
 });
 
 console.log(`\nALL ${passed} VALIDATION TESTS PASSED.`);

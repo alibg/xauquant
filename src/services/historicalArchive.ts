@@ -1,4 +1,5 @@
 import { evaluateDataQuality, sanitizeAndNormalizeCandles, type DataQualityReport } from '../quant/dataQuality';
+import { recordNonFatal } from '../lib/safeError';
 import type { Candle, MarketSymbol, Timeframe } from '../quant/types';
 
 export const ARCHIVE_VERSION = '2.7.0';
@@ -35,7 +36,8 @@ function openArchiveDb(): Promise<IDBDatabase | null> {
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
-    } catch {
+    } catch (err) {
+      recordNonFatal('historicalArchive:openDb', err);
       resolve(null);
     }
   });
@@ -78,7 +80,8 @@ export async function readArchivedSeries(
         db.close();
         resolve(memoryFallback.get(key) ?? null);
       };
-    } catch {
+    } catch (err) {
+      recordNonFatal(`historicalArchive:read:${key}`, err);
       db.close();
       resolve(memoryFallback.get(key) ?? null);
     }
@@ -137,7 +140,8 @@ export async function upsertArchivedSeries(params: {
         db.close();
         resolve(record);
       };
-    } catch {
+    } catch (err) {
+      recordNonFatal(`historicalArchive:write:${key}`, err);
       db.close();
       resolve(record);
     }

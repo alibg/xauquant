@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, X } from 'lucide-react';
 import {
   CandlestickSeries,
   ColorType,
@@ -16,8 +15,9 @@ import {
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
+import { recordNonFatal } from '../lib/safeError';
 import type { DataQualityReport } from '../quant/dataQuality';
-import { formatPrice, formatTimestamp } from '../quant/format';
+import { formatPrice } from '../quant/format';
 import {
   detectInstitutionalManipulation,
   type InstitutionalManipulationReport,
@@ -36,316 +36,37 @@ import type {
   Language,
   QuantSignal,
   SniperTarget,
-  TrapPattern,
 } from '../quant/types';
 import { SignalInsightCard } from './SignalInsightCard';
+import { AnnotationPopover } from './chart/AnnotationPopover';
+import {
+  CollisionGrid,
+  drawPatternGlyph,
+  drawRoundRect,
+  drawSmcMiniIcon,
+  formatShortTradeDate,
+  measureTextCached,
+} from './chart/canvasHelpers';
+import { ChartHudBar } from './chart/ChartHudBar';
+import type {
+  AnnotationHitbox,
+  AnnotationInfo,
+  ChartOverlays,
+  SignalHitbox,
+  TradingChartProps,
+} from './chart/chartTypes';
+import { drawMarketPathAndManipulationLayer } from './chart/marketPathLayer';
 
-export interface ChartOverlays {
-  zones: boolean;
-  smcFull: boolean;
-  ote: boolean;
-  signals: boolean;
-  ema: boolean;
-  sessions: boolean;
-  cvd: boolean;
-  volumeProfile: boolean;
-  radarArcs: boolean;
-  sniper: boolean;
-}
+export type { ChartOverlays };
 
-interface TradingChartProps {
-  snapshot: AnalysisSnapshot | null;
-  liveTick: Candle | null;
-  subscribeLiveTick?: (listener: (tick: Candle) => void) => () => void;
-  selectedSignal: QuantSignal | null;
-  trades?: BacktestTrade[];
-  isExplicitSelection?: boolean;
-  onSelectSignal: (sig: QuantSignal) => void;
-  onOpenDesk?: () => void;
-  overlays: ChartOverlays;
-  lang: Language;
-  theme: 'light' | 'dark';
-  focusSignalTime: number | null;
-  autoFitKey: number;
-  jumpLatestKey: number;
-  riskUsd?: number;
-  settings?: Partial<EngineSettings>;
-  livePrice?: number | null;
-  isLiveFeed?: boolean;
-  engineMode?: EngineMode;
-  onToggleEngineMode?: () => void;
-  ifcaCounts?: { approved: number; total: number } | null;
-  onToggleOverlay?: (key: keyof ChartOverlays) => void;
-  onChartReadyToggle?: () => void;
-  dataQuality?: DataQualityReport | null;
-  marketPath?: MarketPathProjection | null;
-}
 
-const TEXT_WIDTH_CACHE = new Map<string, number>();
-
-function measureTextCached(ctx: CanvasRenderingContext2D, text: string): number {
-  const key = `${ctx.font}\x00${text}`;
-  const cached = TEXT_WIDTH_CACHE.get(key);
-  if (cached !== undefined) return cached;
-  const width = ctx.measureText(text).width;
-  if (TEXT_WIDTH_CACHE.size > 800) TEXT_WIDTH_CACHE.clear();
-  TEXT_WIDTH_CACHE.set(key, width);
-  return width;
-}
-
-function formatShortTradeDate(unixSeconds: number): string {
-  const d = new Date(unixSeconds * 1000);
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  return `${mm}/${dd}`;
-}
 
 const VP_BULL_BINS = new Float64Array(26);
 const VP_BEAR_BINS = new Float64Array(26);
 const VP_Y_TOPS = new Float64Array(26);
 const VP_Y_HEIGHTS = new Float64Array(26);
 
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
 
-// 5-Tier Zero-Overlap Collision Grid for high-density label placement
-class CollisionGrid {
-  private placed: Rect[] = [];
-
-  tryPlace(rect: Rect, maxTiers = 5, stepY = 18): Rect | null {
-    for (let tier = 0; tier < maxTiers; tier++) {
-      const candidate: Rect = {
-        x: rect.x,
-        y: rect.y - tier * stepY,
-        w: rect.w,
-        h: rect.h,
-      };
-      if (!this.collides(candidate)) {
-        this.placed.push(candidate);
-        return candidate;
-      }
-    }
-    return null;
-  }
-
-  tryPlaceExact(rect: Rect): Rect | null {
-    if (this.collides(rect)) return null;
-    this.placed.push(rect);
-    return rect;
-  }
-
-  // Force-reserve high-priority UI (Active Trade Map pills) so secondary SMC labels never overlap them
-  reserve(rect: Rect): void {
-    this.placed.push(rect);
-  }
-
-  private collides(a: Rect): boolean {
-    const pad = 6;
-    for (const b of this.placed) {
-      if (
-        a.x < b.x + b.w + pad &&
-        a.x + a.w + pad > b.x &&
-        a.y < b.y + b.h + pad &&
-        a.y + a.h + pad > b.y
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }
-}
-
-function drawRoundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
-  const rad = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rad);
-  ctx.arcTo(x + w, y + h, x, y + h, rad);
-  ctx.arcTo(x, y + h, x, y, rad);
-  ctx.arcTo(x, y, x + w, y, rad);
-  ctx.closePath();
-}
-
-type SmcMiniIconKind = 'ob' | 'fvg' | 'brk' | 'liq' | 'fib';
-
-function drawSmcMiniIcon(
-  ctx: CanvasRenderingContext2D,
-  kind: SmcMiniIconKind,
-  x: number,
-  y: number,
-  color: string,
-) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 1.1;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  if (kind === 'ob') {
-    // Stacked institutional order block glyph
-    ctx.fillRect(x, y - 3.2, 6.2, 2.2);
-    ctx.globalAlpha = 0.65;
-    ctx.fillRect(x, y + 0.4, 6.2, 2.2);
-  } else if (kind === 'fvg') {
-    // Hollow gap rectangle with central equilibrium dash
-    ctx.strokeRect(x + 0.2, y - 3.2, 5.8, 6.4);
-    ctx.beginPath();
-    ctx.moveTo(x + 1.2, y);
-    ctx.lineTo(x + 5, y);
-    ctx.stroke();
-  } else if (kind === 'brk') {
-    // Polarity-flip chevron bolt (Breaker Block)
-    ctx.beginPath();
-    ctx.moveTo(x + 3.8, y - 3.4);
-    ctx.lineTo(x + 0.8, y + 0.2);
-    ctx.lineTo(x + 3.1, y + 0.2);
-    ctx.lineTo(x + 2.1, y + 3.4);
-    ctx.lineTo(x + 5.6, y - 0.3);
-    ctx.lineTo(x + 3.3, y - 0.3);
-    ctx.closePath();
-    ctx.fill();
-  } else if (kind === 'liq') {
-    // Liquidity diamond ($) glyph
-    ctx.beginPath();
-    ctx.moveTo(x + 3.1, y - 3.4);
-    ctx.lineTo(x + 6.1, y);
-    ctx.lineTo(x + 3.1, y + 3.4);
-    ctx.lineTo(x + 0.1, y);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    // Fibonacci horizontal ratio bars
-    ctx.beginPath();
-    ctx.moveTo(x, y - 2.6);
-    ctx.lineTo(x + 6, y - 2.6);
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + 4.4, y);
-    ctx.moveTo(x, y + 2.6);
-    ctx.lineTo(x + 6, y + 2.6);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function drawPatternGlyph(
-  ctx: CanvasRenderingContext2D,
-  pattern: TrapPattern,
-  cx: number,
-  cy: number,
-  r: number,
-  color: string,
-) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 2.1;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  if (pattern.startsWith('JUDAS_SWING')) {
-    // Crisp lightning bolt (session sweep & fakeout)
-    ctx.beginPath();
-    ctx.moveTo(cx + r * 0.12, cy - r * 0.62);
-    ctx.lineTo(cx - r * 0.34, cy + r * 0.04);
-    ctx.lineTo(cx + r * 0.04, cy + r * 0.04);
-    ctx.lineTo(cx - r * 0.14, cy + r * 0.62);
-    ctx.lineTo(cx + r * 0.36, cy - r * 0.06);
-    ctx.lineTo(cx - r * 0.02, cy - r * 0.06);
-    ctx.closePath();
-    ctx.fill();
-  } else if (pattern.startsWith('TURTLE_SOUP') || pattern.startsWith('STOP_HUNT')) {
-    // Crisp crosshair target (stop-hunt / liquidity sweep)
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.38, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - r * 0.64);
-    ctx.lineTo(cx, cy - r * 0.25);
-    ctx.moveTo(cx, cy + r * 0.25);
-    ctx.lineTo(cx, cy + r * 0.64);
-    ctx.moveTo(cx - r * 0.64, cy);
-    ctx.lineTo(cx - r * 0.25, cy);
-    ctx.moveTo(cx + r * 0.25, cy);
-    ctx.lineTo(cx + r * 0.64, cy);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 1.35, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (pattern.startsWith('RSI_DIVERGENCE')) {
-    // Crisp diverging pulse wave
-    ctx.beginPath();
-    ctx.moveTo(cx - r * 0.56, cy + r * 0.28);
-    ctx.lineTo(cx - r * 0.2, cy - r * 0.24);
-    ctx.lineTo(cx + r * 0.14, cy + r * 0.14);
-    ctx.lineTo(cx + r * 0.54, cy - r * 0.4);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - r * 0.54, cy + r * 0.52);
-    ctx.lineTo(cx + r * 0.5, cy + r * 0.22);
-    ctx.stroke();
-  } else {
-    // Wyckoff Spring / UTAD curved rebound arrow
-    const isTop = pattern.includes('UTAD');
-    ctx.beginPath();
-    if (isTop) {
-      ctx.moveTo(cx - r * 0.48, cy + r * 0.34);
-      ctx.quadraticCurveTo(cx, cy - r * 0.72, cx + r * 0.44, cy + r * 0.22);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx + r * 0.12, cy + r * 0.18);
-      ctx.lineTo(cx + r * 0.46, cy + r * 0.28);
-      ctx.lineTo(cx + r * 0.48, cy - r * 0.06);
-      ctx.stroke();
-    } else {
-      ctx.moveTo(cx - r * 0.48, cy - r * 0.34);
-      ctx.quadraticCurveTo(cx, cy + r * 0.72, cx + r * 0.44, cy - r * 0.22);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx + r * 0.12, cy - r * 0.18);
-      ctx.lineTo(cx + r * 0.46, cy - r * 0.28);
-      ctx.lineTo(cx + r * 0.48, cy + r * 0.06);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-}
-
-interface SignalHitbox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  signal: QuantSignal;
-}
-
-interface AnnotationInfo {
-  code: string;
-  price?: number;
-  titleAr: string;
-  titleEn: string;
-  summaryAr: string;
-  summaryEn: string;
-  tone: 'bull' | 'bear' | 'gold' | 'neutral';
-}
-
-interface AnnotationHitbox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  info: AnnotationInfo;
-}
 
 export const TradingChart = memo(function TradingChart({
   snapshot,
@@ -2385,189 +2106,23 @@ export const TradingChart = memo(function TradingChart({
       return timeScale.logicalToCoordinate(idx as unknown as Parameters<typeof timeScale.logicalToCoordinate>[0]);
     };
 
-    const drawManipulationZoneLayer = (ctx2: CanvasRenderingContext2D) => {
-      const activeManip = manipulationRef.current.latestActive;
-      if (!activeManip || !overlaysRef.current.zones) return;
-      const mxRaw = barToX(activeManip.barIndex, activeManip.time);
-      const myHighRaw = series.priceToCoordinate(activeManip.priceZone.high);
-      const myLowRaw = series.priceToCoordinate(activeManip.priceZone.low);
-      if (mxRaw === null || myHighRaw === null || myLowRaw === null) return;
-
-      const mx = Number(mxRaw);
-      const yTop = Math.max(plotTop + 4, Math.min(Number(myHighRaw), Number(myLowRaw)));
-      const yBot = Math.min(plotBottom - 4, Math.max(Number(myHighRaw), Number(myLowRaw)));
-      const zoneH = Math.max(6, yBot - yTop);
-      const zoneW = Math.max(26, Math.min(96, plotRight - mx - 6));
-      if (mx < 0 || mx >= plotRight - 18 || yBot <= plotTop || yTop >= plotBottom) return;
-
-      const mColor = activeManip.direction === 'BULLISH' ? bullColor : bearColor;
-      ctx2.save();
-      ctx2.globalAlpha = isDark ? 0.12 : 0.09;
-      ctx2.fillStyle = mColor;
-      ctx2.fillRect(mx, yTop, zoneW, zoneH);
-      ctx2.globalAlpha = 0.58;
-      ctx2.strokeStyle = mColor;
-      ctx2.setLineDash([3, 2.5]);
-      ctx2.lineWidth = 0.9;
-      ctx2.strokeRect(mx, yTop, zoneW, zoneH);
-      ctx2.setLineDash([]);
-
-      const labelText = isAr ? activeManip.labelAr : activeManip.labelEn;
-      const shortTag = `${labelText} · ${activeManip.evidenceScore}`;
-      ctx2.font = isAr
-        ? '600 9px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
-        : '600 8.5px "IBM Plex Mono", sans-serif';
-      const tw = ctx2.measureText(shortTag).width + 10;
-      const lx = Math.max(4, Math.min(plotRight - tw - 4, mx));
-      const ly =
-        activeManip.direction === 'BEARISH'
-          ? Math.max(plotTop + 2, yTop - 16)
-          : Math.min(plotBottom - 16, yBot + 4);
-      ctx2.globalAlpha = 0.92;
-      ctx2.fillStyle = isDark ? 'rgba(18, 16, 13, 0.88)' : 'rgba(252, 250, 246, 0.94)';
-      drawRoundRect(ctx2, lx, ly, tw, 13, 3);
-      ctx2.fill();
-      ctx2.stroke();
-      ctx2.fillStyle = mColor;
-      ctx2.fillText(shortTag, lx + 5, ly + 9.5);
-      ctx2.restore();
-    };
-
     const drawMarketPathLayer = (ctx2: CanvasRenderingContext2D) => {
-      drawManipulationZoneLayer(ctx2);
-      if (!mp) return;
-      const anchorXRaw = barToX(mp.anchorBarIndex, mp.anchorTime);
-      const anchorYRaw = series.priceToCoordinate(mp.currentPrice);
-      if (anchorXRaw === null || anchorYRaw === null) return;
-      const anchorX = Number(anchorXRaw);
-      const anchorY = Number(anchorYRaw);
-      const rightSpace = plotRight - anchorX;
-      if (rightSpace < 24) return;
-      const maxSpanX = Math.min(130, Math.max(48, rightSpace - 14));
-
-      const mapPts = (pts: typeof mp.bullishPath) =>
-        pts
-          .map((p) => {
-            const py = series.priceToCoordinate(p.price);
-            if (py === null) return null;
-            return {
-              x: Math.min(plotRight - 6, anchorX + (p.barOffset / 18) * maxSpanX),
-              y: Math.max(plotTop + 14, Math.min(plotBottom - 14, Number(py))),
-              label: p.label,
-              price: p.price,
-            };
-          })
-          .filter((x): x is NonNullable<typeof x> => x !== null);
-
-      const scenarios = [
-        {
-          pts: mapPts(mp.bullishPath),
-          color: bullColor,
-          fillSoft: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 143, 100, 0.12)',
-          tag: isAr ? 'صعود' : 'BULL',
-        },
-        {
-          pts: mapPts(mp.neutralPath),
-          color: goldColor,
-          fillSoft: isDark ? 'rgba(245, 196, 81, 0.13)' : 'rgba(155, 112, 32, 0.11)',
-          tag: isAr ? 'عرضي' : 'RANGE',
-        },
-        {
-          pts: mapPts(mp.bearishPath),
-          color: bearColor,
-          fillSoft: isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(201, 50, 50, 0.12)',
-          tag: isAr ? 'هبوط' : 'BEAR',
-        },
-      ].filter((s) => s.pts.length >= 2);
-
-      // Compute non-overlapping vertical badge positions for the 3 scenario endpoints
-      const badgeItems = scenarios
-        .map((s) => {
-          const end = s.pts[s.pts.length - 1];
-          const preferredY = end.y < anchorY ? end.y - 15 : end.y + 4;
-          return { s, end, by: Math.max(plotTop + 2, Math.min(plotBottom - 15, preferredY)) };
-        })
-        .sort((a, b) => a.by - b.by);
-
-      const minGap = 16;
-      for (let i = 1; i < badgeItems.length; i++) {
-        if (badgeItems[i].by - badgeItems[i - 1].by < minGap) {
-          badgeItems[i].by = badgeItems[i - 1].by + minGap;
-        }
-      }
-      if (badgeItems.length > 0 && badgeItems[badgeItems.length - 1].by > plotBottom - 14) {
-        const overflow = badgeItems[badgeItems.length - 1].by - (plotBottom - 14);
-        for (const item of badgeItems) {
-          item.by = Math.max(plotTop + 2, item.by - overflow);
-        }
-      }
-
-      for (const { s, end, by } of badgeItems) {
-        ctx2.save();
-        ctx2.setLineDash([4, 3.5]);
-        ctx2.lineWidth = 1.4;
-        ctx2.strokeStyle = s.color;
-        ctx2.globalAlpha = 0.72;
-        ctx2.beginPath();
-        ctx2.moveTo(s.pts[0].x, s.pts[0].y);
-        for (let i = 1; i < s.pts.length; i++) {
-          ctx2.lineTo(s.pts[i].x, s.pts[i].y);
-        }
-        ctx2.stroke();
-        ctx2.setLineDash([]);
-
-        // Waypoint nodes
-        ctx2.fillStyle = s.color;
-        for (let i = 1; i < s.pts.length; i++) {
-          ctx2.beginPath();
-          ctx2.arc(s.pts[i].x, s.pts[i].y, i === s.pts.length - 1 ? 2.8 : 1.8, 0, Math.PI * 2);
-          ctx2.fill();
-        }
-
-        // Terminal analytical scenario badge (non-guaranteed)
-        const lbl = `${s.tag}?`;
-        ctx2.font = isAr
-          ? '700 8.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
-          : '700 8px "IBM Plex Mono", sans-serif';
-        const lw = ctx2.measureText(lbl).width + 8;
-        const bx = Math.max(4, Math.min(plotRight - lw - 2, end.x - lw / 2));
-        ctx2.globalAlpha = 0.92;
-        ctx2.fillStyle = s.fillSoft;
-        ctx2.strokeStyle = s.color;
-        ctx2.lineWidth = 0.8;
-        drawRoundRect(ctx2, bx, by, lw, 12.5, 3);
-        ctx2.fill();
-        ctx2.stroke();
-        ctx2.fillStyle = s.color;
-        ctx2.fillText(lbl, bx + 4, by + 9);
-        ctx2.restore();
-      }
-
-      // Anchor dot + invalidation ticks
-      ctx2.save();
-      ctx2.fillStyle = goldColor;
-      ctx2.beginPath();
-      ctx2.arc(anchorX, anchorY, 2.5, 0, Math.PI * 2);
-      ctx2.fill();
-
-      const drawInvTick = (price: number, color: string) => {
-        const iy = series.priceToCoordinate(price);
-        if (iy === null) return;
-        const yNum = Number(iy);
-        if (yNum < plotTop || yNum > plotBottom) return;
-        ctx2.strokeStyle = color;
-        ctx2.setLineDash([2, 2]);
-        ctx2.lineWidth = 0.9;
-        ctx2.globalAlpha = 0.5;
-        ctx2.beginPath();
-        ctx2.moveTo(anchorX, yNum);
-        ctx2.lineTo(Math.min(plotRight - 4, anchorX + 34), yNum);
-        ctx2.stroke();
-        ctx2.setLineDash([]);
-      };
-      drawInvTick(mp.bullishInvalidation, bullColor);
-      drawInvTick(mp.bearishInvalidation, bearColor);
-      ctx2.restore();
+      drawMarketPathAndManipulationLayer({
+        ctx: ctx2,
+        series,
+        barToX,
+        mp,
+        manipulation: manipulationRef.current,
+        showZones: overlaysRef.current.zones,
+        plotTop,
+        plotBottom,
+        plotRight,
+        isDark,
+        isAr,
+        goldColor,
+        bullColor,
+        bearColor,
+      });
     };
 
     if (!hasSniperToDraw || !sniper) {
@@ -3275,8 +2830,8 @@ export const TradingChart = memo(function TradingChart({
             low: pendingLive.low,
             close: pendingLive.close,
           });
-        } catch {
-          // Ignore out-of-order tick
+        } catch (err) {
+          recordNonFatal('TradingChart:pendingLiveUpdate', err);
         }
       }
     }
@@ -3501,8 +3056,8 @@ export const TradingChart = memo(function TradingChart({
         if (hasOpenSignalRef.current) {
           scheduleOverlayDraw();
         }
-      } catch {
-        // Ignore out-of-order tick
+      } catch (err) {
+        recordNonFatal('TradingChart:wsTickUpdate', err);
       }
     };
 
@@ -3542,8 +3097,8 @@ export const TradingChart = memo(function TradingChart({
             : (theme === 'dark' ? 'rgba(239, 68, 68, 0.35)' : 'rgba(201, 50, 50, 0.22)'),
         });
       }
-    } catch {
-      // Ignore out-of-order tick
+    } catch (err) {
+      recordNonFatal('TradingChart:reactiveTickUpdate', err);
     }
   }, [subscribeLiveTick, liveTick, overlays.cvd, theme]);
 
@@ -3658,155 +3213,32 @@ export const TradingChart = memo(function TradingChart({
       className="relative flex h-full w-full flex-col overflow-hidden select-none bg-[var(--agq-chart)]"
       dir="ltr"
     >
-      {/* Clean Single-Row Institutional Chart HUD Bar (Zero Overlap with Candles) */}
       {readoutCandle && snapshot && (
-        <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--agq-border)] bg-[var(--agq-chart)] px-2.5 py-1.5 sm:px-3.5">
-          {/* Left Zone: Quiet Unboxed OHLC + Data Feed Metadata */}
-          <div className="flex min-w-0 items-center gap-x-2 sm:gap-x-3 font-mono text-[10.5px] sm:text-[11px] tabular-nums text-[var(--agq-muted)]">
-            <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[var(--agq-ink)]">
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  isLiveFeed ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
-                }`}
-              />
-              <span className="tracking-wide">{snapshot.symbol}</span>
-              <span className="text-[var(--agq-subtle)]">·</span>
-              <span className="text-[var(--agq-gold)]">{snapshot.interval.toUpperCase()}</span>
-            </span>
-
-            <span className="hidden xl:inline shrink-0 text-[var(--agq-subtle)]">
-              {formatTimestamp(readoutCandle.time, snapshot.interval, lang)}
-            </span>
-
-            <div className="hidden sm:flex shrink-0 items-center gap-x-2.5">
-              <span>
-                O <strong className="font-medium text-[var(--agq-ink)]">{formatPrice(readoutCandle.open, symbol)}</strong>
-              </span>
-              <span>
-                H <strong className="font-medium text-[var(--agq-bull)]">{formatPrice(readoutCandle.high, symbol)}</strong>
-              </span>
-              <span>
-                L <strong className="font-medium text-[var(--agq-bear)]">{formatPrice(readoutCandle.low, symbol)}</strong>
-              </span>
-            </div>
-
-            <span className="shrink-0">
-              <span className="hidden sm:inline">C </span>
-              <strong className={`font-semibold ${isUp ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                {formatPrice(readoutCandle.close, symbol)}
-              </strong>
-            </span>
-
-            <span className={`shrink-0 font-semibold ${barPct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-              {barPct >= 0 ? '+' : ''}
-              {barPct.toFixed(2)}%
-            </span>
-
-            {dataQuality && (() => {
-              const st = dataQuality.status;
-              const toneCls =
-                st === 'CONNECTED'
-                  ? 'text-[var(--agq-bull)]'
-                  : st === 'DELAYED'
-                    ? 'text-[var(--agq-gold)]'
-                    : 'text-[var(--agq-bear)]';
-              const label =
-                st === 'CONNECTED'
-                  ? 'LIVE'
-                  : st === 'DELAYED'
-                    ? 'DELAYED'
-                    : st === 'HISTORICAL_ONLY'
-                      ? 'HIST'
-                      : 'NO DATA';
-              const lastUpd = dataQuality.fetchedAt ? dataQuality.fetchedAt.slice(11, 16) : '';
-              return (
-                <span
-                  title={
-                    lang === 'ar'
-                      ? `مصدر: ${dataQuality.source} · جودة: ${dataQuality.qualityScore}%`
-                      : `Source: ${dataQuality.source} · Quality: ${dataQuality.qualityScore}%`
-                  }
-                  className="hidden md:inline-flex shrink-0 items-center gap-1.5 text-[10px] text-[var(--agq-subtle)]"
-                >
-                  <span aria-hidden="true">·</span>
-                  <span className={`font-semibold ${toneCls}`}>{label}</span>
-                  <span>{dataQuality.qualityScore}%</span>
-                  {lastUpd && <span className="hidden lg:inline">{lastUpd}Z</span>}
-                </span>
-              );
-            })()}
-          </div>
-
-          {/* Right Zone: Unified Compact Chart Control Dock */}
-          <div className="flex shrink-0 items-center divide-x divide-[var(--agq-border)] overflow-hidden rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/45">
-            {onToggleEngineMode && (
-              <button
-                type="button"
-                onClick={onToggleEngineMode}
-                title={
-                  lang === 'ar'
-                    ? 'تبديل العرض على الشارت بين صفقات IFCA المفلترة والمحرك الأساسي'
-                    : 'Toggle chart signals between IFCA Court filter and Baseline engine'
-                }
-                className={`inline-flex h-7 items-center gap-1 px-2.5 font-mono text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  engineMode === 'IFCA'
-                    ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)]'
-                }`}
-              >
-                <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
-                {ifcaCounts && (
-                  <span className="opacity-75">
-                    {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
-                  </span>
-                )}
-              </button>
-            )}
-            {marketPath && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowMarketPath((v) => {
-                    const next = !v;
-                    showMarketPathRef.current = next;
-                    requestAnimationFrame(() => drawSniperLayerRef.current(performance.now(), true));
-                    return next;
-                  });
-                }}
-                title={lang === 'ar' ? marketPath.assumptionsAr : marketPath.assumptionsEn}
-                className={`inline-flex h-7 items-center px-2.5 text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  showMarketPath
-                    ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)]'
-                }`}
-              >
-                {lang === 'ar' ? 'مسار؟' : 'PATH?'}
-              </button>
-            )}
-            {onToggleOverlay && (
-              <button
-                type="button"
-                onClick={() => onToggleOverlay('sniper')}
-                title={
-                  lang === 'ar'
-                    ? `إظهار/إخفاء أيقونة القنص المثبّتة على آخر شمعة مع شارة BUY/SELL (آخر ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)} شمعة)`
-                    : `Toggle Sniper reticle pinned to the latest candle with BUY/SELL badge (${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)}-bar window)`
-                }
-                className={`inline-flex h-7 items-center gap-1 px-2.5 text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  overlays.sniper
-                    ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)]'
-                }`}
-              >
-                <Crosshair className="h-3 w-3 shrink-0" />
-                <span>
-                  {lang === 'ar' ? 'قنص' : 'SNP'}{' '}
-                  {snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
+        <ChartHudBar
+          snapshot={snapshot}
+          readoutCandle={readoutCandle}
+          symbol={symbol}
+          lang={lang}
+          isUp={isUp}
+          barPct={barPct}
+          isLiveFeed={isLiveFeed}
+          engineMode={engineMode}
+          onToggleEngineMode={onToggleEngineMode}
+          ifcaCounts={ifcaCounts}
+          dataQuality={dataQuality}
+          marketPath={marketPath}
+          showMarketPath={showMarketPath}
+          onToggleMarketPath={() => {
+            setShowMarketPath((v) => {
+              const next = !v;
+              showMarketPathRef.current = next;
+              requestAnimationFrame(() => drawSniperLayerRef.current(performance.now(), true));
+              return next;
+            });
+          }}
+          overlays={overlays}
+          onToggleOverlay={onToggleOverlay}
+        />
       )}
 
       {/* Main Candlestick + Canvas Layer (Clean Full-Area Viewport) */}
@@ -3900,51 +3332,12 @@ export const TradingChart = memo(function TradingChart({
         )}
 
         {!inspectedSignal && inspectedAnnotation && snapshot && (
-          <div
-            dir={lang === 'ar' ? 'rtl' : 'ltr'}
-            role="dialog"
-            onPointerDown={(e) => e.stopPropagation()}
-            onPointerUp={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            className="agq-panel-in agq-popover-shadow pointer-events-auto absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-3 sm:end-3 sm:w-[324px] rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] backdrop-blur-md"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                      inspectedAnnotation.tone === 'bull'
-                        ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                        : inspectedAnnotation.tone === 'bear'
-                          ? 'bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
-                          : 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                    }`}
-                  >
-                    {inspectedAnnotation.code}
-                  </span>
-                  {inspectedAnnotation.price !== undefined && (
-                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[var(--agq-muted)]" dir="ltr">
-                      {formatPrice(inspectedAnnotation.price, snapshot.symbol)}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-1.5 text-[12.5px] font-bold leading-snug">
-                  {lang === 'ar' ? inspectedAnnotation.titleAr : inspectedAnnotation.titleEn}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInspectedAnnotation(null)}
-                aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2 border-t border-[var(--agq-border)] pt-2.5 text-[11.5px] leading-relaxed text-[var(--agq-muted)]">
-              {lang === 'ar' ? inspectedAnnotation.summaryAr : inspectedAnnotation.summaryEn}
-            </p>
-          </div>
+          <AnnotationPopover
+            annotation={inspectedAnnotation}
+            symbol={snapshot.symbol}
+            lang={lang}
+            onClose={() => setInspectedAnnotation(null)}
+          />
         )}
 
         {/* Mobile Compact Active Signal Chip (only when a signal is selected on small screens) */}

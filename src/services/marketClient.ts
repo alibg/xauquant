@@ -1,3 +1,4 @@
+import { recordNonFatal } from '../lib/safeError';
 import type { Candle, MarketDataset, MarketSymbol, Timeframe } from '../quant/types';
 
 export const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
@@ -100,8 +101,9 @@ export async function fetchBrowserLiveDataset(
         }
       }
     }
-  } catch {
+  } catch (err) {
     if (signal.aborted) return null;
+    recordNonFatal('marketClient:binanceVision', err);
   }
 
   return null;

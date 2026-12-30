@@ -1,0 +1,233 @@
+import type { ISeriesApi } from 'lightweight-charts';
+import type { InstitutionalManipulationReport } from '../../quant/manipulation';
+import type { MarketPathProjection } from '../../quant/marketPath';
+import { drawRoundRect } from './canvasHelpers';
+
+export interface MarketPathLayerParams {
+  ctx: CanvasRenderingContext2D;
+  series: ISeriesApi<'Candlestick'>;
+  barToX: (idx: number, fallbackTime?: number) => number | null;
+  mp: MarketPathProjection | null;
+  manipulation: InstitutionalManipulationReport;
+  showZones: boolean;
+  plotTop: number;
+  plotBottom: number;
+  plotRight: number;
+  isDark: boolean;
+  isAr: boolean;
+  goldColor: string;
+  bullColor: string;
+  bearColor: string;
+}
+
+export function drawManipulationZoneLayer(params: MarketPathLayerParams): void {
+  const {
+    ctx,
+    series,
+    barToX,
+    manipulation,
+    showZones,
+    plotTop,
+    plotBottom,
+    plotRight,
+    isDark,
+    isAr,
+    bullColor,
+    bearColor,
+  } = params;
+
+  const activeManip = manipulation.latestActive;
+  if (!activeManip || !showZones) return;
+  const mxRaw = barToX(activeManip.barIndex, activeManip.time);
+  const myHighRaw = series.priceToCoordinate(activeManip.priceZone.high);
+  const myLowRaw = series.priceToCoordinate(activeManip.priceZone.low);
+  if (mxRaw === null || myHighRaw === null || myLowRaw === null) return;
+
+  const mx = Number(mxRaw);
+  const yTop = Math.max(plotTop + 4, Math.min(Number(myHighRaw), Number(myLowRaw)));
+  const yBot = Math.min(plotBottom - 4, Math.max(Number(myHighRaw), Number(myLowRaw)));
+  const zoneH = Math.max(6, yBot - yTop);
+  const zoneW = Math.max(26, Math.min(96, plotRight - mx - 6));
+  if (mx < 0 || mx >= plotRight - 18 || yBot <= plotTop || yTop >= plotBottom) return;
+
+  const mColor = activeManip.direction === 'BULLISH' ? bullColor : bearColor;
+  ctx.save();
+  ctx.globalAlpha = isDark ? 0.12 : 0.09;
+  ctx.fillStyle = mColor;
+  ctx.fillRect(mx, yTop, zoneW, zoneH);
+  ctx.globalAlpha = 0.58;
+  ctx.strokeStyle = mColor;
+  ctx.setLineDash([3, 2.5]);
+  ctx.lineWidth = 0.9;
+  ctx.strokeRect(mx, yTop, zoneW, zoneH);
+  ctx.setLineDash([]);
+
+  const labelText = isAr ? activeManip.labelAr : activeManip.labelEn;
+  const shortTag = `${labelText} · ${activeManip.evidenceScore}`;
+  ctx.font = isAr
+    ? '600 9px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+    : '600 8.5px "IBM Plex Mono", sans-serif';
+  const tw = ctx.measureText(shortTag).width + 10;
+  const lx = Math.max(4, Math.min(plotRight - tw - 4, mx));
+  const ly =
+    activeManip.direction === 'BEARISH'
+      ? Math.max(plotTop + 2, yTop - 16)
+      : Math.min(plotBottom - 16, yBot + 4);
+  ctx.globalAlpha = 0.92;
+  ctx.fillStyle = isDark ? 'rgba(18, 16, 13, 0.88)' : 'rgba(252, 250, 246, 0.94)';
+  drawRoundRect(ctx, lx, ly, tw, 13, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = mColor;
+  ctx.fillText(shortTag, lx + 5, ly + 9.5);
+  ctx.restore();
+}
+
+export function drawMarketPathAndManipulationLayer(params: MarketPathLayerParams): void {
+  drawManipulationZoneLayer(params);
+  const {
+    ctx,
+    series,
+    barToX,
+    mp,
+    plotTop,
+    plotBottom,
+    plotRight,
+    isDark,
+    isAr,
+    goldColor,
+    bullColor,
+    bearColor,
+  } = params;
+
+  if (!mp) return;
+  const anchorXRaw = barToX(mp.anchorBarIndex, mp.anchorTime);
+  const anchorYRaw = series.priceToCoordinate(mp.currentPrice);
+  if (anchorXRaw === null || anchorYRaw === null) return;
+  const anchorX = Number(anchorXRaw);
+  const anchorY = Number(anchorYRaw);
+  const rightSpace = plotRight - anchorX;
+  if (rightSpace < 24) return;
+  const maxSpanX = Math.min(130, Math.max(48, rightSpace - 14));
+
+  const mapPts = (pts: typeof mp.bullishPath) =>
+    pts
+      .map((p) => {
+        const py = series.priceToCoordinate(p.price);
+        if (py === null) return null;
+        return {
+          x: Math.min(plotRight - 6, anchorX + (p.barOffset / 18) * maxSpanX),
+          y: Math.max(plotTop + 14, Math.min(plotBottom - 14, Number(py))),
+          label: p.label,
+          price: p.price,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const scenarios = [
+    {
+      pts: mapPts(mp.bullishPath),
+      color: bullColor,
+      fillSoft: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 143, 100, 0.12)',
+      tag: isAr ? 'صعود' : 'BULL',
+    },
+    {
+      pts: mapPts(mp.neutralPath),
+      color: goldColor,
+      fillSoft: isDark ? 'rgba(245, 196, 81, 0.13)' : 'rgba(155, 112, 32, 0.11)',
+      tag: isAr ? 'عرضي' : 'RANGE',
+    },
+    {
+      pts: mapPts(mp.bearishPath),
+      color: bearColor,
+      fillSoft: isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(201, 50, 50, 0.12)',
+      tag: isAr ? 'هبوط' : 'BEAR',
+    },
+  ].filter((s) => s.pts.length >= 2);
+
+  // Enforce vertical separation so the 3 endpoint badges never collide
+  const badgeItems = scenarios
+    .map((s) => {
+      const end = s.pts[s.pts.length - 1];
+      const preferredY = end.y < anchorY ? end.y - 15 : end.y + 4;
+      return { s, end, by: Math.max(plotTop + 2, Math.min(plotBottom - 15, preferredY)) };
+    })
+    .sort((a, b) => a.by - b.by);
+
+  const minGap = 16;
+  for (let i = 1; i < badgeItems.length; i++) {
+    if (badgeItems[i].by - badgeItems[i - 1].by < minGap) {
+      badgeItems[i].by = badgeItems[i - 1].by + minGap;
+    }
+  }
+  if (badgeItems.length > 0 && badgeItems[badgeItems.length - 1].by > plotBottom - 14) {
+    const overflow = badgeItems[badgeItems.length - 1].by - (plotBottom - 14);
+    for (const item of badgeItems) {
+      item.by = Math.max(plotTop + 2, item.by - overflow);
+    }
+  }
+
+  for (const { s, end, by } of badgeItems) {
+    ctx.save();
+    ctx.setLineDash([4, 3.5]);
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = s.color;
+    ctx.globalAlpha = 0.72;
+    ctx.beginPath();
+    ctx.moveTo(s.pts[0].x, s.pts[0].y);
+    for (let i = 1; i < s.pts.length; i++) {
+      ctx.lineTo(s.pts[i].x, s.pts[i].y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = s.color;
+    for (let i = 1; i < s.pts.length; i++) {
+      ctx.beginPath();
+      ctx.arc(s.pts[i].x, s.pts[i].y, i === s.pts.length - 1 ? 2.8 : 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const lbl = `${s.tag}?`;
+    ctx.font = isAr
+      ? '700 8.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+      : '700 8px "IBM Plex Mono", sans-serif';
+    const lw = ctx.measureText(lbl).width + 8;
+    const bx = Math.max(4, Math.min(plotRight - lw - 2, end.x - lw / 2));
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = s.fillSoft;
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 0.8;
+    drawRoundRect(ctx, bx, by, lw, 12.5, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = s.color;
+    ctx.fillText(lbl, bx + 4, by + 9);
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.fillStyle = goldColor;
+  ctx.beginPath();
+  ctx.arc(anchorX, anchorY, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  const drawInvTick = (price: number, color: string) => {
+    const iy = series.priceToCoordinate(price);
+    if (iy === null) return;
+    const yNum = Number(iy);
+    if (yNum < plotTop || yNum > plotBottom) return;
+    ctx.strokeStyle = color;
+    ctx.setLineDash([2, 2]);
+    ctx.lineWidth = 0.9;
+    ctx.globalAlpha = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(anchorX, yNum);
+    ctx.lineTo(Math.min(plotRight - 4, anchorX + 34), yNum);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  drawInvTick(mp.bullishInvalidation, bullColor);
+  drawInvTick(mp.bearishInvalidation, bearColor);
+  ctx.restore();
+}

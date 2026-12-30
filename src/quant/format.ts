@@ -1,3 +1,4 @@
+import { recordNonFatal } from '../lib/safeError';
 import type { BacktestTrade, EngineSettings, MarketSymbol } from './types';
 
 export function getDefaultSettings(_symbol: MarketSymbol = 'XAUUSD'): EngineSettings {
@@ -122,7 +123,7 @@ export function playSniperTone(): void {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.3);
-  } catch {
-    // Ignore autoplay errors silently
+  } catch (err) {
+    recordNonFatal('audio:playSniperTone', err);
   }
 }

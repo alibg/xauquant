@@ -27,6 +27,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice, formatTimestamp } from '../quant/format';
+import { evaluateStatisticalCalibration } from '../quant/calibration';
 import {
   detectInstitutionalManipulation,
   type ManipulationStatus,
@@ -276,6 +277,10 @@ export function IntelligenceDesk({
   const manipulationReport = useMemo(
     () => detectInstitutionalManipulation(snapshot, 10),
     [snapshot],
+  );
+  const calibrationReport = useMemo(
+    () => (backtest ? evaluateStatisticalCalibration(backtest.trades) : null),
+    [backtest],
   );
 
   const manipStatusLabel = (status: ManipulationStatus): string => {
@@ -2456,6 +2461,54 @@ export function IntelligenceDesk({
                       ))}
                     </div>
                   </section>
+
+                  {calibrationReport && (
+                    <section className="flex flex-col gap-2">
+                      <SectionLabel>
+                        {isAr ? 'المعايرة الإحصائية (DSR · Bootstrap)' : 'Statistical Calibration (DSR · Bootstrap)'}
+                      </SectionLabel>
+                      <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/30 p-3 text-[11px]">
+                        <div className="grid grid-cols-3 divide-x divide-[var(--agq-border)] text-center font-mono tabular-nums" dir="ltr">
+                          <div className="px-1.5">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">DSR</div>
+                            <div className="mt-0.5 text-[12px] font-bold text-[var(--agq-gold)]">
+                              {(calibrationReport.deflatedSharpeProb * 100).toFixed(0)}%
+                            </div>
+                          </div>
+                          <div className="px-1.5">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">
+                              {isAr ? 'مدى التوقع' : 'EXP P5–P95'}
+                            </div>
+                            <div className="mt-0.5 text-[11px] font-semibold text-[var(--agq-ink)]">
+                              {calibrationReport.bootstrap.expectancyP5R.toFixed(2)}..{calibrationReport.bootstrap.expectancyP95R.toFixed(2)}R
+                            </div>
+                          </div>
+                          <div className="px-1.5">
+                            <div className="text-[9px] text-[var(--agq-subtle)]">DD P95</div>
+                            <div className="mt-0.5 text-[11px] font-semibold text-[var(--agq-bear)]">
+                              -{calibrationReport.bootstrap.maxDrawdownP95R.toFixed(1)}R
+                            </div>
+                          </div>
+                        </div>
+                        {calibrationReport.walkForwardFolds.length > 0 && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-[var(--agq-border)]/70 pt-2 font-mono text-[9.5px] tabular-nums text-[var(--agq-muted)]" dir="ltr">
+                            {calibrationReport.walkForwardFolds.map((f) => (
+                              <span key={f.foldIndex}>
+                                F{f.foldIndex}:{' '}
+                                <strong className={f.netR >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}>
+                                  {f.netR >= 0 ? '+' : ''}
+                                  {f.netR.toFixed(1)}R
+                                </strong>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <p className="mt-2 border-t border-[var(--agq-border)]/70 pt-2 text-[9.5px] leading-relaxed text-[var(--agq-subtle)]">
+                          {isAr ? calibrationReport.summaryAr : calibrationReport.summaryEn}
+                        </p>
+                      </div>
+                    </section>
+                  )}
 
                   <section className="flex flex-col gap-2">
                     <SectionLabel>{isAr ? 'إعدادات التنفيذ' : 'Execution Controls'}</SectionLabel>

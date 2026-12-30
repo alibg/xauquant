@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { intervalSeconds } from '../quant/mtf';
 import { isPriceCompatible } from '../services/marketClient';
+import { recordNonFatal } from '../lib/safeError';
 import type {
   ActiveTab,
   Candle,
@@ -90,7 +91,8 @@ async function fetchDirectBinanceTradesFallback(symbol: MarketSymbol): Promise<M
       isLive: true,
       fetchedAt: new Date().toISOString(),
     };
-  } catch {
+  } catch (err) {
+    recordNonFatal('liveFeed:binanceTradesFallback', err);
     return null;
   }
 }
@@ -254,7 +256,8 @@ async function fetchDirectBinanceDepthFallback(symbol: MarketSymbol): Promise<Ma
       isLive: true,
       fetchedAt: new Date().toISOString(),
     };
-  } catch {
+  } catch (err) {
+    recordNonFatal('liveFeed:binanceDepthFallback', err);
     return null;
   }
 }
@@ -566,8 +569,8 @@ export function useLiveMarketFeed({
                 });
               }
             }
-          } catch {
-            // ignore malformed ws frame
+          } catch (err) {
+            recordNonFatal('liveFeed:ws:binance:frame', err);
           }
         };
         ws.onclose = () => {
@@ -577,7 +580,8 @@ export function useLiveMarketFeed({
           scheduleReconnect(() => connectBinance(attempt + 1), Math.min(6000, 900 * Math.pow(1.4, attempt)));
         };
         ws.onerror = () => ws.close();
-      } catch {
+      } catch (err) {
+        recordNonFatal('liveFeed:ws:binance:connect', err);
         venueSockets.binance = null;
       }
     };
@@ -652,8 +656,8 @@ export function useLiveMarketFeed({
                 });
               }
             }
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatal('liveFeed:ws:okx:frame', err);
           }
         };
         ws.onclose = () => {
@@ -664,7 +668,8 @@ export function useLiveMarketFeed({
           scheduleReconnect(() => connectOkx(attempt + 1), Math.min(6000, 1100 * Math.pow(1.4, attempt)));
         };
         ws.onerror = () => ws.close();
-      } catch {
+      } catch (err) {
+        recordNonFatal('liveFeed:ws:okx:connect', err);
         venueSockets.okx = null;
       }
     };
@@ -699,8 +704,8 @@ export function useLiveMarketFeed({
             const last = Number(d.lastPrice);
             const mid = bid > 500 && ask > bid ? (bid + ask) / 2 : last;
             if (mid > 500) pushCalibratedVenueTick('bybit', mid, 0);
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatal('liveFeed:ws:bybit:frame', err);
           }
         };
         ws.onclose = () => {
@@ -711,7 +716,8 @@ export function useLiveMarketFeed({
           scheduleReconnect(() => connectBybit(attempt + 1), Math.min(6000, 1200 * Math.pow(1.4, attempt)));
         };
         ws.onerror = () => ws.close();
-      } catch {
+      } catch (err) {
+        recordNonFatal('liveFeed:ws:bybit:connect', err);
         venueSockets.bybit = null;
       }
     };
@@ -762,8 +768,8 @@ export function useLiveMarketFeed({
         if (activeSockets.size === 0 || !q.source?.includes('Binance')) {
           commitPriceTick(q.price, 0);
         }
-      } catch {
-        // Silent background tick error
+      } catch (err) {
+        recordNonFatal('liveFeed:pollQuote', err);
       } finally {
         quoteInFlight = false;
       }
@@ -803,7 +809,8 @@ export function useLiveMarketFeed({
           lastDepthOkAt = Date.now();
           setDepth(direct);
         }
-      } catch {
+      } catch (err) {
+        recordNonFatal('liveFeed:pollDepth', err);
         const direct = await fetchDirectBinanceDepthFallback(symbol);
         if (active && direct) {
           lastDepthOkAt = Date.now();
@@ -845,7 +852,8 @@ export function useLiveMarketFeed({
           lastTapeOkAt = Date.now();
           setTape(direct);
         }
-      } catch {
+      } catch (err) {
+        recordNonFatal('liveFeed:pollTape', err);
         const direct = await fetchDirectBinanceTradesFallback(symbol);
         if (active && direct) {
           lastTapeOkAt = Date.now();
@@ -915,8 +923,8 @@ export function useLiveMarketFeed({
             ws.onclose = null;
             ws.onerror = null;
             ws.close();
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatal(`liveFeed:ws:${venue}:close`, err);
           }
         }
       });

@@ -1,5 +1,5 @@
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { doc, getDoc, getDocFromServer, serverTimestamp, setDoc } from 'firebase/firestore';
+import { recordNonFatal } from '../lib/safeError';
 import {
   createContext,
   useCallback,
@@ -40,13 +40,15 @@ function sanitizeDisplayName(user: User): string {
 
 async function ensureUserProfile(user: User): Promise<void> {
   if (!user.emailVerified) return;
+  const { doc, getDoc, getDocFromServer, serverTimestamp, setDoc } = await import('firebase/firestore');
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   try {
     let snap;
     try {
       snap = await getDocFromServer(ref);
-    } catch {
+    } catch (err) {
+      recordNonFatal('firebase:serverProfileFallback', err);
       snap = await getDoc(ref);
     }
     const existingData = snap.exists() ? (snap.data() as Record<string, unknown> | undefined) : undefined;

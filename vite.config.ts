@@ -121,7 +121,17 @@ export default defineConfig(() => {
           codeSplitting: {
             groups: [
               {
-                name: 'vendor-firebase',
+                name: 'vendor-firebase-firestore',
+                test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)[\\/]/,
+                priority: 35,
+              },
+              {
+                name: 'vendor-firebase-auth',
+                test: /node_modules[\\/](@firebase[\\/]auth|firebase[\\/]auth)[\\/]/,
+                priority: 34,
+              },
+              {
+                name: 'vendor-firebase-core',
                 test: /node_modules[\\/](firebase|@firebase)[\\/]/,
                 priority: 30,
               },

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { recordNonFatal } from '../lib/safeError';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -39,8 +40,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       if ('serviceWorker' in navigator) {
         void navigator.serviceWorker.getRegistrations().then((regs) => Promise.all(regs.map((r) => r.unregister())));
       }
-    } catch {
-      // ignore cleanup errors
+    } catch (err) {
+      recordNonFatal('errorBoundary:hardReloadCleanup', err);
     }
     window.setTimeout(() => window.location.reload(), 120);
   };

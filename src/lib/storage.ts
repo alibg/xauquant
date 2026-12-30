@@ -1,4 +1,5 @@
 import { getDefaultSettings } from '../quant/format';
+import { recordNonFatal } from './safeError';
 import type { EngineSettings, MarketSymbol } from '../quant/types';
 
 export const STORAGE_KEYS = {
@@ -17,7 +18,8 @@ export function readJsonStorage<T>(key: string, fallback: T): T {
     const raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (err) {
+    recordNonFatal(`storage:read:${key}`, err);
     return fallback;
   }
 }
@@ -25,8 +27,8 @@ export function readJsonStorage<T>(key: string, fallback: T): T {
 export function writeJsonStorage<T>(key: string, value: T): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota or privacy-mode failures
+  } catch (err) {
+    recordNonFatal(`storage:write:${key}`, err);
   }
 }
 

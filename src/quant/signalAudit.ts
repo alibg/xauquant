@@ -1,3 +1,4 @@
+import { recordNonFatal } from '../lib/safeError';
 import type { MarketSymbol, SignalDirection, Timeframe } from './types';
 
 export const AUDIT_VERSION = '2.7.0';
@@ -111,7 +112,8 @@ export function loadAuditLog(): ImmutableSignalLogEntry[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter(isValidAuditEntry).slice(-MAX_AUDIT_ENTRIES) : [];
-  } catch {
+  } catch (err) {
+    recordNonFatal('signalAudit:load', err);
     return [];
   }
 }
@@ -120,7 +122,7 @@ export function saveAuditLog(entries: readonly ImmutableSignalLogEntry[]): void 
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(entries.slice(-MAX_AUDIT_ENTRIES)));
-  } catch {
-    // Ignore storage quota failures
+  } catch (err) {
+    recordNonFatal('signalAudit:save', err);
   }
 }

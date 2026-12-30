@@ -705,8 +705,8 @@ export async function handleCandlesRequest(
             fetchedAt: new Date().toISOString(),
             connectionStatus: 'CONNECTED',
           };
-        } catch {
-          // Graceful fallback to Yahoo Futures / Gold-API Spot
+        } catch (err) {
+          void err; // Graceful fallback to Yahoo Futures / Gold-API Spot
         }
       }
 
@@ -716,7 +716,8 @@ export async function handleCandlesRequest(
           (async () => {
             try {
               return await fetchYahooFutures('XAUUSD', intervalRaw, fetchLimit);
-            } catch {
+            } catch (err) {
+              void err; // Fallback from Yahoo Futures to Binance PAXGUSDT klines
               return await fetchBinanceKlines('PAXGUSDT', intervalRaw, fetchLimit);
             }
           })(),
@@ -839,8 +840,8 @@ export async function handleQuoteRequest(
             isLive: true,
             fetchedAt: new Date().toISOString(),
           };
-        } catch {
-          // Graceful fallback to Gold-API Spot / PAXGUSDT
+        } catch (err) {
+          void err; // Graceful fallback to Gold-API Spot / PAXGUSDT
         }
       }
 
@@ -884,13 +885,14 @@ export async function handleQuoteRequest(
       pruneCache(quoteCache, 16);
       quoteCache.set(symbolRaw, { expiresAt: Date.now() + ttlMs, data: payload });
       return { status: 200, body: payload, cacheSeconds: usedTwelveData ? 4 : 2 };
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Live quote temporarily unavailable';
       return {
         status: 503,
         body: {
           symbol: symbolRaw,
           isLive: false,
-          error: 'Live quote temporarily unavailable',
+          error: detail || 'Live quote temporarily unavailable',
         },
         cacheSeconds: 0,
       };
@@ -1268,13 +1270,14 @@ export async function handleDepthRequest(
       pruneCache(depthCache, 8);
       depthCache.set(symbolRaw, { expiresAt: Date.now() + 4_000, data: payload });
       return { status: 200, body: payload, cacheSeconds: 4 };
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Exchange gold order books temporarily unavailable';
       return {
         status: 503,
         body: {
           symbol: symbolRaw,
           isLive: false,
-          error: 'Exchange gold order books temporarily unavailable',
+          error: detail || 'Exchange gold order books temporarily unavailable',
         },
         cacheSeconds: 0,
       };
@@ -1607,13 +1610,14 @@ export async function handleTradesRequest(
       pruneCache(tradesCache, 8);
       tradesCache.set(symbolRaw, { expiresAt: Date.now() + 4_000, data: payload });
       return { status: 200, body: payload, cacheSeconds: 4 };
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'Exchange gold live trade tape temporarily unavailable';
       return {
         status: 503,
         body: {
           symbol: symbolRaw,
           isLive: false,
-          error: 'Exchange gold live trade tape temporarily unavailable',
+          error: detail || 'Exchange gold live trade tape temporarily unavailable',
         },
         cacheSeconds: 0,
       };

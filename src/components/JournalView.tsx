@@ -19,6 +19,7 @@ import { formatPrice, formatUsd } from '../quant/format';
 import { isAutoJournalId } from '../quant/autoJournal';
 import type { JournalEntry, Language, MarketSymbol, SignalDirection, Timeframe } from '../quant/types';
 import { isTerminalJournalStatus } from '../services/journalStore';
+import { recordNonFatal } from '../lib/safeError';
 
 interface CloudUserSummary {
   displayName: string;
@@ -308,8 +309,8 @@ export function JournalView({
         if (cleaned.length > 0) {
           onImport(cleaned);
         }
-      } catch {
-        // Ignore invalid JSON file
+      } catch (err) {
+        recordNonFatal('journal:importJson', err);
       }
     };
     reader.readAsText(file);

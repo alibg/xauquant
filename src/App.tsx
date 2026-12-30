@@ -9,6 +9,7 @@ import { useFirebaseAuth } from './contexts/FirebaseContext';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
 import { TRANSLATIONS } from './i18n/translations';
 import { hydrateSettingsMap, readJsonStorage, STORAGE_KEYS, writeJsonStorage } from './lib/storage';
+import { recordNonFatal } from './lib/safeError';
 import {
   createCloudJournalEntry,
   deleteCloudJournalEntry,
@@ -141,8 +142,8 @@ export default function App() {
         if (parsed === 'dark' || parsed === 'light') return parsed;
       }
       if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) return 'dark';
-    } catch {
-      // fall back to light
+    } catch (err) {
+      recordNonFatal('app:themeInit', err);
     }
     return 'light';
   });
@@ -394,8 +395,8 @@ export default function App() {
             ),
           );
         }
-      } catch {
-        // ignore malformed cross-tab payload
+      } catch (err) {
+        recordNonFatal('app:crossTabStorageSync', err);
       }
     };
     window.addEventListener('storage', onStorage);
@@ -542,7 +543,8 @@ export default function App() {
           let fallbackJson: MarketDataset | null = null;
           try {
             fallbackJson = (await primaryRes.json()) as MarketDataset;
-          } catch {
+          } catch (err) {
+            recordNonFatal('app:primaryErrorJsonParse', err);
             fallbackJson = null;
           }
           data = fallbackJson ?? {
@@ -659,7 +661,10 @@ export default function App() {
               }
               const directHtf = await fetchBrowserLiveDataset(sym, htf, htfLimit, controller.signal);
               htfResponses.push({ htf, data: directHtf });
-            } catch {
+            } catch (err) {
+              if (!controller.signal.aborted) {
+                recordNonFatal(`app:htfFetch:${htf}`, err);
+              }
               htfResponses.push({ htf, data: null });
             }
           }
