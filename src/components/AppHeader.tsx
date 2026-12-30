@@ -190,20 +190,24 @@ export const AppHeader = memo(function AppHeader({
       />
 
       <div className="grid h-12 md:h-[52px] grid-cols-[auto_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-4 px-2 sm:px-5">
-        {/* ZONE 1: Minimal Brand Wordmark */}
+        {/* ZONE 1: Institutional Sniper A Crest + Stacked ALI SNIPER Wordmark */}
         <div className="flex h-full items-center justify-self-start min-w-0">
           <button
             type="button"
             onClick={() => onChangeTab('terminal')}
-            className="group flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+            className="group flex flex-col items-center justify-center gap-[3px] py-1 whitespace-nowrap shrink-0 cursor-pointer"
             dir="ltr"
-            aria-label="ALI QUANT"
+            aria-label="ALI SNIPER"
           >
-            <BrandMark size={18} framed={false} />
-            <span className="font-mono text-[10.5px] sm:text-[13px] font-bold tracking-[0.05em] sm:tracking-[0.11em] leading-none">
-              <span className="text-[var(--agq-ink)]">ALI</span>{' '}
-              <span className="text-[var(--agq-gold)] transition-opacity duration-150 group-hover:opacity-80">
-                QUANT
+            <BrandMark size={22} framed={false} />
+            <span className="flex items-center gap-[3.5px] font-latin text-[7.5px] sm:text-[8.5px] font-bold uppercase tracking-[0.16em] sm:tracking-[0.22em] leading-none">
+              <span className="text-[var(--agq-ink)]">ALI</span>
+              <span
+                aria-hidden="true"
+                className="h-[3px] w-[3px] rotate-45 bg-[var(--agq-gold)]/85 shrink-0"
+              />
+              <span className="font-extrabold text-[var(--agq-gold)] transition-opacity duration-150 group-hover:opacity-80">
+                SNIPER
               </span>
             </span>
           </button>
