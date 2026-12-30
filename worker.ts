@@ -77,8 +77,18 @@ export default {
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const res = await env.ASSETS.fetch(request);
+      const headers = new Headers(res.headers);
+      headers.set('X-Content-Type-Options', 'nosniff');
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
     }
-    return new Response('Assets binding not configured', { status: 500 });
+    return new Response('Assets binding not configured', {
+      status: 500,
+      headers: { 'X-Content-Type-Options': 'nosniff' },
+    });
   },
 };

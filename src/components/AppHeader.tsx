@@ -481,13 +481,7 @@ export const AppHeader = memo(function AppHeader({
                   <div className="flex flex-col gap-0.5">
                     {[
                       {
-                        label: isAr ? 'الشارت الحي والرادار' : 'Live Chart & Radar',
-                        icon: TrendingUp,
-                        active: tab === 'terminal' && !deskOpen,
-                        onClick: () => runMenuAction(() => onChangeTab('terminal')),
-                      },
-                      {
-                        label: isAr ? 'نبض السوق والسيولة' : 'Market Pulse & Depth',
+                        label: isAr ? 'مركز البيانات والسيولة' : 'Data Center & Pulse',
                         icon: Activity,
                         active: false,
                         onClick: () =>
@@ -495,6 +489,12 @@ export const AppHeader = memo(function AppHeader({
                             if (tab !== 'terminal') onChangeTab('terminal');
                             onOpenDesk('overview');
                           }),
+                      },
+                      {
+                        label: isAr ? 'الشارت الحي والرادار' : 'Live Chart & Radar',
+                        icon: TrendingUp,
+                        active: tab === 'terminal' && !deskOpen,
+                        onClick: () => runMenuAction(() => onChangeTab('terminal')),
                       },
                       {
                         label: isAr ? 'تحليل الصفقة والذكاء (IFCA)' : 'Signal Intelligence (IFCA)',

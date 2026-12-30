@@ -647,16 +647,38 @@ export async function handleCandlesRequest(
 
   const limitRaw = limitTrimmed === '' ? 420 : Number.parseInt(limitTrimmed, 10);
   const limit = Math.min(Math.max(limitRaw, 120), 4000);
-  const cacheKey = `${symbolRaw}:${intervalRaw}:${limit}`;
+  // Bucket upstream fetch/cache limits into multiples of 100 so arbitrary ?limit= values cannot bypass cache.
+  const fetchLimit = Math.min(4000, Math.ceil(limit / 100) * 100);
+  const cacheKey = `${symbolRaw}:${intervalRaw}:${fetchLimit}`;
+
+  const slicePayload = (data: CandlesPayload): CandlesPayload => {
+    if (data.candles.length <= limit) return data;
+    const sliced = data.candles.slice(-limit);
+    return {
+      ...data,
+      candles: sliced,
+      change24hPct: compute24hChange(sliced, intervalRaw),
+    };
+  };
 
   const cached = candlesCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
-    return { status: 200, body: cached.data, cacheSeconds: cached.data.isFallback ? 0 : 4 };
+    const isErr = cached.data.isFallback;
+    return {
+      status: isErr ? 503 : 200,
+      body: isErr ? cached.data : slicePayload(cached.data),
+      cacheSeconds: isErr ? 0 : 4,
+    };
   }
 
   if (ALLOW_SHARED_INFLIGHT) {
     const existingFlight = inFlightCandles.get(cacheKey);
-    if (existingFlight) return existingFlight;
+    if (existingFlight) {
+      return existingFlight.then((res) => {
+        if (res.status !== 200 || !('candles' in res.body)) return res;
+        return { ...res, body: slicePayload(res.body) };
+      });
+    }
   }
 
   const flight = (async () => {
@@ -667,7 +689,7 @@ export async function handleCandlesRequest(
       // Prefer Twelve Data real spot OHLC when TWELVEDATA_API_KEY is configured
       if (tdKey) {
         try {
-          const tdData = await fetchTwelveDataCandles(symbolRaw, intervalRaw, limit, tdKey);
+          const tdData = await fetchTwelveDataCandles(symbolRaw, intervalRaw, fetchLimit, tdKey);
           const last = tdData.candles[tdData.candles.length - 1];
           usedTwelveData = true;
           payload = {
@@ -693,9 +715,9 @@ export async function handleCandlesRequest(
           fetchGoldSpotPrice(),
           (async () => {
             try {
-              return await fetchYahooFutures('XAUUSD', intervalRaw, limit);
+              return await fetchYahooFutures('XAUUSD', intervalRaw, fetchLimit);
             } catch {
-              return await fetchBinanceKlines('PAXGUSDT', intervalRaw, limit);
+              return await fetchBinanceKlines('PAXGUSDT', intervalRaw, fetchLimit);
             }
           })(),
         ]);
@@ -750,7 +772,7 @@ export async function handleCandlesRequest(
               : 24_000;
       pruneCache(candlesCache, 128);
       candlesCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: payload });
-      return { status: 200, body: payload, cacheSeconds: Math.round(ttlMs / 1000) };
+      return { status: 200, body: slicePayload(payload), cacheSeconds: Math.round(ttlMs / 1000) };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Upstream market data unavailable';
       // v2.7.0 non-negotiable rule: NEVER invent or simulate candles in live mode.

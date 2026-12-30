@@ -64,13 +64,53 @@ export function appendAuditEvents(
   return merged.length > MAX_AUDIT_ENTRIES ? merged.slice(-MAX_AUDIT_ENTRIES) : merged;
 }
 
+const VALID_AUDIT_STATUSES = new Set<AuditSignalStatus>([
+  'WATCHING',
+  'DEVELOPING',
+  'CONFIRMED',
+  'ACTIVE',
+  'INVALIDATED',
+  'COMPLETED',
+]);
+
+function isValidAuditEntry(value: unknown): value is ImmutableSignalLogEntry {
+  if (typeof value !== 'object' || value === null) return false;
+  const e = value as Record<string, unknown>;
+  return (
+    typeof e.eventId === 'string' &&
+    typeof e.signalId === 'string' &&
+    typeof e.recordedAt === 'string' &&
+    typeof e.signalTime === 'number' &&
+    Number.isFinite(e.signalTime) &&
+    e.symbol === 'XAUUSD' &&
+    typeof e.interval === 'string' &&
+    (e.direction === 'LONG' || e.direction === 'SHORT') &&
+    (e.certainty === 'PROVISIONAL' || e.certainty === 'CONFIRMED') &&
+    typeof e.status === 'string' &&
+    VALID_AUDIT_STATUSES.has(e.status as AuditSignalStatus) &&
+    typeof e.entry === 'number' &&
+    Number.isFinite(e.entry) &&
+    typeof e.stopLoss === 'number' &&
+    Number.isFinite(e.stopLoss) &&
+    typeof e.tp1 === 'number' &&
+    Number.isFinite(e.tp1) &&
+    typeof e.tp2 === 'number' &&
+    Number.isFinite(e.tp2) &&
+    typeof e.tp3 === 'number' &&
+    Number.isFinite(e.tp3) &&
+    typeof e.score === 'number' &&
+    Number.isFinite(e.score) &&
+    typeof e.note === 'string'
+  );
+}
+
 export function loadAuditLog(): ImmutableSignalLogEntry[] {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return [];
     const raw = window.localStorage.getItem(AUDIT_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ImmutableSignalLogEntry[]) : [];
+    return Array.isArray(parsed) ? parsed.filter(isValidAuditEntry).slice(-MAX_AUDIT_ENTRIES) : [];
   } catch {
     return [];
   }

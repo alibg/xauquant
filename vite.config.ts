@@ -105,6 +105,12 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
           }
+          // Keep workspace public/assets/aistudio intact for chat attachments,
+          // but never publish unreferenced screenshots in production bundles.
+          const distScreenshots = path.resolve(distDir, 'assets/aistudio');
+          if (fs.existsSync(distScreenshots)) {
+            fs.rmSync(distScreenshots, { recursive: true, force: true });
+          }
         },
       },
     ],
