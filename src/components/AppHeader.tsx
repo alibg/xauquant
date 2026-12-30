@@ -244,7 +244,7 @@ export const AppHeader = memo(function AppHeader({
             </span>
 
             <span
-              className={`min-w-[62px] sm:min-w-[74px] text-center font-mono text-[12px] sm:text-[14px] font-extrabold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
+              className={`w-[68px] sm:w-[80px] shrink-0 text-center font-mono text-[12px] sm:text-[14px] font-extrabold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
                 livePrice === null
                   ? 'text-[var(--agq-subtle)]'
                   : tickDir === 'up'
@@ -259,22 +259,22 @@ export const AppHeader = memo(function AppHeader({
 
             <span
               aria-hidden="true"
-              className={`text-center font-mono text-[8.5px] leading-none transition-opacity duration-150 ${
+              className={`inline-block w-2.5 shrink-0 text-center font-mono text-[8.5px] leading-none transition-opacity duration-150 ${
                 tickDir === 'up'
-                  ? 'w-2.5 text-[var(--agq-bull)] opacity-100'
+                  ? 'text-[var(--agq-bull)] opacity-100'
                   : tickDir === 'down'
-                    ? 'w-2.5 text-[var(--agq-bear)] opacity-100'
-                    : 'hidden sm:inline-block sm:w-2.5 opacity-0'
+                    ? 'text-[var(--agq-bear)] opacity-100'
+                    : 'opacity-0'
               }`}
             >
-              {tickDir === 'up' ? '▲' : '▼'}
+              {tickDir === 'down' ? '▼' : '▲'}
             </span>
 
             {livePrice !== null && (
               <>
                 <span className="hidden sm:inline h-3 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
                 <span
-                  className={`hidden sm:inline min-w-[46px] text-end font-mono text-[10.5px] font-bold leading-none tabular-nums ${
+                  className={`hidden sm:inline-block sm:w-[54px] shrink-0 text-end font-mono text-[10.5px] font-bold leading-none tabular-nums ${
                     changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
                   }`}
                 >
@@ -298,7 +298,7 @@ export const AppHeader = memo(function AppHeader({
                 aria-expanded={tfMenuOpen}
                 aria-label={isAr ? 'الإطار الزمني' : 'Timeframe'}
                 title={isAr ? 'اختيار الإطار الزمني' : 'Select Timeframe'}
-                className={`relative flex h-8 items-center gap-0.5 sm:gap-1 rounded-xl border px-1.5 sm:px-2.5 font-mono text-[11px] font-bold leading-none transition-colors duration-150 whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer ${
+                className={`relative flex h-8 min-w-[48px] sm:min-w-[56px] items-center justify-center gap-0.5 sm:gap-1 rounded-xl border px-1.5 sm:px-2.5 font-mono text-[11px] font-bold leading-none transition-colors duration-150 whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer ${
                   tfMenuOpen
                     ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
                     : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-gold)] hover:border-[var(--agq-gold-border)] hover:bg-[var(--agq-gold-soft)]/50'
@@ -306,7 +306,7 @@ export const AppHeader = memo(function AppHeader({
               >
                 <span>{interval.toUpperCase()}</span>
                 <ChevronDown
-                  className={`h-3 w-3 opacity-75 transition-transform duration-150 ${tfMenuOpen ? 'rotate-180' : ''}`}
+                  className={`h-3 w-3 shrink-0 opacity-75 transition-transform duration-150 ${tfMenuOpen ? 'rotate-180' : ''}`}
                 />
               </button>
 
@@ -367,25 +367,23 @@ export const AppHeader = memo(function AppHeader({
             </div>
           )}
 
-          {tab === 'terminal' && selectedSignal && (
-            <>
-              <span className="hidden xl:inline h-3.5 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
-              <span
-                className={`hidden xl:inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold tabular-nums ${setupToneClass}`}
-              >
-                <span className="font-extrabold tracking-wide">{sigIsLong ? '▲ BUY' : '▼ SELL'}</span>
-                <span className="opacity-85">
-                  {selectedTradeClosed
-                    ? `${selectedTradeStatus} ${selectedTradeRLabel}`
-                    : `LIVE ${selectedTradeRLabel}`}
-                </span>
-              </span>
-            </>
-          )}
         </div>
 
-        {/* ZONE 3: Strictly ONE Unified Platform Menu Button */}
-        <div className="flex items-center justify-self-end shrink-0">
+        {/* ZONE 3: Strictly ONE Unified Platform Menu Button (+ xl trade status) */}
+        <div className="flex items-center justify-self-end gap-2.5 shrink-0">
+          {tab === 'terminal' && selectedSignal && (
+            <span
+              dir="ltr"
+              className={`hidden xl:inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold tabular-nums whitespace-nowrap ${setupToneClass}`}
+            >
+              <span className="font-extrabold tracking-wide">{sigIsLong ? '▲ BUY' : '▼ SELL'}</span>
+              <span className="opacity-85">
+                {selectedTradeClosed
+                  ? `${selectedTradeStatus} ${selectedTradeRLabel}`
+                  : `LIVE ${selectedTradeRLabel}`}
+              </span>
+            </span>
+          )}
           <div ref={mainMenuRef} className="relative">
             <button
               type="button"
