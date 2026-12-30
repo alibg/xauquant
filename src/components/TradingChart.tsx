@@ -86,11 +86,12 @@ export const TradingChart = memo(function TradingChart({
   riskUsd = 100,
   settings,
   livePrice = null,
-  isLiveFeed = true,
   engineMode = 'IFCA',
   onToggleEngineMode,
   ifcaCounts = null,
   onToggleOverlay,
+  onToggleLang,
+  onToggleTheme,
   dataQuality = null,
   marketPath = null,
 }: TradingChartProps) {
@@ -147,16 +148,12 @@ export const TradingChart = memo(function TradingChart({
   const candleTimeToIdxRef = useRef<Map<number, number>>(new Map());
   const outcomeBySignalIdRef = useRef<Map<string, ResolvedTradeOutcome>>(new Map());
   const sortedSignalsRef = useRef<QuantSignal[]>([]);
-  const lastHoveredIdxRef = useRef<number | null>(null);
-  const hoverRafRef = useRef<number | null>(null);
-  const pendingHoverIdxRef = useRef<number | null>(null);
   const lastDataCandlesRef = useRef<Candle[] | null>(null);
   const lastDataCvdRef = useRef<boolean>(overlays.cvd);
   const lastDataEmaRef = useRef<boolean>(overlays.ema);
   const lastDataThemeRef = useRef<'light' | 'dark'>(theme);
   const sniperCanvasClearedRef = useRef<boolean>(true);
   const lastPointerMoveRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
-
   const [showMarketPath, setShowMarketPath] = useState<boolean>(true);
 
   snapshotRef.current = snapshot;
@@ -176,7 +173,6 @@ export const TradingChart = memo(function TradingChart({
   showMarketPathRef.current = showMarketPath;
   onSelectSignalRef.current = onSelectSignal;
 
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredSignal, setHoveredSignal] = useState<boolean>(false);
   const [inspectedSignalId, setInspectedSignalId] = useState<string | null>(null);
   const [inspectedAnnotation, setInspectedAnnotation] = useState<AnnotationInfo | null>(null);
@@ -2550,21 +2546,6 @@ export const TradingChart = memo(function TradingChart({
       drawSniperLayerRef.current(performance.now());
     });
 
-    chart.subscribeCrosshairMove((param) => {
-      const nextIdx = param.time ? (candleTimeToIdxRef.current.get(Number(param.time)) ?? null) : null;
-      if (nextIdx === lastHoveredIdxRef.current) return;
-      pendingHoverIdxRef.current = nextIdx;
-      if (hoverRafRef.current !== null) return;
-      hoverRafRef.current = window.requestAnimationFrame(() => {
-        hoverRafRef.current = null;
-        const val = pendingHoverIdxRef.current;
-        if (val !== lastHoveredIdxRef.current) {
-          lastHoveredIdxRef.current = val;
-          setHoveredIdx(val);
-        }
-      });
-    });
-
     chart.subscribeClick((param) => {
       const snap = snapshotRef.current;
       if (!snap) return;
@@ -2635,7 +2616,6 @@ export const TradingChart = memo(function TradingChart({
     return () => {
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
       if (sniperRafRef.current !== null) window.cancelAnimationFrame(sniperRafRef.current);
-      if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
       ro.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -2842,7 +2822,7 @@ export const TradingChart = memo(function TradingChart({
   useEffect(() => {
     scheduleOverlayDraw();
     drawSniperLayerRef.current(performance.now());
-  }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, engineMode, marketPath, showMarketPath]);
+  }, [overlays, selectedSignal, trades, isExplicitSelection, lang, theme, riskUsd, marketPath, showMarketPath]);
 
   // 3b) Lightweight ~24fps animation loop exclusively for the Sniper Expert reticle overlay
   useEffect(() => {
@@ -3022,28 +3002,6 @@ export const TradingChart = memo(function TradingChart({
     }
   }, [subscribeLiveTick, liveTick, overlays.cvd, theme]);
 
-  const lastIdx = snapshot && snapshot.candles.length > 0 ? snapshot.candles.length - 1 : null;
-  const activeIdx =
-    hoveredIdx !== null && snapshot && hoveredIdx < snapshot.candles.length
-      ? hoveredIdx
-      : lastIdx;
-  const baseReadoutCandle: Candle | null =
-    activeIdx !== null && snapshot ? snapshot.candles[activeIdx] : null;
-  const readoutCandle: Candle | null =
-    baseReadoutCandle &&
-    lastIdx !== null &&
-    activeIdx === lastIdx &&
-    liveTick &&
-    liveTick.time >= baseReadoutCandle.time
-      ? liveTick
-      : baseReadoutCandle;
-  const symbol = snapshot?.symbol ?? 'XAUUSD';
-  const isUp = readoutCandle ? readoutCandle.close >= readoutCandle.open : true;
-  const barPct =
-    readoutCandle && readoutCandle.open > 0
-      ? ((readoutCandle.close - readoutCandle.open) / readoutCandle.open) * 100
-      : 0;
-
   useEffect(() => {
     setInspectedSignalId(null);
     setInspectedAnnotation(null);
@@ -3133,19 +3091,14 @@ export const TradingChart = memo(function TradingChart({
       className="relative flex h-full w-full flex-col overflow-hidden select-none bg-[var(--agq-chart)]"
       dir="ltr"
     >
-      {readoutCandle && snapshot && (
+      {snapshot && (
         <ChartHudBar
           snapshot={snapshot}
-          readoutCandle={readoutCandle}
-          symbol={symbol}
           lang={lang}
-          isUp={isUp}
-          barPct={barPct}
-          isLiveFeed={isLiveFeed}
+          theme={theme}
           engineMode={engineMode}
           onToggleEngineMode={onToggleEngineMode}
           ifcaCounts={ifcaCounts}
-          dataQuality={dataQuality}
           marketPath={marketPath}
           showMarketPath={showMarketPath}
           onToggleMarketPath={() => {
@@ -3158,6 +3111,8 @@ export const TradingChart = memo(function TradingChart({
           }}
           overlays={overlays}
           onToggleOverlay={onToggleOverlay}
+          onToggleLang={onToggleLang}
+          onToggleTheme={onToggleTheme}
         />
       )}
 

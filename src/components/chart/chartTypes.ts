@@ -46,6 +46,8 @@ export interface TradingChartProps {
   onToggleEngineMode?: () => void;
   ifcaCounts?: { approved: number; total: number } | null;
   onToggleOverlay?: (key: keyof ChartOverlays) => void;
+  onToggleLang?: () => void;
+  onToggleTheme?: () => void;
   onChartReadyToggle?: () => void;
   dataQuality?: DataQualityReport | null;
   marketPath?: MarketPathProjection | null;

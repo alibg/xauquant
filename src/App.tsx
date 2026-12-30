@@ -1715,6 +1715,8 @@ export default function App() {
                         onToggleEngineMode={handleToggleEngineMode}
                         ifcaCounts={ifcaCounts}
                         onToggleOverlay={toggleOverlay}
+                        onToggleLang={handleToggleLang}
+                        onToggleTheme={handleToggleTheme}
                         dataQuality={dataQuality}
                         marketPath={marketPath}
                       />

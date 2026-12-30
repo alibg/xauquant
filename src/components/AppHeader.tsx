@@ -259,12 +259,12 @@ export const AppHeader = memo(function AppHeader({
 
             <span
               aria-hidden="true"
-              className={`w-2.5 text-center font-mono text-[8.5px] leading-none transition-opacity duration-150 ${
+              className={`text-center font-mono text-[8.5px] leading-none transition-opacity duration-150 ${
                 tickDir === 'up'
-                  ? 'text-[var(--agq-bull)] opacity-100'
+                  ? 'w-2.5 text-[var(--agq-bull)] opacity-100'
                   : tickDir === 'down'
-                    ? 'text-[var(--agq-bear)] opacity-100'
-                    : 'opacity-0'
+                    ? 'w-2.5 text-[var(--agq-bear)] opacity-100'
+                    : 'hidden sm:inline-block sm:w-2.5 opacity-0'
               }`}
             >
               {tickDir === 'up' ? '▲' : '▼'}
