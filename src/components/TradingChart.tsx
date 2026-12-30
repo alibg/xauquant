@@ -18,6 +18,10 @@ import {
 } from 'lightweight-charts';
 import type { DataQualityReport } from '../quant/dataQuality';
 import { formatPrice, formatTimestamp } from '../quant/format';
+import {
+  detectInstitutionalManipulation,
+  type InstitutionalManipulationReport,
+} from '../quant/manipulation';
 import type { MarketPathProjection } from '../quant/marketPath';
 import {
   buildSignalOutcomeMap,
@@ -404,6 +408,12 @@ export const TradingChart = memo(function TradingChart({
   const engineModeRef = useRef<EngineMode>(engineMode);
   const dataQualityRef = useRef<DataQualityReport | null>(dataQuality);
   const marketPathRef = useRef<MarketPathProjection | null>(marketPath);
+  const manipulationReport = useMemo(
+    () => detectInstitutionalManipulation(snapshot, 10),
+    [snapshot],
+  );
+  const manipulationRef = useRef<InstitutionalManipulationReport>(manipulationReport);
+  manipulationRef.current = manipulationReport;
   const showMarketPathRef = useRef<boolean>(true);
   const lastSymbolIntervalRef = useRef<string>('');
   const signalHitboxesRef = useRef<SignalHitbox[]>([]);
@@ -2401,6 +2411,7 @@ export const TradingChart = memo(function TradingChart({
 
       const bullPts = mapPts(mp.bullishPath);
       const bearPts = mapPts(mp.bearishPath);
+      const neutralPts = mapPts(mp.neutralPath);
 
       const strokeScenario = (pts: typeof bullPts, color: string, fillSoft: string, tag: string) => {
         if (pts.length < 2) return;
@@ -2451,6 +2462,12 @@ export const TradingChart = memo(function TradingChart({
         isAr ? 'صعود' : 'BULL',
       );
       strokeScenario(
+        neutralPts,
+        goldColor,
+        isDark ? 'rgba(245, 196, 81, 0.13)' : 'rgba(155, 112, 32, 0.11)',
+        isAr ? 'عرضي' : 'RANGE',
+      );
+      strokeScenario(
         bearPts,
         bearColor,
         isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(201, 50, 50, 0.12)',
@@ -2482,6 +2499,48 @@ export const TradingChart = memo(function TradingChart({
       drawInvTick(mp.bullishInvalidation, bullColor);
       drawInvTick(mp.bearishInvalidation, bearColor);
       ctx2.restore();
+
+      // Subtle marker for latest active Institutional Manipulation event (if visible)
+      const activeManip = manipulationRef.current.latestActive;
+      if (activeManip && overlaysRef.current.zones) {
+        const mxRaw = barToX(activeManip.barIndex, activeManip.time);
+        const myHighRaw = series.priceToCoordinate(activeManip.priceZone.high);
+        const myLowRaw = series.priceToCoordinate(activeManip.priceZone.low);
+        if (mxRaw !== null && myHighRaw !== null && myLowRaw !== null) {
+          const mx = Number(mxRaw);
+          const yTop = Math.max(plotTop + 4, Math.min(Number(myHighRaw), Number(myLowRaw)));
+          const yBot = Math.min(plotBottom - 4, Math.max(Number(myHighRaw), Number(myLowRaw)));
+          const zoneH = Math.max(6, yBot - yTop);
+          const zoneW = Math.max(24, Math.min(92, plotRight - mx - 6));
+          if (mx >= 0 && mx < plotRight - 18 && yBot > plotTop && yTop < plotBottom) {
+            const mColor = activeManip.direction === 'BULLISH' ? bullColor : bearColor;
+            ctx2.save();
+            ctx2.globalAlpha = isDark ? 0.14 : 0.11;
+            ctx2.fillStyle = mColor;
+            ctx2.fillRect(mx, yTop, zoneW, zoneH);
+            ctx2.globalAlpha = 0.6;
+            ctx2.strokeStyle = mColor;
+            ctx2.setLineDash([3, 2]);
+            ctx2.lineWidth = 0.9;
+            ctx2.strokeRect(mx, yTop, zoneW, zoneH);
+            ctx2.setLineDash([]);
+
+            const shortTag = `${activeManip.type.replace(/_/g, ' ')} · ${activeManip.evidenceScore}`;
+            ctx2.font = '700 7.5px "IBM Plex Mono", sans-serif';
+            const tw = ctx2.measureText(shortTag).width + 8;
+            const lx = Math.max(4, Math.min(plotRight - tw - 4, mx));
+            const ly = activeManip.direction === 'BEARISH' ? Math.max(plotTop + 2, yTop - 13) : Math.min(plotBottom - 13, yBot + 3);
+            ctx2.globalAlpha = 0.88;
+            ctx2.fillStyle = isDark ? 'rgba(18, 16, 13, 0.85)' : 'rgba(252, 250, 246, 0.92)';
+            drawRoundRect(ctx2, lx, ly, tw, 11, 2.5);
+            ctx2.fill();
+            ctx2.stroke();
+            ctx2.fillStyle = mColor;
+            ctx2.fillText(shortTag, lx + 4, ly + 8);
+            ctx2.restore();
+          }
+        }
+      }
     };
 
     if (!hasSniperToDraw || !sniper) {

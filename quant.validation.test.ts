@@ -1,0 +1,220 @@
+/**
+ * Standalone Causal & Specification Validation Suite (ALI GOLD QUANT)
+ * Run via: npx tsx quant.validation.test.ts
+ *
+ * Uses deterministic synthetic test fixtures strictly to validate mathematical
+ * invariants (never used as production market data).
+ */
+import assert from 'node:assert/strict';
+import { runAnalysisAndBacktest } from './src/quant/engine';
+import {
+  ALL_MANIPULATION_PATTERNS,
+  ALL_MANIPULATION_STATUSES,
+  detectInstitutionalManipulation,
+} from './src/quant/manipulation';
+import { buildMarketPathProjection } from './src/quant/marketPath';
+import {
+  checkHigherTimeframeVeto,
+  computeWeightedMtfScore,
+  RADAR_TIMEFRAME_WEIGHTS,
+} from './src/quant/mtf';
+import type { Candle, EngineSettings, MTFContext, Timeframe } from './src/quant/types';
+
+function makeDeterministicTestCandles(count: number): Candle[] {
+  const candles: Candle[] = [];
+  let price = 2650;
+  const startTime = 1730000000;
+  for (let i = 0; i < count; i++) {
+    const wave = Math.sin(i * 0.22) * 3.8 + Math.cos(i * 0.09) * 2.4;
+    const sweepSpike =
+      i % 28 === 14 ? 7.5 : i % 28 === 22 ? -7.2 : 0;
+    const open = price;
+    const close = Number((open + wave * 0.35).toFixed(2));
+    const bodyHi = Math.max(open, close);
+    const bodyLo = Math.min(open, close);
+    const high = Number((bodyHi + 1.8 + Math.max(0, sweepSpike)).toFixed(2));
+    const low = Number((bodyLo - 1.8 + Math.min(0, sweepSpike)).toFixed(2));
+    candles.push({
+      time: startTime + i * 3600,
+      open,
+      high,
+      low,
+      close,
+      volume: 1000 + (i % 7) * 180 + (sweepSpike !== 0 ? 900 : 0),
+    });
+    price = close;
+  }
+  return candles;
+}
+
+const TEST_SETTINGS: EngineSettings = {
+  pivotLeft: 3,
+  pivotRight: 2,
+  minPosterior: 52,
+  atrStopBuffer: 0.5,
+  spreadCost: 0.3,
+  commissionPct: 0.01,
+  riskPerTradePct: 1,
+  accountBalance: 10000,
+  targetTp: 'TP2',
+  useBreakeven: true,
+  usePartialTp: true,
+  highPrecisionOnly: false,
+};
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  fn();
+  passed += 1;
+  console.log(`PASS: ${name}`);
+}
+
+const fullCandles = makeDeterministicTestCandles(180);
+const cutoff = 120;
+
+// 1) Prefix Consistency & Truncation Invariance for Institutional Manipulation Engine
+test('Manipulation engine: Prefix Consistency & Truncation Invariance', () => {
+  const prefixSnap = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles.slice(0, cutoff), TEST_SETTINGS).snapshot;
+  const fullSnap = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles, TEST_SETTINGS).snapshot;
+
+  const prefixReport = detectInstitutionalManipulation(prefixSnap, 60);
+  const fullReport = detectInstitutionalManipulation(fullSnap, 60);
+
+  // Every event detected strictly at barIndex <= cutoff - 1 in prefix must have identical
+  // detection barIndex, type, direction, priceZone, confirmationLevel, invalidationLevel, evidenceScore
+  // (lifecycle status may legitimately advance later when future bars close past confirm/invalidate)
+  const fullByBar = new Map<string, (typeof fullReport.events)[number]>();
+  for (const ev of fullReport.events) {
+    fullByBar.set(`${ev.barIndex}:${ev.direction}`, ev);
+  }
+  for (const ev of prefixReport.events) {
+    assert.ok(ev.barIndex < cutoff, `Prefix event barIndex ${ev.barIndex} must be < ${cutoff}`);
+    const match = fullByBar.get(`${ev.barIndex}:${ev.direction}`);
+    if (match) {
+      assert.equal(match.type, ev.type, `Pattern type changed at bar ${ev.barIndex}`);
+      assert.equal(match.evidenceScore, ev.evidenceScore, `Evidence score changed at bar ${ev.barIndex}`);
+      assert.equal(match.confirmationLevel, ev.confirmationLevel, `Confirm level changed at bar ${ev.barIndex}`);
+      assert.equal(match.invalidationLevel, ev.invalidationLevel, `Invalidation level changed at bar ${ev.barIndex}`);
+      assert.deepEqual(match.priceZone, ev.priceZone, `Price zone changed at bar ${ev.barIndex}`);
+    }
+  }
+});
+
+// 2) Future Perturbation Testing
+test('Manipulation engine: Future Perturbation invariance for prior bars', () => {
+  const perturbed = fullCandles.map((c, idx) => {
+    if (idx < cutoff) return c;
+    return {
+      ...c,
+      open: Number((c.open + 85).toFixed(2)),
+      high: Number((c.high + 110).toFixed(2)),
+      low: Number((c.low + 60).toFixed(2)),
+      close: Number((c.close + 95).toFixed(2)),
+      volume: c.volume * 5,
+    };
+  });
+
+  const baseSnap = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles, TEST_SETTINGS).snapshot;
+  const pertSnap = runAnalysisAndBacktest('XAUUSD', '1h', perturbed, TEST_SETTINGS).snapshot;
+
+  const baseEvents = detectInstitutionalManipulation(baseSnap, 60).events.filter((e) => e.barIndex < cutoff);
+  const pertEvents = detectInstitutionalManipulation(pertSnap, 60).events.filter((e) => e.barIndex < cutoff);
+
+  assert.equal(pertEvents.length, baseEvents.length, 'Prior event count changed after future perturbation');
+  for (let i = 0; i < baseEvents.length; i++) {
+    assert.equal(pertEvents[i].barIndex, baseEvents[i].barIndex);
+    assert.equal(pertEvents[i].type, baseEvents[i].type);
+    assert.equal(pertEvents[i].direction, baseEvents[i].direction);
+    assert.equal(pertEvents[i].evidenceScore, baseEvents[i].evidenceScore);
+    assert.equal(pertEvents[i].confirmationLevel, baseEvents[i].confirmationLevel);
+    assert.equal(pertEvents[i].invalidationLevel, baseEvents[i].invalidationLevel);
+  }
+});
+
+// 3) Pattern & Status Enum coverage + structural bounds
+test('Manipulation engine: 10 patterns, 6 statuses, finite bounds & honest disclaimer', () => {
+  assert.equal(ALL_MANIPULATION_PATTERNS.length, 10);
+  assert.equal(ALL_MANIPULATION_STATUSES.length, 6);
+
+  const snap = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles, TEST_SETTINGS).snapshot;
+  const report = detectInstitutionalManipulation(snap, 20);
+  assert.ok(report.events.length > 0, 'Expected at least one candidate manipulation pattern on synthetic sweep fixture');
+  assert.ok(report.disclaimerEn.toLowerCase().includes('not calibrated win rates'));
+  assert.ok(report.disclaimerAr.includes('ليست نسبة نجاح'));
+
+  for (const ev of report.events) {
+    assert.ok(ALL_MANIPULATION_PATTERNS.includes(ev.type));
+    assert.ok(ALL_MANIPULATION_STATUSES.includes(ev.status));
+    assert.ok(ev.evidenceScore >= 0 && ev.evidenceScore <= 100);
+    assert.ok(Number.isFinite(ev.confirmationLevel) && Number.isFinite(ev.invalidationLevel));
+    assert.ok(ev.priceZone.high >= ev.priceZone.low);
+    if (ev.direction === 'BEARISH') {
+      assert.ok(ev.invalidationLevel > ev.confirmationLevel, 'Bearish invalidation must exceed confirmation');
+    } else {
+      assert.ok(ev.invalidationLevel < ev.confirmationLevel, 'Bullish invalidation must be below confirmation');
+    }
+  }
+});
+
+// 4) Zero-volume graceful degradation
+test('Manipulation engine: handles zero-volume candles without NaN or crashing', () => {
+  const noVol = fullCandles.map((c) => ({ ...c, volume: 0 }));
+  const snap = runAnalysisAndBacktest('XAUUSD', '1h', noVol, TEST_SETTINGS).snapshot;
+  const report = detectInstitutionalManipulation(snap, 20);
+  for (const ev of report.events) {
+    assert.equal(ev.volumeAvailable, false);
+    assert.ok(Number.isFinite(ev.evidenceScore));
+  }
+});
+
+// 5) 3-Scenario Forecast Integrity
+test('Forecast engine: Bullish, Bearish & Neutral scenarios with non-guarantee guarantee', () => {
+  const snap = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles, TEST_SETTINGS).snapshot;
+  const mp = buildMarketPathProjection(snap);
+  assert.ok(mp !== null);
+  assert.equal(mp.isGuaranteed, false);
+  assert.ok(mp.bullishPath.length === 4);
+  assert.ok(mp.bearishPath.length === 4);
+  assert.ok(mp.neutralPath.length === 4);
+  assert.ok(mp.neutralBand.high > mp.neutralBand.low);
+  assert.ok(mp.bullishConditionsAr.length > 0 && mp.bullishConditionsEn.length > 0);
+  assert.ok(mp.bearishConditionsAr.length > 0 && mp.bearishConditionsEn.length > 0);
+  assert.ok(mp.neutralConditionsAr.length > 0 && mp.neutralConditionsEn.length > 0);
+  assert.ok(mp.supportingFactorsAr.length > 0 && mp.supportingFactorsEn.length > 0);
+});
+
+// 6) Exact MTF Radar Weights & HTF Veto helper
+test('MTF engine: Exact spec RADAR_TIMEFRAME_WEIGHTS and HTF Veto logic', () => {
+  const expected: Record<Timeframe, number> = {
+    '1w': 3.2,
+    '1d': 3.0,
+    '4h': 2.4,
+    '1h': 1.8,
+    '30m': 1.2,
+    '15m': 0.9,
+    '5m': 0.6,
+    '1m': 0.4,
+  };
+  assert.deepEqual(RADAR_TIMEFRAME_WEIGHTS, expected);
+
+  const mockMtf: MTFContext = {
+    alignmentLong: 60,
+    alignmentShort: -55,
+    timeframes: [
+      { interval: '1d', bias: 'BULLISH', rangePositionPct: 40, zone: 'DISCOUNT', inBearObOrFvg: false, inBullObOrFvg: true, available: true },
+      { interval: '4h', bias: 'BULLISH', rangePositionPct: 45, zone: 'EQUILIBRIUM', inBearObOrFvg: false, inBullObOrFvg: false, available: true },
+      { interval: '1m', bias: 'BEARISH', rangePositionPct: 80, zone: 'PREMIUM', inBearObOrFvg: false, inBullObOrFvg: false, available: true },
+    ],
+  };
+
+  const weighted = computeWeightedMtfScore(mockMtf.timeframes);
+  assert.equal(weighted.consensus, 'BULLISH');
+  assert.ok(weighted.weightedScore > 75);
+
+  const shortVeto = checkHigherTimeframeVeto('TOP_SHORT', mockMtf);
+  const longVeto = checkHigherTimeframeVeto('BOTTOM_LONG', mockMtf);
+  assert.equal(shortVeto.vetoed, true);
+  assert.equal(longVeto.vetoed, false);
+});
+
+console.log(`\nALL ${passed} VALIDATION TESTS PASSED.`);

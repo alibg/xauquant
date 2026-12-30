@@ -147,6 +147,107 @@ export function buildMTFContext(summaries: MTFTimeframeSummary[]): MTFContext {
   };
 }
 
+/**
+ * Specification-aligned AI Radar timeframe weights (higher frames dominate directional context).
+ */
+export const RADAR_TIMEFRAME_WEIGHTS: Readonly<Record<Timeframe, number>> = {
+  '1w': 3.2,
+  '1d': 3.0,
+  '4h': 2.4,
+  '1h': 1.8,
+  '30m': 1.2,
+  '15m': 0.9,
+  '5m': 0.6,
+  '1m': 0.4,
+} as const;
+
+export interface WeightedMtfAssessment {
+  weightedScore: number; // -100..+100 (positive = bullish consensus, negative = bearish)
+  bullishWeight: number;
+  bearishWeight: number;
+  totalWeight: number;
+  consensus: 'BULLISH' | 'BEARISH' | 'MIXED';
+}
+
+export function computeWeightedMtfScore(summaries: MTFTimeframeSummary[]): WeightedMtfAssessment {
+  let num = 0;
+  let totalWeight = 0;
+  let bullishWeight = 0;
+  let bearishWeight = 0;
+
+  for (const s of summaries) {
+    if (!s.available) continue;
+    const w = RADAR_TIMEFRAME_WEIGHTS[s.interval];
+    totalWeight += w;
+    if (s.bias === 'BULLISH') {
+      num += w * 100;
+      bullishWeight += w;
+    } else if (s.bias === 'BEARISH') {
+      num -= w * 100;
+      bearishWeight += w;
+    }
+  }
+
+  const weightedScore = totalWeight > 0 ? Math.max(-100, Math.min(100, Math.round(num / totalWeight))) : 0;
+  const consensus: WeightedMtfAssessment['consensus'] =
+    weightedScore >= 25 ? 'BULLISH' : weightedScore <= -25 ? 'BEARISH' : 'MIXED';
+
+  return {
+    weightedScore,
+    bullishWeight: Number(bullishWeight.toFixed(2)),
+    bearishWeight: Number(bearishWeight.toFixed(2)),
+    totalWeight: Number(totalWeight.toFixed(2)),
+    consensus,
+  };
+}
+
+export interface HigherTimeframeVetoResult {
+  vetoed: boolean;
+  blockingFrames: Timeframe[];
+  reasonAr: string | null;
+  reasonEn: string | null;
+}
+
+/**
+ * Checks whether dominant higher timeframes (4H / 1D / 1W) strongly oppose a directional entry.
+ * Additive advisory check — does not alter existing engine thresholds.
+ */
+export function checkHigherTimeframeVeto(
+  direction: 'TOP_SHORT' | 'BOTTOM_LONG',
+  mtfContext: MTFContext | null,
+): HigherTimeframeVetoResult {
+  if (!mtfContext || mtfContext.timeframes.length === 0) {
+    return { vetoed: false, blockingFrames: [], reasonAr: null, reasonEn: null };
+  }
+  const htfFrames = new Set<Timeframe>(['4h', '1d', '1w']);
+  const opposingBias = direction === 'TOP_SHORT' ? 'BULLISH' : 'BEARISH';
+  const blockingFrames: Timeframe[] = [];
+  let opposingWeight = 0;
+  let totalHtfWeight = 0;
+
+  for (const s of mtfContext.timeframes) {
+    if (!s.available || !htfFrames.has(s.interval)) continue;
+    const w = RADAR_TIMEFRAME_WEIGHTS[s.interval];
+    totalHtfWeight += w;
+    if (s.bias === opposingBias) {
+      blockingFrames.push(s.interval);
+      opposingWeight += w;
+    }
+  }
+
+  const vetoed = totalHtfWeight > 0 && opposingWeight / totalHtfWeight >= 0.65;
+  if (!vetoed) {
+    return { vetoed: false, blockingFrames, reasonAr: null, reasonEn: null };
+  }
+  const framesLabel = blockingFrames.map((f) => f.toUpperCase()).join(' / ');
+  return {
+    vetoed: true,
+    blockingFrames,
+    reasonAr: `تعارض قوي مع اتجاه الفريمات الكبرى (${framesLabel}).`,
+    reasonEn: `Strong opposition from higher timeframes (${framesLabel}).`,
+  };
+}
+
 export function intervalSeconds(iv: Timeframe): number {
   switch (iv) {
     case '1m':

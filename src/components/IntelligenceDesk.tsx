@@ -27,6 +27,10 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice, formatTimestamp } from '../quant/format';
+import {
+  detectInstitutionalManipulation,
+  type ManipulationStatus,
+} from '../quant/manipulation';
 import type {
   ActiveTab,
   AnalysisSnapshot,
@@ -269,6 +273,27 @@ export function IntelligenceDesk({
   });
 
   const metrics = useMemo(() => computeRealSessionMetrics(snapshot), [snapshot]);
+  const manipulationReport = useMemo(
+    () => detectInstitutionalManipulation(snapshot, 10),
+    [snapshot],
+  );
+
+  const manipStatusLabel = (status: ManipulationStatus): string => {
+    switch (status) {
+      case 'POTENTIAL_MANIPULATION':
+        return isAr ? 'خداع محتمل' : 'Potential Manipulation';
+      case 'DEVELOPING_TRAP':
+        return isAr ? 'مصيدة قيد التشكل' : 'Developing Trap';
+      case 'LIQUIDITY_SWEEP_DETECTED':
+        return isAr ? 'سحب سيولة مرصود' : 'Liquidity Sweep Detected';
+      case 'CONFIRMED_TRAP_PATTERN':
+        return isAr ? 'نمط مصيدة مؤكد' : 'Confirmed Trap Pattern';
+      case 'CONFIRMED_REVERSAL':
+        return isAr ? 'انعكاس مؤكد' : 'Confirmed Reversal';
+      case 'INVALIDATED_TRAP':
+        return isAr ? 'مصيدة مُبطلة' : 'Invalidated Trap';
+    }
+  };
 
   const journalStats = useMemo(() => {
     const active = journal.filter((e) => e.status === 'PLANNED' || e.status === 'OPEN');
@@ -1216,6 +1241,92 @@ export function IntelligenceDesk({
           {/* TAB 2: INTELLIGENCE */}
           {deskTab === 'intel' && (
             <div className="flex flex-col gap-3.5 text-xs">
+              {/* Institutional Manipulation Detection Card */}
+              <div className="rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/35 p-3.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[var(--agq-ink)]">
+                    <Radar className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+                    {isAr ? 'كشف الخداع المؤسسي' : 'Institutional Manipulation'}
+                  </span>
+                  {manipulationReport.latestActive ? (
+                    <span
+                      className={`font-mono text-[10px] font-bold tabular-nums ${
+                        manipulationReport.latestActive.direction === 'BULLISH'
+                          ? 'text-[var(--agq-bull)]'
+                          : 'text-[var(--agq-bear)]'
+                      }`}
+                    >
+                      {manipulationReport.latestActive.evidenceScore}/100
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[10px] text-[var(--agq-subtle)]">—</span>
+                  )}
+                </div>
+
+                {manipulationReport.latestActive ? (
+                  <div className="mt-2.5 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span
+                        className={`font-bold ${
+                          manipulationReport.latestActive.direction === 'BULLISH'
+                            ? 'text-[var(--agq-bull)]'
+                            : 'text-[var(--agq-bear)]'
+                        }`}
+                      >
+                        {isAr
+                          ? manipulationReport.latestActive.labelAr
+                          : manipulationReport.latestActive.labelEn}
+                      </span>
+                      <span className="rounded bg-[var(--agq-gold-soft)] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[var(--agq-gold)]">
+                        {manipStatusLabel(manipulationReport.latestActive.status)}
+                      </span>
+                    </div>
+                    <div
+                      dir="ltr"
+                      className="grid grid-cols-3 divide-x divide-[var(--agq-border)] overflow-hidden rounded-lg border border-[var(--agq-border)] bg-[var(--agq-card)]/60 text-center font-mono text-[10px] tabular-nums"
+                    >
+                      <div className="px-1.5 py-1.5">
+                        <div className="text-[8.5px] text-[var(--agq-subtle)]">
+                          {isAr ? 'المنطقة' : 'ZONE'}
+                        </div>
+                        <div className="font-semibold text-[var(--agq-ink)]">
+                          {formatPrice(manipulationReport.latestActive.priceZone.level, symbol)}
+                        </div>
+                      </div>
+                      <div className="px-1.5 py-1.5">
+                        <div className="text-[8.5px] text-[var(--agq-subtle)]">
+                          {isAr ? 'التأكيد' : 'CONF'}
+                        </div>
+                        <div className="font-semibold text-[var(--agq-bull)]">
+                          {formatPrice(manipulationReport.latestActive.confirmationLevel, symbol)}
+                        </div>
+                      </div>
+                      <div className="px-1.5 py-1.5">
+                        <div className="text-[8.5px] text-[var(--agq-subtle)]">
+                          {isAr ? 'الإبطال' : 'INVAL'}
+                        </div>
+                        <div className="font-semibold text-[var(--agq-bear)]">
+                          {formatPrice(manipulationReport.latestActive.invalidationLevel, symbol)}
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-[10px] leading-relaxed text-[var(--agq-muted)]">
+                      {isAr
+                        ? manipulationReport.latestActive.evidenceAr[0]
+                        : manipulationReport.latestActive.evidenceEn[0]}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[10.5px] text-[var(--agq-muted)]">
+                    {isAr ? manipulationReport.summaryAr : manipulationReport.summaryEn}
+                  </p>
+                )}
+
+                <p className="mt-2 border-t border-[var(--agq-border)]/70 pt-2 text-[9px] leading-relaxed text-[var(--agq-subtle)]">
+                  {isAr ? manipulationReport.disclaimerAr : manipulationReport.disclaimerEn}
+                </p>
+              </div>
+
               {!signal ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                   <Sparkles className="h-6 w-6 text-[var(--agq-subtle)]" />
