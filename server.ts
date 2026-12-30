@@ -11,8 +11,21 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number.parseInt(process.env.PORT ?? '3000', 10) || 3000;
+function readCliFlag(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  const prefix = `${flag}=`;
+  const eqArg = process.argv.find((arg) => arg.startsWith(prefix));
+  return eqArg ? eqArg.slice(prefix.length) : undefined;
+}
+
+const PORT =
+  Number.parseInt(readCliFlag('--port') ?? process.env.PORT ?? '3000', 10) || 3000;
+const HOST = readCliFlag('--host') ?? process.env.HOST ?? '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
+const HMR_DISABLED = process.env.DISABLE_HMR === 'true';
 
 const app = express();
 app.disable('x-powered-by');
@@ -97,18 +110,34 @@ app.get('/api/market/trades', async (req: Request, res: Response) => {
   }
 });
 
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection in server:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception in server:', err);
+});
+
 async function startServer(): Promise<void> {
   const httpServer = http.createServer(app);
+  let viteClose: (() => Promise<void>) | null = null;
+
+  httpServer.on('clientError', (err: NodeJS.ErrnoException, socket) => {
+    if (err.code === 'ECONNRESET' || !socket.writable) return;
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+  });
 
   if (!IS_PROD) {
     const { createServer } = await import('vite');
     const vite = await createServer({
       server: {
         middlewareMode: true,
-        ws: { server: httpServer },
+        ws: HMR_DISABLED ? false : { server: httpServer },
+        hmr: HMR_DISABLED ? false : undefined,
       },
       appType: 'spa',
     });
+    viteClose = () => vite.close();
     app.use(vite.middlewares);
   } else {
     app.all('/api/*', (_req: Request, res: Response) => {
@@ -127,7 +156,32 @@ async function startServer(): Promise<void> {
     });
   }
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
+  app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
+    console.error('Express error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal Server Error' });
+    }
+  });
+
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    console.error('HTTP server error:', err);
+    if (err.code === 'EADDRINUSE' || err.code === 'EACCES') {
+      process.exit(1);
+    }
+  });
+
+  const shutdown = () => {
+    Promise.resolve(viteClose ? viteClose() : undefined)
+      .catch(() => {})
+      .finally(() => {
+        httpServer.close(() => process.exit(0));
+        setTimeout(() => process.exit(0), 1500).unref();
+      });
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+
+  httpServer.listen(PORT, HOST, () => {
     console.log(`ALI GOLD QUANT server running on http://localhost:${PORT}`);
   });
 }
