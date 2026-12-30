@@ -225,6 +225,28 @@ function precomputeHTF(interval: Timeframe, candles: Candle[]): PrecomputedHTF {
   };
 }
 
+function lowerBoundOb(obs: PrecomputedHTF['obs'], minIdx: number): number {
+  let lo = 0;
+  let hi = obs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (obs[mid].index < minIdx) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function lowerBoundFvg(fvgs: PrecomputedHTF['fvgs'], minIdx: number): number {
+  let lo = 0;
+  let hi = fvgs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (fvgs[mid].startIndex < minIdx) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function summarizePrecomputedAt(htf: PrecomputedHTF, idx: number): MTFTimeframeSummary {
   if (idx < 25 || idx >= htf.candles.length) {
     return {
@@ -242,45 +264,36 @@ function summarizePrecomputedAt(htf: PrecomputedHTF, idx: number): MTFTimeframeS
   const bias = classifyRegimeAtBar(htf.candles, htf.ema21, htf.ema50, htf.atr, idx);
   const dr = computeDealingRange(htf.candles, htf.swings, idx, 90);
 
-  const inBearObOrFvg =
-    htf.obs.some(
-      (ob) =>
-        ob.index < idx &&
-        idx - ob.index <= 80 &&
-        (!ob.mitigated || (ob.mitigatedIndex ?? Infinity) >= idx) &&
-        ob.direction === 'BEARISH' &&
-        bar.high >= ob.bottom - localAtr * 0.5 &&
-        bar.low <= ob.top + localAtr * 0.5,
-    ) ||
-    htf.fvgs.some(
-      (f) =>
-        f.startIndex < idx &&
-        idx - f.startIndex <= 70 &&
-        (!f.mitigated || (f.mitigatedIndex ?? Infinity) >= idx) &&
-        f.direction === 'BEARISH' &&
-        bar.high >= f.bottom - localAtr * 0.45 &&
-        bar.low <= f.top + localAtr * 0.45,
-    );
+  let inBearObOrFvg = false;
+  let inBullObOrFvg = false;
+  const obFloor = bar.high + localAtr * 0.5;
+  const obCeil = bar.low - localAtr * 0.5;
 
-  const inBullObOrFvg =
-    htf.obs.some(
-      (ob) =>
-        ob.index < idx &&
-        idx - ob.index <= 80 &&
-        (!ob.mitigated || (ob.mitigatedIndex ?? Infinity) >= idx) &&
-        ob.direction === 'BULLISH' &&
-        bar.high >= ob.bottom - localAtr * 0.5 &&
-        bar.low <= ob.top + localAtr * 0.5,
-    ) ||
-    htf.fvgs.some(
-      (f) =>
-        f.startIndex < idx &&
-        idx - f.startIndex <= 70 &&
-        (!f.mitigated || (f.mitigatedIndex ?? Infinity) >= idx) &&
-        f.direction === 'BULLISH' &&
-        bar.high >= f.bottom - localAtr * 0.45 &&
-        bar.low <= f.top + localAtr * 0.45,
-    );
+  for (let i = lowerBoundOb(htf.obs, idx - 80); i < htf.obs.length; i++) {
+    const ob = htf.obs[i];
+    if (ob.index >= idx) break;
+    if (ob.mitigated && ob.mitigatedIndex !== null && ob.mitigatedIndex < idx) continue;
+    if (obFloor >= ob.bottom && obCeil <= ob.top) {
+      if (ob.direction === 'BEARISH') inBearObOrFvg = true;
+      else inBullObOrFvg = true;
+      if (inBearObOrFvg && inBullObOrFvg) break;
+    }
+  }
+
+  if (!inBearObOrFvg || !inBullObOrFvg) {
+    const fvgFloor = bar.high + localAtr * 0.45;
+    const fvgCeil = bar.low - localAtr * 0.45;
+    for (let i = lowerBoundFvg(htf.fvgs, idx - 70); i < htf.fvgs.length; i++) {
+      const f = htf.fvgs[i];
+      if (f.startIndex >= idx) break;
+      if (f.mitigated && f.mitigatedIndex !== null && f.mitigatedIndex < idx) continue;
+      if (fvgFloor >= f.bottom && fvgCeil <= f.top) {
+        if (f.direction === 'BEARISH') inBearObOrFvg = true;
+        else inBullObOrFvg = true;
+        if (inBearObOrFvg && inBullObOrFvg) break;
+      }
+    }
+  }
 
   return {
     interval: htf.interval,

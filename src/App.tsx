@@ -225,6 +225,7 @@ export default function App() {
     livePriceOverride,
     depth,
     tape,
+    subscribeLiveTick,
     resetLiveTick,
     setDatasetIsFallback,
   } = useLiveMarketFeed({
@@ -483,34 +484,80 @@ export default function App() {
           return !hit || now - hit.cachedAt > freshHtfMs;
         });
 
-        const [primaryRes, ...htfResponses] = await Promise.all([
-          fetch(`/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}&limit=${limit}`, {
-            signal: controller.signal,
-          }),
-          ...htfNeedFetch.map(async (htf) => {
-            try {
-              const r = await fetch(
-                `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(htf)}&limit=${htfLimit}`,
-                { signal: controller.signal },
+        let livePrimaryArrived = false;
+        // Stage 1: Sub-10ms local SWR paint from IndexedDB while network fetches
+        if (!hasInstantCache) {
+          void readArchivedSeries(sym, iv).then((archived) => {
+            if (livePrimaryArrived || seq !== fetchSeqRef.current || controller.signal.aborted) return;
+            if (archived && archived.candles.length >= 20) {
+              setDatasetIsFallback(true);
+              setDataset({
+                symbol: sym,
+                interval: iv,
+                candles: archived.candles,
+                source: `Archive (${archived.source})`,
+                spotPrice: archived.candles[archived.candles.length - 1].close,
+                basisCalibrated: false,
+                isLive: false,
+                isFallback: true,
+                change24hPct: 0,
+                fetchedAt: archived.updatedAt,
+                connectionStatus: 'HISTORICAL_ONLY',
+              });
+              applyHtfFromCacheOrFetch(
+                {
+                  symbol: sym,
+                  interval: iv,
+                  candles: archived.candles,
+                  source: archived.source,
+                  spotPrice: archived.candles[archived.candles.length - 1].close,
+                  basisCalibrated: false,
+                  isLive: false,
+                  isFallback: true,
+                  change24hPct: 0,
+                  fetchedAt: archived.updatedAt,
+                },
+                [],
               );
-              const ct = r.headers.get('content-type') ?? '';
-              if (r.ok && ct.includes('application/json')) {
-                const payload = (await r.json()) as MarketDataset;
-                if (!payload.isFallback && payload.candles?.length) {
-                  return { htf, data: payload };
-                }
-              }
-              const directHtf = await fetchBrowserLiveDataset(sym, htf, htfLimit, controller.signal);
-              return { htf, data: directHtf };
-            } catch {
-              return { htf, data: null as MarketDataset | null };
+              setLoading(false);
             }
-          }),
-        ]);
+          });
+        }
+
+        // Fire HTF fetches concurrently without blocking the primary chart paint!
+        const htfPromise =
+          htfNeedFetch.length > 0
+            ? Promise.all(
+                htfNeedFetch.map(async (htf) => {
+                  try {
+                    const r = await fetch(
+                      `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(htf)}&limit=${htfLimit}`,
+                      { signal: controller.signal },
+                    );
+                    const ct = r.headers.get('content-type') ?? '';
+                    if (r.ok && ct.includes('application/json')) {
+                      const payload = (await r.json()) as MarketDataset;
+                      if (!payload.isFallback && payload.candles?.length) {
+                        return { htf, data: payload };
+                      }
+                    }
+                    const directHtf = await fetchBrowserLiveDataset(sym, htf, htfLimit, controller.signal);
+                    return { htf, data: directHtf };
+                  } catch {
+                    return { htf, data: null as MarketDataset | null };
+                  }
+                }),
+              )
+            : Promise.resolve([] as Array<{ htf: Timeframe; data: MarketDataset | null }>);
+
+        // Stage 2: Await primary candles ONLY and paint chart immediately
+        const primaryRes = await fetch(
+          `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}&limit=${limit}`,
+          { signal: controller.signal },
+        );
 
         let data: MarketDataset;
         if (!primaryRes.ok) {
-          // Parse truthful 503 DATA UNAVAILABLE payload if server returned JSON
           let fallbackJson: MarketDataset | null = null;
           try {
             fallbackJson = (await primaryRes.json()) as MarketDataset;
@@ -551,14 +598,12 @@ export default function App() {
         }
         if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
 
-        // Recover real live candles directly from CORS-enabled public hosts if server hit rate limits (XAUUSD only)
         if (data.isFallback || data.candles.length === 0) {
           const directLive = await fetchBrowserLiveDataset(sym, iv, limit, controller.signal);
           if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
           if (directLive) {
             data = directLive;
           } else {
-            // Fall back honestly to locally archived historical candles if available — NEVER fabricate prices
             const archived = await readArchivedSeries(sym, iv);
             if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
             if (archived && archived.candles.length >= 20) {
@@ -580,6 +625,7 @@ export default function App() {
           }
         }
 
+        livePrimaryArrived = true;
         if (!data.isFallback && data.candles.length >= 20) {
           clientMarketCacheRef.current.set(primaryKey, { dataset: data, cachedAt: Date.now() });
           if (clientMarketCacheRef.current.size > 24) {
@@ -589,7 +635,6 @@ export default function App() {
           if (data.candles.length >= 120) {
             clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
           }
-          // Incrementally archive verified live candles into IndexedDB
           void upsertArchivedSeries({
             symbol: sym,
             interval: iv,
@@ -601,7 +646,16 @@ export default function App() {
 
         setDatasetIsFallback(Boolean(data.isFallback));
         setDataset(data);
-        applyHtfFromCacheOrFetch(data, htfResponses);
+        applyHtfFromCacheOrFetch(data, []);
+        if (seq === fetchSeqRef.current) setLoading(false);
+
+        // Stage 3: Hydrate HTF frames asynchronously without delaying primary chart render
+        if (htfNeedFetch.length > 0) {
+          const htfResponses = await htfPromise;
+          if (seq === fetchSeqRef.current && !controller.signal.aborted) {
+            applyHtfFromCacheOrFetch(data, htfResponses);
+          }
+        }
       } catch (err) {
         if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
         const archived = await readArchivedSeries(sym, iv);
@@ -639,20 +693,43 @@ export default function App() {
     };
   }, [symbol, interval, lookbackBars, fetchMarketData]);
 
+  // Only closed WIN/LOSS/realizedR entries affect Bayesian/IFCA learning seeds; ignore PLANNED/OPEN mutations
+  const closedJournalSigRef = useRef<string>('');
+  const closedJournalSeedsRef = useRef<JournalEntry[]>([]);
+  const seedJournalEntries = useMemo(() => {
+    const filtered = journal.filter(
+      (j) => j.status === 'WIN' || j.status === 'LOSS' || typeof j.realizedR === 'number',
+    );
+    const sig = filtered.map((j) => `${j.id}:${j.status}:${j.realizedR ?? ''}:${j.createdAt}`).join('|');
+    if (sig !== closedJournalSigRef.current) {
+      closedJournalSigRef.current = sig;
+      closedJournalSeedsRef.current = filtered;
+    }
+    return closedJournalSeedsRef.current;
+  }, [journal]);
+
   const computed = useMemo(() => {
     if (!dataset || dataset.symbol !== symbol || dataset.interval !== interval || dataset.candles.length < 30) {
       return null;
     }
-    return runAnalysisAndBacktest(symbol, interval, dataset.candles, currentSettings, mtfContext, htfCandles, journal);
-  }, [dataset, symbol, interval, currentSettings, mtfContext, htfCandles, journal]);
+    return runAnalysisAndBacktest(
+      symbol,
+      interval,
+      dataset.candles,
+      currentSettings,
+      mtfContext,
+      htfCandles,
+      seedJournalEntries,
+    );
+  }, [dataset, symbol, interval, currentSettings, mtfContext, htfCandles, seedJournalEntries]);
 
   const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
 
   const ifcaBundle = useMemo(() => {
     if (!rawSnapshot) return null;
-    return evaluateIfcaBundle(rawSnapshot, backtest, journal);
-  }, [rawSnapshot, backtest, journal]);
+    return evaluateIfcaBundle(rawSnapshot, backtest, seedJournalEntries);
+  }, [rawSnapshot, backtest, seedJournalEntries]);
 
   const ifcaEvaluated = ifcaBundle?.evaluated ?? null;
   const snapshot = ifcaEvaluated?.snapshot ?? rawSnapshot;
@@ -685,10 +762,10 @@ export default function App() {
     const windowBars = getSniperWindowBars(interval);
     const lastIdx = candles.length - 1;
     const liveSpot =
-      livePriceOverride !== null &&
+      slowLiveOverride !== null &&
       !dataset?.isFallback &&
-      isPriceCompatible(livePriceOverride, candles[lastIdx].close)
-        ? livePriceOverride
+      isPriceCompatible(slowLiveOverride, candles[lastIdx].close)
+        ? slowLiveOverride
         : dataset?.spotPrice ?? candles[lastIdx].close;
 
     return displaySnapshot.signals.filter((sig) => {
@@ -698,7 +775,7 @@ export default function App() {
       const outcome = resolveSignalOutcome(sig, candles, tr, currentSettings, liveSpot);
       return !outcome.isClosed;
     });
-  }, [displaySnapshot, symbol, interval, dataset, livePriceOverride, tradeBySignalId, currentSettings]);
+  }, [displaySnapshot, symbol, interval, dataset, slowLiveOverride, tradeBySignalId, currentSettings]);
 
   const chartDisplaySnapshot = useMemo(() => {
     if (!displaySnapshot) return null;
@@ -742,10 +819,10 @@ export default function App() {
     const lastAtr =
       chartDisplaySnapshot.atr[chartDisplaySnapshot.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
     const liveSpot =
-      livePriceOverride !== null &&
+      slowLiveOverride !== null &&
       !dataset?.isFallback &&
-      isPriceCompatible(livePriceOverride, lastBar.close)
-        ? livePriceOverride
+      isPriceCompatible(slowLiveOverride, lastBar.close)
+        ? slowLiveOverride
         : dataset?.spotPrice ?? lastBar.close;
 
     const latestFresh = [...freshSignals].sort((a, b) => b.time - a.time);
@@ -813,7 +890,7 @@ export default function App() {
         evidenceEn: activeEvidence.map((f) => f.detailEn),
       };
     });
-  }, [chartDisplaySnapshot, freshSignals, symbol, interval, dataset, livePriceOverride, dataQuality]);
+  }, [chartDisplaySnapshot, freshSignals, symbol, interval, dataset, slowLiveOverride, dataQuality]);
 
   // Append-only immutable signal audit log (separating PROVISIONAL vs CONFIRMED events)
   useEffect(() => {
@@ -1187,15 +1264,18 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [tab, symbol, interval, lookbackBars, fetchMarketData, runRadarScan]);
 
-  const handleOpenFromRadar = (sym: MarketSymbol, iv: Timeframe, sigTime: number) => {
-    setInterval(iv);
-    setFocusSignalTime(sigTime);
-    if (sym === symbol && iv === interval) {
-      const match = freshSignals.find((s) => s.time === sigTime);
-      if (match) setSelectedSignalId(match.id);
-    }
-    setTab('terminal');
-  };
+  const handleOpenFromRadar = useCallback(
+    (sym: MarketSymbol, iv: Timeframe, sigTime: number) => {
+      setInterval(iv);
+      setFocusSignalTime(sigTime);
+      if (sym === symbol && iv === interval) {
+        const match = freshSignals.find((s) => s.time === sigTime);
+        if (match) setSelectedSignalId(match.id);
+      }
+      setTab('terminal');
+    },
+    [symbol, interval, freshSignals],
+  );
 
   const handleJournalAdd = useCallback(
     async (entry: JournalEntry) => {
@@ -1322,7 +1402,7 @@ export default function App() {
     void handleJournalAdd(entry);
   };
 
-  const handleToggleFullscreen = () => {
+  const handleToggleFullscreen = useCallback(() => {
     const el = shellRef.current;
     if (chartFullscreen || document.fullscreenElement) {
       setChartFullscreen(false);
@@ -1333,11 +1413,36 @@ export default function App() {
     setDeskOpen(false);
     setChartFullscreen(true);
     void el?.requestFullscreen?.().catch(() => {});
-  };
+  }, [chartFullscreen]);
 
-  const handleNavigateTab = (target: ActiveTab) => {
+  const handleToggleTheme = useCallback(
+    () => setTheme((prev) => (prev === 'light' ? 'dark' : 'light')),
+    [],
+  );
+
+  const handleToggleDesk = useCallback(() => {
+    if (tab !== 'terminal') {
+      setDeskOpen(false);
+      setTab('terminal');
+      return;
+    }
+    setDeskOpen((v) => !v);
+  }, [tab]);
+
+  const handleToggleSniper = useCallback(() => toggleOverlay('sniper'), [toggleOverlay]);
+  const handleFocusSniper = useCallback((time: number) => {
+    setFocusSignalTime(time);
+    setTab('terminal');
+  }, []);
+  const handleToggleSound = useCallback(() => setSoundAlerts((v) => !v), []);
+  const handleRadarScanAll = useCallback(() => {
+    void fetchMarketData(symbol, interval, lookbackBars, true);
+    void runRadarScan();
+  }, [fetchMarketData, symbol, interval, lookbackBars, runRadarScan]);
+
+  const handleNavigateTab = useCallback((target: ActiveTab) => {
     setTab(target);
-  };
+  }, []);
 
   const datasetLastClose = dataset?.candles.length ? dataset.candles[dataset.candles.length - 1].close : null;
   const safeLiveOverride =
@@ -1456,7 +1561,7 @@ export default function App() {
       {!(chartFullscreen && tab === 'terminal') && (
         <AppHeader
           tab={tab}
-          onChangeTab={setTab}
+          onChangeTab={handleNavigateTab}
           symbol={symbol}
           interval={interval}
           onChangeInterval={handleChangeInterval}
@@ -1468,17 +1573,10 @@ export default function App() {
           selectedTradeStatus={selectedTradeStatus}
           selectedTradeRLabel={selectedTradeRLabel}
           theme={theme}
-          onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+          onToggleTheme={handleToggleTheme}
           onToggleFullscreen={handleToggleFullscreen}
           deskOpen={deskOpen}
-          onToggleDesk={() => {
-            if (tab !== 'terminal') {
-              setDeskOpen(false);
-              setTab('terminal');
-              return;
-            }
-            setDeskOpen((v) => !v);
-          }}
+          onToggleDesk={handleToggleDesk}
           onOpenDesk={handleOpenDesk}
           t={t}
           lang={lang}
@@ -1511,6 +1609,7 @@ export default function App() {
                       <TradingChart
                         snapshot={chartDisplaySnapshot}
                         liveTick={liveTick}
+                        subscribeLiveTick={subscribeLiveTick}
                         selectedSignal={selectedSignal}
                         trades={backtestTrades}
                         isExplicitSelection={selectedSignalId !== null}
@@ -1555,18 +1654,12 @@ export default function App() {
                     opportunities={activeTimeframeRadarItems}
                     sniper={activeTimeframeSniper}
                     sniperEnabled={overlays.sniper}
-                    onToggleSniper={() => toggleOverlay('sniper')}
-                    onFocusSniper={(time) => {
-                      setFocusSignalTime(time);
-                      setTab('terminal');
-                    }}
+                    onToggleSniper={handleToggleSniper}
+                    onFocusSniper={handleFocusSniper}
                     scanning={loading || radarScanning}
                     soundEnabled={soundAlerts}
-                    onToggleSound={() => setSoundAlerts((v) => !v)}
-                    onScan={() => {
-                      void fetchMarketData(symbol, interval, lookbackBars, true);
-                      void runRadarScan();
-                    }}
+                    onToggleSound={handleToggleSound}
+                    onScan={handleRadarScanAll}
                     onOpenChart={handleOpenFromRadar}
                     t={t}
                     lang={lang}

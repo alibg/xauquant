@@ -165,9 +165,9 @@ function runMonteCarloSimulation(
     return seed / 4294967296;
   };
 
-  const finalEquities: number[] = [];
-  const maxDds: number[] = [];
-  const stepBuckets: number[][] = Array.from({ length: n + 1 }, () => []);
+  const finalEquities = new Float64Array(iterations);
+  const maxDds = new Float64Array(iterations);
+  const stepBuckets: Float64Array[] = Array.from({ length: n + 1 }, () => new Float64Array(iterations));
   const samplePaths: number[][] = [];
   let dd20Count = 0;
 
@@ -175,8 +175,8 @@ function runMonteCarloSimulation(
     let eq = startBalance;
     let peak = startBalance;
     let maxDd = 0;
-    const path: number[] = [startBalance];
-    stepBuckets[0].push(startBalance);
+    const path: number[] | null = it < 16 ? [startBalance] : null;
+    stepBuckets[0][it] = startBalance;
 
     for (let s = 1; s <= n; s++) {
       const r = rs[Math.floor(rand() * n)];
@@ -184,34 +184,34 @@ function runMonteCarloSimulation(
       if (eq > peak) peak = eq;
       const dd = peak > 0 ? ((peak - eq) / peak) * 100 : 100;
       if (dd > maxDd) maxDd = dd;
-      stepBuckets[s].push(eq);
-      if (it < 16) path.push(Number(eq.toFixed(2)));
+      stepBuckets[s][it] = eq;
+      if (path) path.push(Number(eq.toFixed(2)));
     }
 
-    if (it < 16) samplePaths.push(path);
-    finalEquities.push(eq);
-    maxDds.push(maxDd);
+    if (path) samplePaths.push(path);
+    finalEquities[it] = eq;
+    maxDds[it] = maxDd;
     if (maxDd >= 20) dd20Count += 1;
   }
 
-  const percentile = (sorted: number[], p: number) => {
+  const percentile = (sorted: Float64Array, p: number) => {
     if (sorted.length === 0) return startBalance;
     const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)));
     return Number(sorted[idx].toFixed(2));
   };
 
-  finalEquities.sort((a, b) => a - b);
-  maxDds.sort((a, b) => a - b);
+  finalEquities.sort();
+  maxDds.sort();
 
-  const p5Curve: number[] = [];
-  const p50Curve: number[] = [];
-  const p95Curve: number[] = [];
+  const p5Curve: number[] = new Array(n + 1);
+  const p50Curve: number[] = new Array(n + 1);
+  const p95Curve: number[] = new Array(n + 1);
 
   for (let s = 0; s <= n; s++) {
-    const arr = stepBuckets[s].sort((a, b) => a - b);
-    p5Curve.push(percentile(arr, 0.05));
-    p50Curve.push(percentile(arr, 0.5));
-    p95Curve.push(percentile(arr, 0.95));
+    const arr = stepBuckets[s].sort();
+    p5Curve[s] = percentile(arr, 0.05);
+    p50Curve[s] = percentile(arr, 0.5);
+    p95Curve[s] = percentile(arr, 0.95);
   }
 
   return {
@@ -626,6 +626,11 @@ export function runAnalysisAndBacktest(
     activeTrade = null;
   };
 
+  let breakHead14 = 0;
+  let breakHead4 = 0;
+  let fvgHead = 0;
+  let obHead = 0;
+
   for (let i = warmup; i < candles.length; i++) {
     const c = candles[i];
     if (runningHighSinceSignal !== null) runningHighSinceSignal = Math.max(runningHighSinceSignal, c.high);
@@ -708,13 +713,19 @@ export function runAnalysisAndBacktest(
     const localRsi = rsi[i];
     if (localAtr === null || localRsi === null || localAtr <= 0) continue;
 
-    // Strictly causal CHoCH check on [i-4..i] passed into sweep+displacement trap detector
-    const hasRecentBearChoch = breaks.some(
-      (b) => b.index <= i && i - b.index <= 4 && b.kind === 'CHoCH' && b.direction === 'BEARISH',
-    );
-    const hasRecentBullChoch = breaks.some(
-      (b) => b.index <= i && i - b.index <= 4 && b.kind === 'CHoCH' && b.direction === 'BULLISH',
-    );
+    // Strictly causal CHoCH check on [i-4..i] via monotonic cursor
+    while (breakHead4 < breaks.length && i - breaks[breakHead4].index > 4) breakHead4++;
+    let hasRecentBearChoch = false;
+    let hasRecentBullChoch = false;
+    for (let bi = breakHead4; bi < breaks.length; bi++) {
+      const b = breaks[bi];
+      if (b.index > i) break;
+      if (b.kind === 'CHoCH') {
+        if (b.direction === 'BEARISH') hasRecentBearChoch = true;
+        else if (b.direction === 'BULLISH') hasRecentBullChoch = true;
+        if (hasRecentBearChoch && hasRecentBullChoch) break;
+      }
+    }
 
     let trap = detectReversalTrapAtBar(candles, i, interval, swings, localAtr, localRsi, volRatio[i], {
       recentBearChoch: hasRecentBearChoch,
@@ -795,31 +806,45 @@ export function runAnalysisAndBacktest(
       ? c.high >= dealingRange.oteShortLow
       : c.low <= dealingRange.oteLongHigh;
 
-    // Causal unmitigated FVG or OB confluence nearby
-    const nearFvg = fvgs.some((z) => {
-      if (z.startIndex >= i - 1 || i - z.startIndex > 85) return false;
-      if (z.mitigated && z.mitigatedIndex !== null && z.mitigatedIndex < i - 1) return false;
-      if (isShort && z.direction !== 'BEARISH') return false;
-      if (!isShort && z.direction !== 'BULLISH') return false;
-      return c.high >= z.bottom - localAtr * 0.5 && c.low <= z.top + localAtr * 0.5;
-    });
+    // Causal unmitigated FVG or OB confluence nearby (monotonic sliding windows)
+    while (fvgHead < fvgs.length && i - fvgs[fvgHead].startIndex > 85) fvgHead++;
+    let nearFvg = false;
+    const fvgDirNeeded = isShort ? 'BEARISH' : 'BULLISH';
+    for (let fi = fvgHead; fi < fvgs.length; fi++) {
+      const z = fvgs[fi];
+      if (z.startIndex >= i - 1) break;
+      if (z.mitigated && z.mitigatedIndex !== null && z.mitigatedIndex < i - 1) continue;
+      if (z.direction !== fvgDirNeeded) continue;
+      if (c.high >= z.bottom - localAtr * 0.5 && c.low <= z.top + localAtr * 0.5) {
+        nearFvg = true;
+        break;
+      }
+    }
 
-    const nearOb = orderBlocks.some((ob) => {
-      if (ob.index >= i - 1 || i - ob.index > 95) return false;
-      if (ob.mitigated && ob.mitigatedIndex !== null && ob.mitigatedIndex < i - 1) return false;
-      if (isShort && ob.direction !== 'BEARISH') return false;
-      if (!isShort && ob.direction !== 'BULLISH') return false;
-      return c.high >= ob.bottom - localAtr * 0.45 && c.low <= ob.top + localAtr * 0.45;
-    });
+    while (obHead < orderBlocks.length && i - orderBlocks[obHead].index > 95) obHead++;
+    let nearOb = false;
+    for (let oi = obHead; oi < orderBlocks.length; oi++) {
+      const ob = orderBlocks[oi];
+      if (ob.index >= i - 1) break;
+      if (ob.mitigated && ob.mitigatedIndex !== null && ob.mitigatedIndex < i - 1) continue;
+      if (ob.direction !== fvgDirNeeded) continue;
+      if (c.high >= ob.bottom - localAtr * 0.45 && c.low <= ob.top + localAtr * 0.45) {
+        nearOb = true;
+        break;
+      }
+    }
 
     // Recent causal CHoCH confirmation
-    const recentChoch = breaks.some(
-      (b) =>
-        b.index <= i &&
-        i - b.index <= 14 &&
-        b.kind === 'CHoCH' &&
-        ((isShort && b.direction === 'BEARISH') || (!isShort && b.direction === 'BULLISH')),
-    );
+    while (breakHead14 < breaks.length && i - breaks[breakHead14].index > 14) breakHead14++;
+    let recentChoch = false;
+    for (let bi = breakHead14; bi < breaks.length; bi++) {
+      const b = breaks[bi];
+      if (b.index > i) break;
+      if (b.kind === 'CHoCH' && b.direction === fvgDirNeeded) {
+        recentChoch = true;
+        break;
+      }
+    }
 
     const markovSupport =
       markov.reversalProbability >= 0.22 ||

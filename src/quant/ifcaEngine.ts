@@ -255,13 +255,26 @@ function buildEventTensionClock(snapshot: AnalysisSnapshot): TensionBar[] {
  * Builds a strictly causal ledger of forced obligations (trapped longs & shorts)
  * created prior to `barIndex`, decayed in Event-Tension Time (NOT wall-clock bars).
  */
+type ObligationResult = { snapshot: IfcaObligationSnapshot; sweepRupture: number };
+
+interface IfcaEvalCaches {
+  obligation: Map<string, ObligationResult>;
+  keyLevels: Map<number, ReturnType<typeof computeKeyLevels>>;
+}
+
 function evaluateObligationField(
   snapshot: AnalysisSnapshot,
   clock: TensionBar[],
   barIndex: number,
   direction: SignalDirection,
   refPrice: number,
-): { snapshot: IfcaObligationSnapshot; sweepRupture: number } {
+  caches?: IfcaEvalCaches,
+): ObligationResult {
+  const oblKey = caches ? `${barIndex}:${direction}:${refPrice}` : '';
+  if (caches) {
+    const hit = caches.obligation.get(oblKey);
+    if (hit) return hit;
+  }
   const { candles, atr, swings } = snapshot;
   const safeIdx = clamp(barIndex, 0, Math.max(0, candles.length - 1));
   const localAtr = Math.max(
@@ -320,22 +333,27 @@ function evaluateObligationField(
     }
   }
 
-  // Simulate causal liquidation/relief up to `safeIdx - 1`
+  // Precompute suffix min-low / max-high in O(N) so each cohort liquidation check is O(1)
+  const windowLen = Math.max(0, safeIdx - lookStart);
+  const suffixMinLow = new Float64Array(windowLen + 1);
+  const suffixMaxHigh = new Float64Array(windowLen + 1);
+  suffixMinLow[windowLen] = Infinity;
+  suffixMaxHigh[windowLen] = -Infinity;
+  for (let idx = safeIdx - 1; idx >= lookStart; idx--) {
+    const pos = idx - lookStart;
+    const cj = candles[idx];
+    suffixMinLow[pos] = cj.low < suffixMinLow[pos + 1] ? cj.low : suffixMinLow[pos + 1];
+    suffixMaxHigh[pos] = cj.high > suffixMaxHigh[pos + 1] ? cj.high : suffixMaxHigh[pos + 1];
+  }
+
+  // Check causal liquidation/relief up to `safeIdx - 1`
   const active: TrappedCohort[] = [];
   for (const coh of cohorts) {
-    let blownOut = false;
-    const maxScan = safeIdx;
-    for (let j = coh.bornBar + 1; j < maxScan; j++) {
-      const cj = candles[j];
-      if (coh.side === 'LONG' && cj.low <= coh.painPrice) {
-        blownOut = true;
-        break;
-      }
-      if (coh.side === 'SHORT' && cj.high >= coh.painPrice) {
-        blownOut = true;
-        break;
-      }
-    }
+    const checkPos = coh.bornBar + 1 - lookStart;
+    const blownOut =
+      coh.side === 'LONG'
+        ? suffixMinLow[checkPos] <= coh.painPrice
+        : suffixMaxHigh[checkPos] >= coh.painPrice;
     if (blownOut) continue;
 
     // Event-tension age decay: chop keeps obligations alive; fast displacement ages them
@@ -427,7 +445,11 @@ function evaluateObligationField(
     }
 
     // Causal sweep check against Prior Day / Prior Week institutional liquidity levels (PDH/PDL/PWH/PWL)
-    const kl = computeKeyLevels(candles, safeIdx);
+    let kl = caches?.keyLevels.get(safeIdx);
+    if (!kl) {
+      kl = computeKeyLevels(candles, safeIdx);
+      caches?.keyLevels.set(safeIdx, kl);
+    }
     const keyTargets =
       direction === 'TOP_SHORT' ? [kl.pdh, kl.pwh] : [kl.pdl, kl.pwl];
     for (const lvl of keyTargets) {
@@ -456,7 +478,7 @@ function evaluateObligationField(
     }
   }
 
-  return {
+  const res: ObligationResult = {
     sweepRupture,
     snapshot: {
       alliedFuel: Number(alliedFuel.toFixed(2)),
@@ -467,6 +489,8 @@ function evaluateObligationField(
       nearestPainPrice,
     },
   };
+  if (caches) caches.obligation.set(oblKey, res);
+  return res;
 }
 
 function similarity(
@@ -886,6 +910,7 @@ function evaluateSignalInCourt(
   fallbackBar: TensionBar,
   ctx: IfcaVaultContext,
   input: CourtInput,
+  caches?: IfcaEvalCaches,
 ): CourtEvaluation {
   const tb = clock[input.barIdx] ?? fallbackBar;
   const { snapshot: obl, sweepRupture } = evaluateObligationField(
@@ -894,6 +919,7 @@ function evaluateSignalInCourt(
     input.barIdx,
     input.direction,
     input.refPrice,
+    caches,
   );
 
   const dirSign = input.direction === 'TOP_SHORT' ? -1 : 1;
@@ -1193,6 +1219,7 @@ export function runIfcaComparison(
   backtest: BacktestResult,
   journalEntries?: JournalEntry[],
   precomputedClock?: TensionBar[],
+  caches?: IfcaEvalCaches,
 ): IfcaComparisonResult {
   const clock = precomputedClock ?? buildEventTensionClock(snapshot);
   const lastIdx = Math.max(0, clock.length - 1);
@@ -1222,6 +1249,7 @@ export function runIfcaComparison(
     lastIdx,
     latestDir,
     latestClose,
+    caches,
   ).snapshot;
 
   const signalById = new Map<string, QuantSignal>();
@@ -1279,7 +1307,7 @@ export function runIfcaComparison(
         sig?.factors.some((f) => (f.key === 'zoneAlignment' || f.key === 'fvgObConfluence') && f.active) ?? false,
       analog: sig?.analog ?? null,
       crossScale: sig?.crossScale ?? null,
-    });
+    }, caches);
 
     // Enforce strict causal alternating sequence (Bottom -> Top -> Bottom) among IFCA-approved trades
     let effectiveVerdict = ev.verdict;
@@ -1450,6 +1478,7 @@ export function annotateSnapshotWithIfca(
   backtest: BacktestResult | null,
   journalEntries?: JournalEntry[],
   precomputedClock?: TensionBar[],
+  caches?: IfcaEvalCaches,
 ): {
   snapshot: AnalysisSnapshot;
   approvedCount: number;
@@ -1532,7 +1561,7 @@ export function annotateSnapshotWithIfca(
       ),
       analog: sig.analog ?? null,
       crossScale: sig.crossScale ?? null,
-    });
+    }, caches);
 
     // Enforce strict causal alternating sequence (Bottom -> Top -> Bottom) on chart signals
     let effectiveVerdict = ev.verdict;
@@ -1627,9 +1656,13 @@ export function evaluateIfcaBundle(
   comparison: IfcaComparisonResult | null;
 } {
   const sharedClock = buildEventTensionClock(snapshot);
-  const evaluated = annotateSnapshotWithIfca(snapshot, backtest, journalEntries, sharedClock);
+  const sharedCaches: IfcaEvalCaches = {
+    obligation: new Map(),
+    keyLevels: new Map(),
+  };
+  const evaluated = annotateSnapshotWithIfca(snapshot, backtest, journalEntries, sharedClock, sharedCaches);
   const comparison = backtest
-    ? runIfcaComparison(snapshot, backtest, journalEntries, sharedClock)
+    ? runIfcaComparison(snapshot, backtest, journalEntries, sharedClock, sharedCaches)
     : null;
   return { evaluated, comparison };
 }

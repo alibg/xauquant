@@ -24,6 +24,7 @@ interface UseLiveMarketFeedResult {
   livePriceOverride: number | null;
   depth: MarketDepthSnapshot | null;
   tape: MarketTapeSnapshot | null;
+  subscribeLiveTick: (listener: (tick: Candle) => void) => () => void;
   resetLiveTick: () => void;
   setDatasetIsFallback: (value: boolean) => void;
 }
@@ -267,8 +268,18 @@ export function useLiveMarketFeed({
   const venueBasisRef = useRef<Record<VenueId, number>>({ binance: 0, okx: 0, bybit: 0 });
   const pendingPriceRef = useRef<{ price: number; addVol: number } | null>(null);
   const flushTimerRef = useRef<number | null>(null);
+  const uiFlushTimerRef = useRef<number | null>(null);
+  const pendingUiPriceRef = useRef<number | null>(null);
+  const tickListenersRef = useRef<Set<(tick: Candle) => void>>(new Set());
   const liveTradeQueueRef = useRef<LiveTradePrint[]>([]);
   const lastTradeUiFlushMsRef = useRef<number>(0);
+
+  const subscribeLiveTick = useCallback((listener: (tick: Candle) => void) => {
+    tickListenersRef.current.add(listener);
+    return () => {
+      tickListenersRef.current.delete(listener);
+    };
+  }, []);
 
   useEffect(() => {
     datasetIsFallbackRef.current = Boolean(dataset?.isFallback);
@@ -309,7 +320,9 @@ export function useLiveMarketFeed({
     });
   }, []);
 
-  // Coalesced ~60ms (up to ~16–20 Hz) state flush so ultra-fast exchange ticks never lag React
+  // Two-tier tick pipeline:
+  // 1) Imperative 60 FPS chart bar update (16ms coalesced, zero React re-renders)
+  // 2) Gentle 260ms React UI flush for price badge & desk telemetry
   const commitPriceTick = useCallback((price: number, addVol = 0) => {
     if (!Number.isFinite(price) || price <= 0 || datasetIsFallbackRef.current) return;
     const ref = lastCandleRef.current;
@@ -329,7 +342,7 @@ export function useLiveMarketFeed({
       if (!batch) return;
 
       const roundedPrice = Number(batch.price.toFixed(2));
-      setLivePriceOverride((p) => (p === roundedPrice ? p : roundedPrice));
+      pendingUiPriceRef.current = roundedPrice;
 
       const baseRef = lastCandleRef.current;
       if (baseRef && baseRef.symbol === symbol) {
@@ -339,7 +352,6 @@ export function useLiveMarketFeed({
 
         let nextBar: Candle;
         if (nowBucket > currentLive.time && nowBucket > baseRef.candle.time) {
-          // Seamless rollover into a brand new live timeframe candle without waiting 60s!
           const openPrice = currentLive.close;
           nextBar = {
             time: nowBucket,
@@ -360,9 +372,23 @@ export function useLiveMarketFeed({
           };
         }
         liveBarRef.current = nextBar;
-        setLiveTick(nextBar);
+        for (const cb of tickListenersRef.current) cb(nextBar);
       }
-    }, 55);
+
+      if (uiFlushTimerRef.current === null) {
+        uiFlushTimerRef.current = window.setTimeout(() => {
+          uiFlushTimerRef.current = null;
+          const uiPrice = pendingUiPriceRef.current;
+          if (uiPrice !== null) {
+            setLivePriceOverride((p) => (p === uiPrice ? p : uiPrice));
+          }
+          const bar = liveBarRef.current;
+          if (bar) {
+            setLiveTick(bar);
+          }
+        }, 260);
+      }
+    }, 16);
   }, [symbol]);
 
   // Multi-Exchange Real-Time WebSockets (Binance + OKX + Bybit) + Fast HTTP Spot Basis Sync
@@ -807,6 +833,10 @@ export function useLiveMarketFeed({
         window.clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
       }
+      if (uiFlushTimerRef.current !== null) {
+        window.clearTimeout(uiFlushTimerRef.current);
+        uiFlushTimerRef.current = null;
+      }
       reconnectTimers.forEach((id) => window.clearTimeout(id));
       pingTimers.forEach((id) => window.clearInterval(id));
       sockets.forEach((ws) => {
@@ -827,6 +857,11 @@ export function useLiveMarketFeed({
 
   const resetLiveTick = useCallback(() => {
     pendingPriceRef.current = null;
+    pendingUiPriceRef.current = null;
+    if (uiFlushTimerRef.current !== null) {
+      window.clearTimeout(uiFlushTimerRef.current);
+      uiFlushTimerRef.current = null;
+    }
     setLiveTick((prev) => (prev === null ? prev : null));
     setLivePriceOverride((prev) => (prev === null ? prev : null));
   }, []);
@@ -842,9 +877,10 @@ export function useLiveMarketFeed({
       livePriceOverride,
       depth,
       tape,
+      subscribeLiveTick,
       resetLiveTick,
       setDatasetIsFallback,
     }),
-    [wsLive, depth, tape, liveTick, livePriceOverride, resetLiveTick, setDatasetIsFallback],
+    [wsLive, depth, tape, liveTick, livePriceOverride, subscribeLiveTick, resetLiveTick, setDatasetIsFallback],
   );
 }

@@ -52,6 +52,7 @@ export interface ChartOverlays {
 interface TradingChartProps {
   snapshot: AnalysisSnapshot | null;
   liveTick: Candle | null;
+  subscribeLiveTick?: (listener: (tick: Candle) => void) => () => void;
   selectedSignal: QuantSignal | null;
   trades?: BacktestTrade[];
   isExplicitSelection?: boolean;
@@ -74,6 +75,18 @@ interface TradingChartProps {
   onChartReadyToggle?: () => void;
   dataQuality?: DataQualityReport | null;
   marketPath?: MarketPathProjection | null;
+}
+
+const TEXT_WIDTH_CACHE = new Map<string, number>();
+
+function measureTextCached(ctx: CanvasRenderingContext2D, text: string): number {
+  const key = `${ctx.font}\x00${text}`;
+  const cached = TEXT_WIDTH_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  const width = ctx.measureText(text).width;
+  if (TEXT_WIDTH_CACHE.size > 800) TEXT_WIDTH_CACHE.clear();
+  TEXT_WIDTH_CACHE.set(key, width);
+  return width;
 }
 
 function formatShortTradeDate(unixSeconds: number): string {
@@ -333,6 +346,7 @@ interface AnnotationHitbox {
 export const TradingChart = memo(function TradingChart({
   snapshot,
   liveTick,
+  subscribeLiveTick,
   selectedSignal,
   trades = [],
   isExplicitSelection = false,
@@ -406,6 +420,8 @@ export const TradingChart = memo(function TradingChart({
   const lastDataCvdRef = useRef<boolean>(overlays.cvd);
   const lastDataEmaRef = useRef<boolean>(overlays.ema);
   const lastDataThemeRef = useRef<'light' | 'dark'>(theme);
+  const sniperCanvasClearedRef = useRef<boolean>(true);
+  const lastPointerMoveRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
 
   const [showMarketPath, setShowMarketPath] = useState<boolean>(true);
 
@@ -1231,7 +1247,7 @@ export const TradingChart = memo(function TradingChart({
 
         ctx.font = '700 8.5px "IBM Plex Mono", monospace';
         const tag = isBull ? 'OB↑' : 'OB↓';
-        const tw = ctx.measureText(tag).width + 19;
+        const tw = measureTextCached(ctx, tag) + 19;
         const placed = grid.tryPlaceExact({ x: x2 - tw - 4, y: top + Math.max(1, (h - 15) / 2), w: tw, h: 15 });
         if (placed) {
           const textCol = isBull
@@ -1298,7 +1314,7 @@ export const TradingChart = memo(function TradingChart({
 
         ctx.font = '700 8px "IBM Plex Mono", monospace';
         const tag = isBullFlip ? 'BRK↑' : 'BRK↓';
-        const tw = ctx.measureText(tag).width + 18;
+        const tw = measureTextCached(ctx, tag) + 18;
         const placed = grid.tryPlaceExact({ x: x2 - tw - 4, y: top + Math.max(1, (h - 14.5) / 2), w: tw, h: 14.5 });
         if (placed) {
           ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
@@ -1387,7 +1403,7 @@ export const TradingChart = memo(function TradingChart({
         if (ov.smcFull) {
           ctx.font = '700 8px "IBM Plex Mono", monospace';
           const tag = isBull ? 'FVG↑' : 'FVG↓';
-          const tw = ctx.measureText(tag).width + 19;
+          const tw = measureTextCached(ctx, tag) + 19;
           const placed = grid.tryPlaceExact({ x: x1 + 4, y: top + Math.max(1, (h - 14) / 2), w: tw, h: 14 });
           if (placed) {
             const textCol = isBull
@@ -1511,7 +1527,7 @@ export const TradingChart = memo(function TradingChart({
 
           const code = pool.isEqual ? (isHigh ? 'EQH · BSL' : 'EQL · SSL') : (isHigh ? 'BSL' : 'SSL');
           ctx.font = '700 8px "IBM Plex Mono", monospace';
-          const tw = ctx.measureText(code).width + 19;
+          const tw = measureTextCached(ctx, code) + 19;
           const placed = grid.tryPlaceExact({ x: Math.max(8, Math.min(plotRight - tw - 6, x1 + 6)), y: isHigh ? y - 16 : y + 3, w: tw, h: 14 });
           if (placed) {
             ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)';
@@ -2226,10 +2242,10 @@ export const TradingChart = memo(function TradingChart({
                 : `${baseTag} · IFCA ${sig.ifca.margin >= 0 ? '+' : ''}${Math.round(sig.ifca.margin)}`
             : baseTag;
 
-          // Primary solid BUY / SELL confirmation badge
+          // Primary solid BUY / SELL confirmation badge (fast layered glow halo instead of heavy GPU shadowBlur)
           const primaryTxt = `${actionTag} · ${Math.round(sig.posterior)}%`;
           ctx.font = '800 9.5px "IBM Plex Mono", sans-serif';
-          const pw = ctx.measureText(primaryTxt).width + 14;
+          const pw = measureTextCached(ctx, primaryTxt) + 14;
           const ph = 18;
           const pRect = grid.tryPlace(
             { x: cx - pw / 2, y: isShort ? placed.y - ph - 6 : placed.y + placed.h + 8, w: pw, h: ph },
@@ -2237,9 +2253,9 @@ export const TradingChart = memo(function TradingChart({
             isShort ? 19 : -19,
           );
           if (pRect && pRect.y >= plotTop + 2 && pRect.y + pRect.h <= plotBottom - 2) {
-            ctx.save();
-            ctx.shadowColor = isShort ? 'rgba(239, 68, 68, 0.45)' : 'rgba(16, 185, 129, 0.45)';
-            ctx.shadowBlur = 10;
+            ctx.fillStyle = isShort ? 'rgba(239, 68, 68, 0.22)' : 'rgba(16, 185, 129, 0.22)';
+            drawRoundRect(ctx, pRect.x - 2.5, pRect.y - 2.5, pRect.w + 5, pRect.h + 5, 7);
+            ctx.fill();
             ctx.fillStyle = isShort
               ? (isDark ? '#DC2626' : '#C93232')
               : (isDark ? '#059669' : '#0E8F64');
@@ -2248,7 +2264,6 @@ export const TradingChart = memo(function TradingChart({
             drawRoundRect(ctx, pRect.x, pRect.y, pRect.w, pRect.h, 5);
             ctx.fill();
             ctx.stroke();
-            ctx.restore();
             ctx.fillStyle = '#FFFFFF';
             ctx.fillText(primaryTxt, pRect.x + 7, pRect.y + 12.2);
             nextHitboxes.push({
@@ -2260,7 +2275,7 @@ export const TradingChart = memo(function TradingChart({
           // Secondary cream-gold semantic confirmation pill
           const subTag = `${roleLabel} · ${rawSubTag}`;
           ctx.font = '700 8px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
-          const sw = ctx.measureText(`◆ ${subTag}`).width + 11;
+          const sw = measureTextCached(ctx, `◆ ${subTag}`) + 11;
           const subRect = grid.tryPlace(
             {
               x: cx - sw / 2,
@@ -2310,9 +2325,10 @@ export const TradingChart = memo(function TradingChart({
 
     if (!canvas || !chart || !series || !snap || !container || (!hasSniperToDraw && !hasPathToDraw)) {
       sniperHitboxesRef.current = [];
-      if (canvas) {
+      if (canvas && !sniperCanvasClearedRef.current) {
         const c = canvas.getContext('2d');
         c?.clearRect(0, 0, canvas.width, canvas.height);
+        sniperCanvasClearedRef.current = true;
       }
       return;
     }
@@ -2330,6 +2346,7 @@ export const TradingChart = memo(function TradingChart({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    sniperCanvasClearedRef.current = false;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
@@ -2692,13 +2709,14 @@ export const TradingChart = memo(function TradingChart({
       const boxHalf = 11.5;
       const cornerLen = 4.5;
 
-      // Soft radial glow behind the crosshair reticle
-      const glow = ctx.createRadialGradient(clampedX, clampedY, 2, clampedX, clampedY, 26);
-      glow.addColorStop(0, isShort ? 'rgba(239, 68, 68, 0.26)' : 'rgba(16, 185, 129, 0.26)');
-      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = glow;
+      // Soft layered glow halo behind crosshair reticle (avoids per-frame gradient allocations)
+      ctx.fillStyle = isShort ? 'rgba(239, 68, 68, 0.08)' : 'rgba(16, 185, 129, 0.08)';
       ctx.beginPath();
-      ctx.arc(clampedX, clampedY, 26, 0, Math.PI * 2);
+      ctx.arc(clampedX, clampedY, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isShort ? 'rgba(239, 68, 68, 0.16)' : 'rgba(16, 185, 129, 0.16)';
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, 12, 0, Math.PI * 2);
       ctx.fill();
 
       // Pulsing outer radar lock ring
@@ -2763,7 +2781,7 @@ export const TradingChart = memo(function TradingChart({
         ? `${roleShort} ${focusTarget.score}`
         : `${roleShort} ${focusTarget.score}${sweepMark} · ${focusTarget.distanceAtr}R`;
       ctx.font = '700 8.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
-      const bw = ctx.measureText(badgeTxt).width + 12;
+      const bw = measureTextCached(ctx, badgeTxt) + 12;
       const bh = 16;
       const preferAbove = isShort ? clampedY > frameTop + 34 : clampedY > plotBottom - 40;
       const bx = Math.max(6, Math.min(plotRight - bw - 4, clampedX - bw / 2));
@@ -3246,7 +3264,7 @@ export const TradingChart = memo(function TradingChart({
 
     const tick = (now: number) => {
       if (cancelled) return;
-      if (document.visibilityState === 'visible' && now - sniperLastFrameRef.current >= 40) {
+      if (document.visibilityState === 'visible' && now - sniperLastFrameRef.current >= 55) {
         sniperLastFrameRef.current = now;
         drawSniperLayerRef.current(now, false);
       }
@@ -3315,12 +3333,57 @@ export const TradingChart = memo(function TradingChart({
     }
   }, [focusSignalTime, snapshot]);
 
-  // Direct sub-second candle update via series.update()
+  // Zero-render 60 FPS imperative candlestick & delta stream directly from WebSocket feed
   useEffect(() => {
+    const pushTickToSeries = (tick: Candle) => {
+      liveTickRef.current = tick;
+      const series = candleSeriesRef.current;
+      const deltaS = deltaSeriesRef.current;
+      const snap = snapshotRef.current;
+      if (!series || !snap || snap.candles.length === 0) return;
+      const lastHistTime = snap.candles[snap.candles.length - 1].time;
+      if (tick.time < lastHistTime) return;
+      try {
+        series.update({
+          time: tick.time as UTCTimestamp,
+          open: tick.open,
+          high: tick.high,
+          low: tick.low,
+          close: tick.close,
+        });
+        if (overlaysRef.current.cvd && deltaS) {
+          const span = tick.high - tick.low;
+          const clv = span > 0 ? ((tick.close - tick.low) - (tick.high - tick.close)) / span : 0;
+          const val = tick.volume * clv;
+          deltaS.update({
+            time: tick.time as UTCTimestamp,
+            value: Math.abs(val),
+            color: val >= 0
+              ? (themeRef.current === 'dark' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(14, 143, 100, 0.24)')
+              : (themeRef.current === 'dark' ? 'rgba(239, 68, 68, 0.35)' : 'rgba(201, 50, 50, 0.22)'),
+          });
+        }
+        if (hasOpenSignalRef.current) {
+          scheduleOverlayDraw();
+        }
+      } catch {
+        // Ignore out-of-order tick
+      }
+    };
+
+    if (subscribeLiveTick) {
+      return subscribeLiveTick(pushTickToSeries);
+    }
+    return undefined;
+  }, [subscribeLiveTick]);
+
+  // Fallback reactive tick sync if subscribeLiveTick isn't provided
+  useEffect(() => {
+    if (subscribeLiveTick || !liveTick) return;
     const series = candleSeriesRef.current;
     const deltaS = deltaSeriesRef.current;
     const snap = snapshotRef.current;
-    if (!series || !liveTick || !snap || snap.candles.length === 0) return;
+    if (!series || !snap || snap.candles.length === 0) return;
     const lastHistTime = snap.candles[snap.candles.length - 1].time;
     if (liveTick.time < lastHistTime) return;
 
@@ -3347,7 +3410,7 @@ export const TradingChart = memo(function TradingChart({
     } catch {
       // Ignore out-of-order tick
     }
-  }, [liveTick, overlays.cvd, theme]);
+  }, [subscribeLiveTick, liveTick, overlays.cvd, theme]);
 
   const lastIdx = snapshot && snapshot.candles.length > 0 ? snapshot.candles.length - 1 : null;
   const activeIdx =
@@ -3475,6 +3538,17 @@ export const TradingChart = memo(function TradingChart({
         }}
         onPointerMove={(e) => {
           if (e.pointerType === 'touch') return;
+          if (
+            sniperHitboxesRef.current.length === 0 &&
+            signalHitboxesRef.current.length === 0 &&
+            annotationHitboxesRef.current.length === 0
+          ) {
+            return;
+          }
+          const lastPt = lastPointerMoveRef.current;
+          if (Math.abs(e.clientX - lastPt.x) < 3 && Math.abs(e.clientY - lastPt.y) < 3) return;
+          lastPointerMoveRef.current = { x: e.clientX, y: e.clientY };
+
           const el = containerRef.current;
           if (!el) return;
           const rect = el.getBoundingClientRect();

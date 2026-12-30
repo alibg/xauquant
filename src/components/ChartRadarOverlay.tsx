@@ -1,5 +1,5 @@
 import { Crosshair, Minus, RefreshCw, Volume2, VolumeX, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { Translations } from '../i18n/translations';
 import { formatPrice } from '../quant/format';
 import type {
@@ -28,7 +28,7 @@ interface ChartRadarOverlayProps {
   lang: Language;
 }
 
-export function ChartRadarOverlay({
+export const ChartRadarOverlay = memo(function ChartRadarOverlay({
   activeSymbol = 'XAUUSD',
   activeInterval,
   opportunities,
@@ -475,4 +475,4 @@ export function ChartRadarOverlay({
       )}
     </div>
   );
-}
+});
