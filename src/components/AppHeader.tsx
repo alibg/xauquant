@@ -3,6 +3,7 @@ import {
   BarChart3,
   BookOpen,
   Check,
+  ChevronDown,
   Crosshair,
   Database,
   Globe,
@@ -114,7 +115,9 @@ export const AppHeader = memo(function AppHeader({
   journalCount,
   lang,
 }: AppHeaderProps) {
+  const [tfMenuOpen, setTfMenuOpen] = useState(false);
   const [mainMenuOpen, setMainMenuOpen] = useState(false);
+  const tfMenuRef = useRef<HTMLDivElement | null>(null);
   const mainMenuRef = useRef<HTMLDivElement | null>(null);
   const prevPriceRef = useRef<number | null>(null);
   const [tickDir, setTickDir] = useState<'up' | 'down' | null>(null);
@@ -136,15 +139,19 @@ export const AppHeader = memo(function AppHeader({
   }, [livePrice]);
 
   useEffect(() => {
-    if (!mainMenuOpen) return;
+    if (!tfMenuOpen && !mainMenuOpen) return;
     const onPointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
-      if (mainMenuRef.current && !mainMenuRef.current.contains(target)) {
+      if (tfMenuOpen && tfMenuRef.current && !tfMenuRef.current.contains(target)) {
+        setTfMenuOpen(false);
+      }
+      if (mainMenuOpen && mainMenuRef.current && !mainMenuRef.current.contains(target)) {
         setMainMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        setTfMenuOpen(false);
         setMainMenuOpen(false);
       }
     };
@@ -156,7 +163,7 @@ export const AppHeader = memo(function AppHeader({
       document.removeEventListener('touchstart', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [mainMenuOpen]);
+  }, [tfMenuOpen, mainMenuOpen]);
 
   const sigIsLong = selectedSignal ? selectedSignal.direction === 'BOTTOM_LONG' : true;
   const setupToneClass = selectedTradeClosed
@@ -182,7 +189,7 @@ export const AppHeader = memo(function AppHeader({
         className="pointer-events-none h-[1.5px] w-full bg-gradient-to-r from-transparent via-[var(--agq-gold)]/55 to-transparent"
       />
 
-      <div className="grid h-12 md:h-[52px] grid-cols-[auto_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 px-2.5 sm:px-5">
+      <div className="grid h-12 md:h-[52px] grid-cols-[auto_1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-4 px-2 sm:px-5">
         {/* ZONE 1: Minimal Brand Wordmark */}
         <div className="flex h-full items-center justify-self-start min-w-0">
           <button
@@ -193,7 +200,7 @@ export const AppHeader = memo(function AppHeader({
             aria-label="ALI QUANT"
           >
             <BrandMark size={18} framed={false} />
-            <span className="font-mono text-[10.5px] sm:text-[13px] font-bold tracking-[0.06em] sm:tracking-[0.11em] leading-none">
+            <span className="font-mono text-[10.5px] sm:text-[13px] font-bold tracking-[0.05em] sm:tracking-[0.11em] leading-none">
               <span className="text-[var(--agq-ink)]">ALI</span>{' '}
               <span className="text-[var(--agq-gold)] transition-opacity duration-150 group-hover:opacity-80">
                 QUANT
@@ -202,15 +209,15 @@ export const AppHeader = memo(function AppHeader({
           </button>
         </div>
 
-        {/* ZONE 2: Precision Zero-Jitter Live XAU/USD Price Counter */}
+        {/* ZONE 2: Precision Live XAU/USD Price Counter + Timeframe Selector */}
         <div
           dir="ltr"
-          className="flex h-full items-center justify-self-center gap-1.5 sm:gap-2 whitespace-nowrap min-w-0"
+          className="flex h-full items-center justify-self-center gap-1 sm:gap-2 whitespace-nowrap min-w-0"
         >
           <ForexSessionBadge lang={lang} />
 
           <div
-            className={`inline-flex h-8 items-center gap-1.5 sm:gap-2 rounded-xl border px-2 sm:px-2.5 transition-colors duration-200 motion-reduce:transition-none ${
+            className={`inline-flex h-8 items-center gap-1 sm:gap-2 rounded-xl border px-1.5 sm:px-2.5 transition-colors duration-200 motion-reduce:transition-none ${
               tickDir === 'up'
                 ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)]/80'
                 : tickDir === 'down'
@@ -237,7 +244,7 @@ export const AppHeader = memo(function AppHeader({
             </span>
 
             <span
-              className={`min-w-[68px] sm:min-w-[74px] text-center font-mono text-[12.5px] sm:text-[14px] font-extrabold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
+              className={`min-w-[62px] sm:min-w-[74px] text-center font-mono text-[12px] sm:text-[14px] font-extrabold leading-none tracking-tight tabular-nums transition-colors duration-150 motion-reduce:transition-none ${
                 livePrice === null
                   ? 'text-[var(--agq-subtle)]'
                   : tickDir === 'up'
@@ -278,6 +285,88 @@ export const AppHeader = memo(function AppHeader({
             )}
           </div>
 
+          {/* Dedicated Timeframe Selector beside the Price Counter */}
+          {tab === 'terminal' && (
+            <div ref={tfMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMainMenuOpen(false);
+                  setTfMenuOpen((v) => !v);
+                }}
+                aria-haspopup="listbox"
+                aria-expanded={tfMenuOpen}
+                aria-label={isAr ? 'الإطار الزمني' : 'Timeframe'}
+                title={isAr ? 'اختيار الإطار الزمني' : 'Select Timeframe'}
+                className={`relative flex h-8 items-center gap-0.5 sm:gap-1 rounded-xl border px-1.5 sm:px-2.5 font-mono text-[11px] font-bold leading-none transition-colors duration-150 whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer ${
+                  tfMenuOpen
+                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-gold)] hover:border-[var(--agq-gold-border)] hover:bg-[var(--agq-gold-soft)]/50'
+                }`}
+              >
+                <span>{interval.toUpperCase()}</span>
+                <ChevronDown
+                  className={`h-3 w-3 opacity-75 transition-transform duration-150 ${tfMenuOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {tfMenuOpen && (
+                <div
+                  role="listbox"
+                  dir={isAr ? 'rtl' : 'ltr'}
+                  aria-label={isAr ? 'اختر الإطار الزمني' : 'Select Timeframe'}
+                  className="agq-panel-in agq-popover-shadow absolute top-full right-0 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-50 mt-2 max-h-[calc(100dvh-4.25rem)] w-[224px] overflow-y-auto overscroll-contain rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/98 p-2.5 backdrop-blur-xl"
+                >
+                  <div className="mb-1.5 flex items-center justify-between px-0.5">
+                    <span className="text-[10px] font-semibold text-[var(--agq-subtle)]">
+                      {isAr ? 'الإطار الزمني' : 'Timeframe'}
+                    </span>
+                    <span dir="ltr" className="font-mono text-[10px] font-bold text-[var(--agq-gold)]">
+                      {interval.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {TF_GROUPS.map((grp, gIdx) => (
+                      <div
+                        key={grp.id}
+                        className={gIdx > 0 ? 'border-t border-[var(--agq-border)] pt-2' : ''}
+                      >
+                        <div className="mb-1 px-0.5 text-[10px] font-medium text-[var(--agq-subtle)]">
+                          {isAr ? grp.labelAr : grp.labelEn}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1" dir="ltr">
+                          {grp.frames.map((iv) => {
+                            const active = interval === iv;
+                            return (
+                              <button
+                                key={iv}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onClick={() => {
+                                  onChangeInterval(iv);
+                                  setTfMenuOpen(false);
+                                }}
+                                className={`flex h-8 items-center justify-center gap-0.5 rounded-lg border font-mono text-[11px] transition-colors cursor-pointer ${
+                                  active
+                                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] font-bold text-[var(--agq-gold)]'
+                                    : 'border-transparent bg-[var(--agq-surface)]/60 font-medium text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)]'
+                                }`}
+                              >
+                                <span>{iv.toUpperCase()}</span>
+                                {active && <Check className="h-2.5 w-2.5 shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {tab === 'terminal' && selectedSignal && (
             <>
               <span className="hidden xl:inline h-3.5 w-px bg-[var(--agq-border-strong)] shrink-0" aria-hidden="true" />
@@ -300,12 +389,15 @@ export const AppHeader = memo(function AppHeader({
           <div ref={mainMenuRef} className="relative">
             <button
               type="button"
-              onClick={() => setMainMenuOpen((v) => !v)}
+              onClick={() => {
+                setTfMenuOpen(false);
+                setMainMenuOpen((v) => !v);
+              }}
               aria-haspopup="menu"
               aria-expanded={mainMenuOpen}
               aria-label={isAr ? 'القائمة الرئيسية' : 'Main Menu'}
               title={isAr ? 'القائمة ومركز البيانات' : 'Menu & Data Center'}
-              className={`relative flex h-8 sm:h-[34px] items-center gap-2 rounded-lg border px-2.5 sm:px-3 text-[11.5px] font-semibold transition-all duration-150 whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer ${
+              className={`relative flex h-8 sm:h-[34px] items-center gap-1.5 rounded-xl border px-2 sm:px-3 text-[11.5px] font-semibold transition-all duration-150 whitespace-nowrap shrink-0 before:absolute before:-inset-1 before:content-[''] sm:before:hidden cursor-pointer ${
                 mainMenuOpen
                   ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)] shadow-[0_0_0_2px_rgba(245,196,81,0.12)]'
                   : 'border-[var(--agq-border-strong)] bg-[var(--agq-card)] text-[var(--agq-ink)] hover:border-[var(--agq-gold-border)] hover:text-[var(--agq-gold)]'
@@ -317,12 +409,6 @@ export const AppHeader = memo(function AppHeader({
                 <Menu className="h-3.5 w-3.5 shrink-0 text-[var(--agq-gold)]" />
               )}
               <span className="hidden sm:inline">{isAr ? 'القائمة' : 'Menu'}</span>
-              <span
-                dir="ltr"
-                className="rounded bg-[var(--agq-surface)] px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-[var(--agq-gold)] tabular-nums"
-              >
-                {interval.toUpperCase()}
-              </span>
             </button>
 
             {mainMenuOpen && (
@@ -374,51 +460,6 @@ export const AppHeader = memo(function AppHeader({
                     </span>
                   </button>
                 </div>
-
-                {/* Section: Grouped Timeframe Selector */}
-                {tab === 'terminal' && (
-                  <div className="border-t border-[var(--agq-border)] px-2.5 py-2">
-                    <div className="mb-1.5 flex items-center justify-between px-0.5">
-                      <span className="text-[10px] font-semibold text-[var(--agq-subtle)]">
-                        {isAr ? 'الإطار الزمني' : 'Timeframe'}
-                      </span>
-                      <span dir="ltr" className="font-mono text-[10px] font-bold text-[var(--agq-gold)]">
-                        {interval.toUpperCase()}
-                      </span>
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      {TF_GROUPS.map((grp) => (
-                        <div key={grp.id} className="flex items-center gap-1.5">
-                          <span className="w-[54px] shrink-0 text-[10px] font-medium text-[var(--agq-subtle)]">
-                            {isAr ? grp.labelAr : grp.labelEn}
-                          </span>
-                          <div className="flex flex-1 items-center gap-1" dir="ltr">
-                            {grp.frames.map((iv) => {
-                              const active = interval === iv;
-                              return (
-                                <button
-                                  key={iv}
-                                  type="button"
-                                  role="menuitemradio"
-                                  aria-checked={active}
-                                  onClick={() => runMenuAction(() => onChangeInterval(iv))}
-                                  className={`flex h-7 flex-1 items-center justify-center gap-0.5 rounded-lg font-mono text-[10.5px] transition-colors cursor-pointer ${
-                                    active
-                                      ? 'bg-[var(--agq-gold-soft)] font-bold text-[var(--agq-gold)] border border-[var(--agq-gold-border)]'
-                                      : 'bg-[var(--agq-surface)]/65 font-medium text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] border border-transparent'
-                                  }`}
-                                >
-                                  <span>{iv.toUpperCase()}</span>
-                                  {active && <Check className="h-2.5 w-2.5 shrink-0" />}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
 
                 {/* Section: Workspace Navigation */}
                 <div className="border-t border-[var(--agq-border)] p-2">
