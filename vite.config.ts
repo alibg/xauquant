@@ -49,6 +49,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
@@ -121,18 +122,18 @@ export default defineConfig(() => {
           codeSplitting: {
             groups: [
               {
-                name: 'vendor-firebase-firestore',
-                test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)[\\/]/,
-                priority: 35,
+                name: 'vendor-firebase-core',
+                test: /node_modules[\\/](@firebase[\\/](app|util|component|logger)|firebase[\\/]app|tslib|idb)[\\/]/,
+                priority: 40,
               },
               {
                 name: 'vendor-firebase-auth',
                 test: /node_modules[\\/](@firebase[\\/]auth|firebase[\\/]auth)[\\/]/,
-                priority: 34,
+                priority: 35,
               },
               {
-                name: 'vendor-firebase-core',
-                test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+                name: 'vendor-firebase-firestore',
+                test: /node_modules[\\/](@firebase[\\/]firestore|firebase[\\/]firestore)[\\/]/,
                 priority: 30,
               },
               {

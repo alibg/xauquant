@@ -636,8 +636,13 @@ export default function App() {
         if (htfNeedFetch.length > 0 && !controller.signal.aborted && seq === fetchSeqRef.current) {
           let skipProxyHtf = proxyRateLimited;
           const htfResponses: Array<{ htf: Timeframe; data: MarketDataset | null }> = [];
-          for (const htf of htfNeedFetch) {
+          for (let htfIdx = 0; htfIdx < htfNeedFetch.length; htfIdx++) {
+            const htf = htfNeedFetch[htfIdx];
             if (controller.signal.aborted || seq !== fetchSeqRef.current) break;
+            if (htfIdx > 0) {
+              await new Promise((r) => window.setTimeout(r, 280));
+              if (controller.signal.aborted || seq !== fetchSeqRef.current) break;
+            }
             try {
               if (!skipProxyHtf) {
                 const r = await fetch(
@@ -769,12 +774,25 @@ export default function App() {
   }, [backtestTrades]);
 
   // Keep ONLY freshly discovered, active/live (unclosed) signals within the active timeframe's discovery window (60 small / 30 large)
+  const prevFreshSnapRef = useRef<typeof displaySnapshot>(null);
+  const prevFreshKeyRef = useRef<string>('');
+  const prevFreshArrRef = useRef<QuantSignal[]>([]);
   const freshSignals = useMemo<QuantSignal[]>(() => {
     if (!displaySnapshot || displaySnapshot.symbol !== symbol || displaySnapshot.interval !== interval) {
-      return [];
+      prevFreshSnapRef.current = null;
+      prevFreshKeyRef.current = '';
+      prevFreshArrRef.current = [];
+      return prevFreshArrRef.current;
     }
     const candles = displaySnapshot.candles;
-    if (candles.length === 0 || displaySnapshot.signals.length === 0) return [];
+    if (candles.length === 0 || displaySnapshot.signals.length === 0) {
+      prevFreshSnapRef.current = displaySnapshot;
+      prevFreshKeyRef.current = '';
+      if (prevFreshArrRef.current.length !== 0) {
+        prevFreshArrRef.current = [];
+      }
+      return prevFreshArrRef.current;
+    }
     const windowBars = getSniperWindowBars(interval);
     const lastIdx = candles.length - 1;
     const liveSpot =
@@ -784,13 +802,21 @@ export default function App() {
         ? slowLiveOverride
         : dataset?.spotPrice ?? candles[lastIdx].close;
 
-    return displaySnapshot.signals.filter((sig) => {
+    const next = displaySnapshot.signals.filter((sig) => {
       const barsAgo = lastIdx - sig.barIndex;
       if (barsAgo < 0 || barsAgo > windowBars) return false;
       const tr = tradeBySignalId.get(sig.id) ?? null;
       const outcome = resolveSignalOutcome(sig, candles, tr, currentSettings, liveSpot);
       return !outcome.isClosed;
     });
+    const nextKey = next.map((s) => s.id).join('|');
+    if (prevFreshSnapRef.current === displaySnapshot && prevFreshKeyRef.current === nextKey) {
+      return prevFreshArrRef.current;
+    }
+    prevFreshSnapRef.current = displaySnapshot;
+    prevFreshKeyRef.current = nextKey;
+    prevFreshArrRef.current = next;
+    return next;
   }, [displaySnapshot, symbol, interval, dataset, slowLiveOverride, tradeBySignalId, currentSettings]);
 
   const chartDisplaySnapshot = useMemo(() => {
@@ -1266,7 +1292,7 @@ export default function App() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void runRadarScan();
-    }, 4_500);
+    }, 9_000);
     return () => window.clearTimeout(timer);
   }, [runRadarScan]);
 

@@ -127,7 +127,11 @@ async function startServer(): Promise<void> {
     socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
   });
 
-  if (!IS_PROD) {
+  const distDir = path.resolve(__dirname, 'dist');
+  const distIndex = path.resolve(distDir, 'index.html');
+  const serveBuiltDist = IS_PROD || (HMR_DISABLED && fs.existsSync(distIndex));
+
+  if (!serveBuiltDist) {
     const { createServer } = await import('vite');
     const vite = await createServer({
       server: {
@@ -144,12 +148,30 @@ async function startServer(): Promise<void> {
       res.setHeader('Cache-Control', 'no-store');
       res.status(404).json({ error: 'API endpoint not found' });
     });
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'manifest.webmanifest'
+          ) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      }),
+    );
     app.get('*', (_req: Request, res: Response) => {
-      const indexFile = path.resolve(distDir, 'index.html');
-      if (indexFile.startsWith(distDir + path.sep) && fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
+      if (distIndex.startsWith(distDir + path.sep) && fs.existsSync(distIndex)) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.sendFile(distIndex);
       } else {
         res.status(404).send('Build output not found. Run npm run build first.');
       }

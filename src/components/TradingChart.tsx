@@ -131,7 +131,7 @@ export const TradingChart = memo(function TradingChart({
   const marketPathRef = useRef<MarketPathProjection | null>(marketPath);
   const manipulationReport = useMemo(
     () => detectInstitutionalManipulation(snapshot, 10),
-    [snapshot],
+    [snapshot?.candles, snapshot?.swings, snapshot?.breaks, snapshot?.atr, snapshot?.rsi],
   );
   const manipulationRef = useRef<InstitutionalManipulationReport>(manipulationReport);
   manipulationRef.current = manipulationReport;
@@ -2870,9 +2870,11 @@ export const TradingChart = memo(function TradingChart({
     sniperLastFrameRef.current = 0;
     sniperStartMsRef.current = 0;
 
+    const loopStartedAt = performance.now();
     const tick = (now: number) => {
       if (cancelled) return;
-      if (document.visibilityState === 'visible' && now - sniperLastFrameRef.current >= 55) {
+      const frameInterval = now - loopStartedAt < 7000 ? 55 : 140;
+      if (document.visibilityState === 'visible' && now - sniperLastFrameRef.current >= frameInterval) {
         sniperLastFrameRef.current = now;
         drawSniperLayerRef.current(now, false);
       }

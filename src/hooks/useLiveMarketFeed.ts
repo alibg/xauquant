@@ -744,7 +744,7 @@ export function useLiveMarketFeed({
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = Date.now();
       if (now < proxyBackoffUntil) return;
-      const minIntervalMs = activeSockets.size > 0 ? 45_000 : 10_000;
+      const minIntervalMs = activeSockets.size > 0 ? 60_000 : 20_000;
       if (!force && now - lastQuoteOkAt < minIntervalMs) return;
       quoteInFlight = true;
       try {
@@ -779,7 +779,7 @@ export function useLiveMarketFeed({
       if (!active || depthInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (!force && now - lastDepthOkAt < 25_000) return;
+      if (!force && now - lastDepthOkAt < 45_000) return;
       depthInFlight = true;
       try {
         if (now >= proxyBackoffUntil) {
@@ -825,7 +825,7 @@ export function useLiveMarketFeed({
       if (!active || tapeInFlight) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       const now = Date.now();
-      if (!force && now - lastTapeOkAt < 25_000) return;
+      if (!force && now - lastTapeOkAt < 45_000) return;
       tapeInFlight = true;
       try {
         if (now >= proxyBackoffUntil) {
@@ -882,20 +882,20 @@ export function useLiveMarketFeed({
     connectBinance(0);
     connectOkx(0);
     connectBybit(0);
-    // Stagger initial proxy polls after Vite + primary candles settle so preview proxy never bursts
-    const initQuoteTimer = window.setTimeout(() => void pollQuote(true), 2_200);
-    const initDepthTimer = window.setTimeout(() => void pollDepth(true), 3_400);
-    const initTapeTimer = window.setTimeout(() => void pollTape(true), 4_600);
+    // Stagger initial proxy polls well after page load so preview proxy never bursts
+    const initQuoteTimer = window.setTimeout(() => void pollQuote(true), 3_500);
+    const initDepthTimer = window.setTimeout(() => void pollDepth(true), 6_000);
+    const initTapeTimer = window.setTimeout(() => void pollTape(true), 8_500);
 
     const quoteTimer = window.setInterval(() => {
       void pollQuote(false);
-    }, 10_000);
+    }, 20_000);
     const depthTimer = window.setInterval(() => {
       void pollDepth(false);
-    }, 25_000);
+    }, 45_000);
     const tapeTimer = window.setInterval(() => {
       void pollTape(false);
-    }, 25_000);
+    }, 45_000);
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {

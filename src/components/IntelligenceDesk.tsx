@@ -276,11 +276,11 @@ export function IntelligenceDesk({
   const metrics = useMemo(() => computeRealSessionMetrics(snapshot), [snapshot]);
   const manipulationReport = useMemo(
     () => detectInstitutionalManipulation(snapshot, 10),
-    [snapshot],
+    [snapshot?.candles, snapshot?.swings, snapshot?.breaks, snapshot?.atr, snapshot?.rsi],
   );
   const calibrationReport = useMemo(
-    () => (backtest ? evaluateStatisticalCalibration(backtest.trades) : null),
-    [backtest],
+    () => (open && deskTab === 'perf' && backtest ? evaluateStatisticalCalibration(backtest.trades) : null),
+    [open, deskTab, backtest],
   );
 
   const manipStatusLabel = (status: ManipulationStatus): string => {
