@@ -552,7 +552,7 @@ export const TradingChart = memo(function TradingChart({
     if (!visibleRange) return;
 
     const plotRight = cssWidth - 76;
-    const plotTop = 8;
+    const plotTop = 12;
     const plotBottom = cssHeight - 28;
     const minIdx = Math.max(0, Math.floor(visibleRange.from) - 3);
     const maxIdx = Math.min(snap.candles.length - 1, Math.ceil(visibleRange.to) + 3);
@@ -2335,8 +2335,9 @@ export const TradingChart = memo(function TradingChart({
     const mp = showMarketPathRef.current ? marketPathRef.current : null;
     const hasSniperToDraw = Boolean(overlaysRef.current.sniper && sniper && snap && snap.candles.length > 0);
     const hasPathToDraw = Boolean(mp && snap && snap.candles.length >= 30);
+    const hasManipToDraw = Boolean(overlaysRef.current.zones && manipulationRef.current.latestActive);
 
-    if (!canvas || !chart || !series || !snap || !container || (!hasSniperToDraw && !hasPathToDraw)) {
+    if (!canvas || !chart || !series || !snap || !container || (!hasSniperToDraw && !hasPathToDraw && !hasManipToDraw)) {
       sniperHitboxesRef.current = [];
       if (canvas && !sniperCanvasClearedRef.current) {
         const c = canvas.getContext('2d');
@@ -2365,7 +2366,7 @@ export const TradingChart = memo(function TradingChart({
 
     const timeScale = chart.timeScale();
     const plotRight = cssWidth - 76;
-    const plotTop = 8;
+    const plotTop = 12;
     const plotBottom = cssHeight - 28;
     const isDark = themeRef.current === 'dark';
     const isAr = langRef.current === 'ar';
@@ -2384,7 +2385,56 @@ export const TradingChart = memo(function TradingChart({
       return timeScale.logicalToCoordinate(idx as unknown as Parameters<typeof timeScale.logicalToCoordinate>[0]);
     };
 
+    const drawManipulationZoneLayer = (ctx2: CanvasRenderingContext2D) => {
+      const activeManip = manipulationRef.current.latestActive;
+      if (!activeManip || !overlaysRef.current.zones) return;
+      const mxRaw = barToX(activeManip.barIndex, activeManip.time);
+      const myHighRaw = series.priceToCoordinate(activeManip.priceZone.high);
+      const myLowRaw = series.priceToCoordinate(activeManip.priceZone.low);
+      if (mxRaw === null || myHighRaw === null || myLowRaw === null) return;
+
+      const mx = Number(mxRaw);
+      const yTop = Math.max(plotTop + 4, Math.min(Number(myHighRaw), Number(myLowRaw)));
+      const yBot = Math.min(plotBottom - 4, Math.max(Number(myHighRaw), Number(myLowRaw)));
+      const zoneH = Math.max(6, yBot - yTop);
+      const zoneW = Math.max(26, Math.min(96, plotRight - mx - 6));
+      if (mx < 0 || mx >= plotRight - 18 || yBot <= plotTop || yTop >= plotBottom) return;
+
+      const mColor = activeManip.direction === 'BULLISH' ? bullColor : bearColor;
+      ctx2.save();
+      ctx2.globalAlpha = isDark ? 0.12 : 0.09;
+      ctx2.fillStyle = mColor;
+      ctx2.fillRect(mx, yTop, zoneW, zoneH);
+      ctx2.globalAlpha = 0.58;
+      ctx2.strokeStyle = mColor;
+      ctx2.setLineDash([3, 2.5]);
+      ctx2.lineWidth = 0.9;
+      ctx2.strokeRect(mx, yTop, zoneW, zoneH);
+      ctx2.setLineDash([]);
+
+      const labelText = isAr ? activeManip.labelAr : activeManip.labelEn;
+      const shortTag = `${labelText} · ${activeManip.evidenceScore}`;
+      ctx2.font = isAr
+        ? '600 9px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+        : '600 8.5px "IBM Plex Mono", sans-serif';
+      const tw = ctx2.measureText(shortTag).width + 10;
+      const lx = Math.max(4, Math.min(plotRight - tw - 4, mx));
+      const ly =
+        activeManip.direction === 'BEARISH'
+          ? Math.max(plotTop + 2, yTop - 16)
+          : Math.min(plotBottom - 16, yBot + 4);
+      ctx2.globalAlpha = 0.92;
+      ctx2.fillStyle = isDark ? 'rgba(18, 16, 13, 0.88)' : 'rgba(252, 250, 246, 0.94)';
+      drawRoundRect(ctx2, lx, ly, tw, 13, 3);
+      ctx2.fill();
+      ctx2.stroke();
+      ctx2.fillStyle = mColor;
+      ctx2.fillText(shortTag, lx + 5, ly + 9.5);
+      ctx2.restore();
+    };
+
     const drawMarketPathLayer = (ctx2: CanvasRenderingContext2D) => {
+      drawManipulationZoneLayer(ctx2);
       if (!mp) return;
       const anchorXRaw = barToX(mp.anchorBarIndex, mp.anchorTime);
       const anchorYRaw = series.priceToCoordinate(mp.currentPrice);
@@ -2393,7 +2443,7 @@ export const TradingChart = memo(function TradingChart({
       const anchorY = Number(anchorYRaw);
       const rightSpace = plotRight - anchorX;
       if (rightSpace < 24) return;
-      const maxSpanX = Math.min(130, Math.max(46, rightSpace - 10));
+      const maxSpanX = Math.min(130, Math.max(48, rightSpace - 14));
 
       const mapPts = (pts: typeof mp.bullishPath) =>
         pts
@@ -2401,7 +2451,7 @@ export const TradingChart = memo(function TradingChart({
             const py = series.priceToCoordinate(p.price);
             if (py === null) return null;
             return {
-              x: Math.min(plotRight - 4, anchorX + (p.barOffset / 18) * maxSpanX),
+              x: Math.min(plotRight - 6, anchorX + (p.barOffset / 18) * maxSpanX),
               y: Math.max(plotTop + 14, Math.min(plotBottom - 14, Number(py))),
               label: p.label,
               price: p.price,
@@ -2409,70 +2459,89 @@ export const TradingChart = memo(function TradingChart({
           })
           .filter((x): x is NonNullable<typeof x> => x !== null);
 
-      const bullPts = mapPts(mp.bullishPath);
-      const bearPts = mapPts(mp.bearishPath);
-      const neutralPts = mapPts(mp.neutralPath);
+      const scenarios = [
+        {
+          pts: mapPts(mp.bullishPath),
+          color: bullColor,
+          fillSoft: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 143, 100, 0.12)',
+          tag: isAr ? 'صعود' : 'BULL',
+        },
+        {
+          pts: mapPts(mp.neutralPath),
+          color: goldColor,
+          fillSoft: isDark ? 'rgba(245, 196, 81, 0.13)' : 'rgba(155, 112, 32, 0.11)',
+          tag: isAr ? 'عرضي' : 'RANGE',
+        },
+        {
+          pts: mapPts(mp.bearishPath),
+          color: bearColor,
+          fillSoft: isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(201, 50, 50, 0.12)',
+          tag: isAr ? 'هبوط' : 'BEAR',
+        },
+      ].filter((s) => s.pts.length >= 2);
 
-      const strokeScenario = (pts: typeof bullPts, color: string, fillSoft: string, tag: string) => {
-        if (pts.length < 2) return;
+      // Compute non-overlapping vertical badge positions for the 3 scenario endpoints
+      const badgeItems = scenarios
+        .map((s) => {
+          const end = s.pts[s.pts.length - 1];
+          const preferredY = end.y < anchorY ? end.y - 15 : end.y + 4;
+          return { s, end, by: Math.max(plotTop + 2, Math.min(plotBottom - 15, preferredY)) };
+        })
+        .sort((a, b) => a.by - b.by);
+
+      const minGap = 16;
+      for (let i = 1; i < badgeItems.length; i++) {
+        if (badgeItems[i].by - badgeItems[i - 1].by < minGap) {
+          badgeItems[i].by = badgeItems[i - 1].by + minGap;
+        }
+      }
+      if (badgeItems.length > 0 && badgeItems[badgeItems.length - 1].by > plotBottom - 14) {
+        const overflow = badgeItems[badgeItems.length - 1].by - (plotBottom - 14);
+        for (const item of badgeItems) {
+          item.by = Math.max(plotTop + 2, item.by - overflow);
+        }
+      }
+
+      for (const { s, end, by } of badgeItems) {
         ctx2.save();
         ctx2.setLineDash([4, 3.5]);
-        ctx2.lineWidth = 1.45;
-        ctx2.strokeStyle = color;
+        ctx2.lineWidth = 1.4;
+        ctx2.strokeStyle = s.color;
         ctx2.globalAlpha = 0.72;
         ctx2.beginPath();
-        ctx2.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < pts.length; i++) {
-          ctx2.lineTo(pts[i].x, pts[i].y);
+        ctx2.moveTo(s.pts[0].x, s.pts[0].y);
+        for (let i = 1; i < s.pts.length; i++) {
+          ctx2.lineTo(s.pts[i].x, s.pts[i].y);
         }
         ctx2.stroke();
         ctx2.setLineDash([]);
 
         // Waypoint nodes
-        ctx2.fillStyle = color;
-        for (let i = 1; i < pts.length; i++) {
+        ctx2.fillStyle = s.color;
+        for (let i = 1; i < s.pts.length; i++) {
           ctx2.beginPath();
-          ctx2.arc(pts[i].x, pts[i].y, i === pts.length - 1 ? 3 : 2, 0, Math.PI * 2);
+          ctx2.arc(s.pts[i].x, s.pts[i].y, i === s.pts.length - 1 ? 2.8 : 1.8, 0, Math.PI * 2);
           ctx2.fill();
         }
 
         // Terminal analytical scenario badge (non-guaranteed)
-        const end = pts[pts.length - 1];
-        const lbl = `${tag}?`;
-        ctx2.font = '700 8px "IBM Plex Mono", sans-serif';
+        const lbl = `${s.tag}?`;
+        ctx2.font = isAr
+          ? '700 8.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+          : '700 8px "IBM Plex Mono", sans-serif';
         const lw = ctx2.measureText(lbl).width + 8;
-        const bx = Math.min(plotRight - lw - 2, end.x - lw / 2);
-        const by = end.y < anchorY ? end.y - 16 : end.y + 5;
-        ctx2.globalAlpha = 0.9;
-        ctx2.fillStyle = fillSoft;
-        ctx2.strokeStyle = color;
+        const bx = Math.max(4, Math.min(plotRight - lw - 2, end.x - lw / 2));
+        ctx2.globalAlpha = 0.92;
+        ctx2.fillStyle = s.fillSoft;
+        ctx2.strokeStyle = s.color;
         ctx2.lineWidth = 0.8;
-        drawRoundRect(ctx2, bx, by, lw, 12, 3);
+        drawRoundRect(ctx2, bx, by, lw, 12.5, 3);
         ctx2.fill();
         ctx2.stroke();
-        ctx2.fillStyle = color;
-        ctx2.fillText(lbl, bx + 4, by + 8.5);
+        ctx2.fillStyle = s.color;
+        ctx2.fillText(lbl, bx + 4, by + 9);
         ctx2.restore();
-      };
-
-      strokeScenario(
-        bullPts,
-        bullColor,
-        isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 143, 100, 0.12)',
-        isAr ? 'صعود' : 'BULL',
-      );
-      strokeScenario(
-        neutralPts,
-        goldColor,
-        isDark ? 'rgba(245, 196, 81, 0.13)' : 'rgba(155, 112, 32, 0.11)',
-        isAr ? 'عرضي' : 'RANGE',
-      );
-      strokeScenario(
-        bearPts,
-        bearColor,
-        isDark ? 'rgba(239, 68, 68, 0.14)' : 'rgba(201, 50, 50, 0.12)',
-        isAr ? 'هبوط' : 'BEAR',
-      );
+      }
 
       // Anchor dot + invalidation ticks
       ctx2.save();
@@ -2499,48 +2568,6 @@ export const TradingChart = memo(function TradingChart({
       drawInvTick(mp.bullishInvalidation, bullColor);
       drawInvTick(mp.bearishInvalidation, bearColor);
       ctx2.restore();
-
-      // Subtle marker for latest active Institutional Manipulation event (if visible)
-      const activeManip = manipulationRef.current.latestActive;
-      if (activeManip && overlaysRef.current.zones) {
-        const mxRaw = barToX(activeManip.barIndex, activeManip.time);
-        const myHighRaw = series.priceToCoordinate(activeManip.priceZone.high);
-        const myLowRaw = series.priceToCoordinate(activeManip.priceZone.low);
-        if (mxRaw !== null && myHighRaw !== null && myLowRaw !== null) {
-          const mx = Number(mxRaw);
-          const yTop = Math.max(plotTop + 4, Math.min(Number(myHighRaw), Number(myLowRaw)));
-          const yBot = Math.min(plotBottom - 4, Math.max(Number(myHighRaw), Number(myLowRaw)));
-          const zoneH = Math.max(6, yBot - yTop);
-          const zoneW = Math.max(24, Math.min(92, plotRight - mx - 6));
-          if (mx >= 0 && mx < plotRight - 18 && yBot > plotTop && yTop < plotBottom) {
-            const mColor = activeManip.direction === 'BULLISH' ? bullColor : bearColor;
-            ctx2.save();
-            ctx2.globalAlpha = isDark ? 0.14 : 0.11;
-            ctx2.fillStyle = mColor;
-            ctx2.fillRect(mx, yTop, zoneW, zoneH);
-            ctx2.globalAlpha = 0.6;
-            ctx2.strokeStyle = mColor;
-            ctx2.setLineDash([3, 2]);
-            ctx2.lineWidth = 0.9;
-            ctx2.strokeRect(mx, yTop, zoneW, zoneH);
-            ctx2.setLineDash([]);
-
-            const shortTag = `${activeManip.type.replace(/_/g, ' ')} · ${activeManip.evidenceScore}`;
-            ctx2.font = '700 7.5px "IBM Plex Mono", sans-serif';
-            const tw = ctx2.measureText(shortTag).width + 8;
-            const lx = Math.max(4, Math.min(plotRight - tw - 4, mx));
-            const ly = activeManip.direction === 'BEARISH' ? Math.max(plotTop + 2, yTop - 13) : Math.min(plotBottom - 13, yBot + 3);
-            ctx2.globalAlpha = 0.88;
-            ctx2.fillStyle = isDark ? 'rgba(18, 16, 13, 0.85)' : 'rgba(252, 250, 246, 0.92)';
-            drawRoundRect(ctx2, lx, ly, tw, 11, 2.5);
-            ctx2.fill();
-            ctx2.stroke();
-            ctx2.fillStyle = mColor;
-            ctx2.fillText(shortTag, lx + 4, ly + 8);
-            ctx2.restore();
-          }
-        }
-      }
     };
 
     if (!hasSniperToDraw || !sniper) {
@@ -2986,14 +3013,14 @@ export const TradingChart = memo(function TradingChart({
       },
       rightPriceScale: {
         borderColor: 'rgba(31, 29, 25, 0.1)',
-        minimumWidth: 68,
-        scaleMargins: { top: 0.1, bottom: 0.1 },
+        minimumWidth: 72,
+        scaleMargins: { top: 0.12, bottom: 0.12 },
       },
       timeScale: {
         borderColor: 'rgba(31, 29, 25, 0.1)',
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 12,
+        rightOffset: 16,
         barSpacing: 7.5,
       },
       localization: {
@@ -3653,7 +3680,158 @@ export const TradingChart = memo(function TradingChart({
       className="relative flex h-full w-full flex-col overflow-hidden select-none bg-[var(--agq-chart)]"
       dir="ltr"
     >
-      {/* Main Candlestick + Canvas Layer (100% full height) */}
+      {/* Clean Single-Row Institutional Chart HUD Bar (Zero Overlap with Candles) */}
+      {readoutCandle && snapshot && (
+        <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-[var(--agq-border)] bg-[var(--agq-chart)] px-2.5 py-1.5 sm:px-3.5">
+          {/* Left Zone: Quiet Unboxed OHLC + Data Feed Metadata */}
+          <div className="flex min-w-0 items-center gap-x-2 sm:gap-x-3 font-mono text-[10.5px] sm:text-[11px] tabular-nums text-[var(--agq-muted)]">
+            <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-[var(--agq-ink)]">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  isLiveFeed ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
+                }`}
+              />
+              <span className="tracking-wide">{snapshot.symbol}</span>
+              <span className="text-[var(--agq-subtle)]">·</span>
+              <span className="text-[var(--agq-gold)]">{snapshot.interval.toUpperCase()}</span>
+            </span>
+
+            <span className="hidden xl:inline shrink-0 text-[var(--agq-subtle)]">
+              {formatTimestamp(readoutCandle.time, snapshot.interval, lang)}
+            </span>
+
+            <div className="hidden sm:flex shrink-0 items-center gap-x-2.5">
+              <span>
+                O <strong className="font-medium text-[var(--agq-ink)]">{formatPrice(readoutCandle.open, symbol)}</strong>
+              </span>
+              <span>
+                H <strong className="font-medium text-[var(--agq-bull)]">{formatPrice(readoutCandle.high, symbol)}</strong>
+              </span>
+              <span>
+                L <strong className="font-medium text-[var(--agq-bear)]">{formatPrice(readoutCandle.low, symbol)}</strong>
+              </span>
+            </div>
+
+            <span className="shrink-0">
+              <span className="hidden sm:inline">C </span>
+              <strong className={`font-semibold ${isUp ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+                {formatPrice(readoutCandle.close, symbol)}
+              </strong>
+            </span>
+
+            <span className={`shrink-0 font-semibold ${barPct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
+              {barPct >= 0 ? '+' : ''}
+              {barPct.toFixed(2)}%
+            </span>
+
+            {dataQuality && (() => {
+              const st = dataQuality.status;
+              const toneCls =
+                st === 'CONNECTED'
+                  ? 'text-[var(--agq-bull)]'
+                  : st === 'DELAYED'
+                    ? 'text-[var(--agq-gold)]'
+                    : 'text-[var(--agq-bear)]';
+              const label =
+                st === 'CONNECTED'
+                  ? 'LIVE'
+                  : st === 'DELAYED'
+                    ? 'DELAYED'
+                    : st === 'HISTORICAL_ONLY'
+                      ? 'HIST'
+                      : 'NO DATA';
+              const lastUpd = dataQuality.fetchedAt ? dataQuality.fetchedAt.slice(11, 16) : '';
+              return (
+                <span
+                  title={
+                    lang === 'ar'
+                      ? `مصدر: ${dataQuality.source} · جودة: ${dataQuality.qualityScore}%`
+                      : `Source: ${dataQuality.source} · Quality: ${dataQuality.qualityScore}%`
+                  }
+                  className="hidden md:inline-flex shrink-0 items-center gap-1.5 text-[10px] text-[var(--agq-subtle)]"
+                >
+                  <span aria-hidden="true">·</span>
+                  <span className={`font-semibold ${toneCls}`}>{label}</span>
+                  <span>{dataQuality.qualityScore}%</span>
+                  {lastUpd && <span className="hidden lg:inline">{lastUpd}Z</span>}
+                </span>
+              );
+            })()}
+          </div>
+
+          {/* Right Zone: Unified Compact Chart Control Dock */}
+          <div className="flex shrink-0 items-center divide-x divide-[var(--agq-border)] overflow-hidden rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/45">
+            {onToggleEngineMode && (
+              <button
+                type="button"
+                onClick={onToggleEngineMode}
+                title={
+                  lang === 'ar'
+                    ? 'تبديل العرض على الشارت بين صفقات IFCA المفلترة والمحرك الأساسي'
+                    : 'Toggle chart signals between IFCA Court filter and Baseline engine'
+                }
+                className={`inline-flex h-7 items-center gap-1 px-2.5 font-mono text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  engineMode === 'IFCA'
+                    ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)]'
+                }`}
+              >
+                <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
+                {ifcaCounts && (
+                  <span className="opacity-75">
+                    {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
+                  </span>
+                )}
+              </button>
+            )}
+            {marketPath && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMarketPath((v) => {
+                    const next = !v;
+                    showMarketPathRef.current = next;
+                    requestAnimationFrame(() => drawSniperLayerRef.current(performance.now(), true));
+                    return next;
+                  });
+                }}
+                title={lang === 'ar' ? marketPath.assumptionsAr : marketPath.assumptionsEn}
+                className={`inline-flex h-7 items-center px-2.5 text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  showMarketPath
+                    ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)]'
+                }`}
+              >
+                {lang === 'ar' ? 'مسار؟' : 'PATH?'}
+              </button>
+            )}
+            {onToggleOverlay && (
+              <button
+                type="button"
+                onClick={() => onToggleOverlay('sniper')}
+                title={
+                  lang === 'ar'
+                    ? `إظهار/إخفاء أيقونة القنص المثبّتة على آخر شمعة مع شارة BUY/SELL (آخر ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)} شمعة)`
+                    : `Toggle Sniper reticle pinned to the latest candle with BUY/SELL badge (${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)}-bar window)`
+                }
+                className={`inline-flex h-7 items-center gap-1 px-2.5 text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  overlays.sniper
+                    ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
+                    : 'text-[var(--agq-muted)] hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)]'
+                }`}
+              >
+                <Crosshair className="h-3 w-3 shrink-0" />
+                <span>
+                  {lang === 'ar' ? 'قنص' : 'SNP'}{' '}
+                  {snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Candlestick + Canvas Layer (Clean Full-Area Viewport) */}
       <div
         className={`relative flex-1 min-h-0 w-full overscroll-contain ${hoveredSignal ? 'cursor-pointer' : ''}`}
         onPointerDown={(e) => {
@@ -3750,7 +3928,7 @@ export const TradingChart = memo(function TradingChart({
             onPointerDown={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="agq-panel-in agq-popover-shadow pointer-events-auto absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-12 sm:end-3 sm:w-[324px] rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] backdrop-blur-md"
+            className="agq-panel-in agq-popover-shadow pointer-events-auto absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 sm:inset-x-auto sm:bottom-auto sm:top-3 sm:end-3 sm:w-[324px] rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)]/96 p-3.5 text-[var(--agq-ink)] backdrop-blur-md"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -3791,176 +3969,36 @@ export const TradingChart = memo(function TradingChart({
           </div>
         )}
 
-        {/* Calm Translucent OHLC Readout Strip */}
-        {readoutCandle && snapshot && (
-          <div className="pointer-events-none absolute top-0 left-0 right-[68px] z-20 bg-gradient-to-b from-[var(--agq-chart)]/92 via-[var(--agq-chart)]/72 to-transparent px-2.5 pt-2 pb-4 sm:px-3.5">
-            <div className="flex flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-0.5 font-mono text-[10px] sm:text-[11px] tabular-nums text-[var(--agq-muted)]">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--agq-ink)]">
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    isLiveFeed ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
-                  }`}
-                />
-                <span className="tracking-wide text-[var(--agq-ink)]">{snapshot.symbol}</span>
-                <span className="text-[var(--agq-subtle)]">·</span>
-                <span className="text-[var(--agq-gold)]">{snapshot.interval.toUpperCase()}</span>
-              </span>
-              <span className="hidden lg:inline text-[var(--agq-subtle)]">
-                {formatTimestamp(readoutCandle.time, snapshot.interval, lang)}
-              </span>
-              <span className="hidden sm:inline">
-                O <strong className="font-medium text-[var(--agq-ink)]">{formatPrice(readoutCandle.open, symbol)}</strong>
-              </span>
-              <span className="hidden sm:inline">
-                H <strong className="font-medium text-[var(--agq-bull)]">{formatPrice(readoutCandle.high, symbol)}</strong>
-              </span>
-              <span>
-                L <strong className="font-medium text-[var(--agq-bear)]">{formatPrice(readoutCandle.low, symbol)}</strong>
-              </span>
-              <span>
-                C{' '}
-                <strong className={`font-semibold ${isUp ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                  {formatPrice(readoutCandle.close, symbol)}
-                </strong>
-              </span>
-              <span className={`font-semibold ${barPct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'}`}>
-                {barPct >= 0 ? '+' : ''}
-                {barPct.toFixed(2)}%
-              </span>
-              {onToggleEngineMode && (
-                <button
-                  type="button"
-                  onClick={onToggleEngineMode}
-                  title={
-                    lang === 'ar'
-                      ? 'تبديل العرض على الشارت بين صفقات IFCA المفلترة والمحرك الأساسي'
-                      : 'Toggle chart signals between IFCA Court filter and Baseline engine'
-                  }
-                  className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                    engineMode === 'IFCA'
-                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                      : 'border-[var(--agq-border)] bg-[var(--agq-card)]/80 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-                  }`}
-                >
-                  <span>{engineMode === 'IFCA' ? 'IFCA' : (lang === 'ar' ? 'الأساسي' : 'BASE')}</span>
-                  {ifcaCounts && (
-                    <span className="opacity-75">
-                      {engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : `${ifcaCounts.total}`}
-                    </span>
-                  )}
-                </button>
-              )}
-              {dataQuality && (() => {
-                const st = dataQuality.status;
-                const badgeCls =
-                  st === 'CONNECTED'
+        {/* Mobile Compact Active Signal Chip (only when a signal is selected on small screens) */}
+        {selectedSignal && snapshot && (() => {
+          const headerOutcome = outcomeBySignalId.get(selectedSignal.id) ?? null;
+          const headerClosed = Boolean(headerOutcome?.isClosed);
+          const isLong = selectedSignal.direction === 'BOTTOM_LONG';
+          const rSign = (headerOutcome?.netR ?? 0) >= 0 ? '+' : '';
+          const tag = headerClosed && headerOutcome
+            ? `${headerOutcome.statusTag} ${rSign}${headerOutcome.netR.toFixed(1)}R`
+            : `LIVE ${rSign}${(headerOutcome?.netR ?? 0).toFixed(1)}R`;
+          return (
+            <button
+              type="button"
+              onClick={onOpenDesk}
+              className={`pointer-events-auto sm:hidden absolute top-2 start-2.5 z-20 inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[10px] font-bold tabular-nums shadow-sm backdrop-blur-sm cursor-pointer ${
+                headerClosed
+                  ? headerOutcome?.isWin
                     ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                    : st === 'DELAYED'
-                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                      : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]';
-                const label =
-                  st === 'CONNECTED'
-                    ? 'LIVE'
-                    : st === 'DELAYED'
-                      ? 'DELAYED'
-                      : st === 'HISTORICAL_ONLY'
-                        ? 'HIST'
-                        : 'NO DATA';
-                const lastUpd = dataQuality.fetchedAt ? dataQuality.fetchedAt.slice(11, 16) : '';
-                return (
-                  <span
-                    title={
-                      lang === 'ar'
-                        ? `مصدر: ${dataQuality.source} · جودة: ${dataQuality.qualityScore}%`
-                        : `Source: ${dataQuality.source} · Quality: ${dataQuality.qualityScore}%`
-                    }
-                    className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${badgeCls}`}
-                  >
-                    <span>{label}</span>
-                    <span className="opacity-80">{dataQuality.qualityScore}%</span>
-                    {lastUpd && <span className="hidden md:inline opacity-65">{lastUpd}Z</span>}
-                  </span>
-                );
-              })()}
-              {marketPath && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMarketPath((v) => {
-                      const next = !v;
-                      showMarketPathRef.current = next;
-                      requestAnimationFrame(() => drawSniperLayerRef.current(performance.now(), true));
-                      return next;
-                    });
-                  }}
-                  title={
-                    lang === 'ar'
-                      ? marketPath.assumptionsAr
-                      : marketPath.assumptionsEn
-                  }
-                  className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                    showMarketPath
-                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                      : 'border-[var(--agq-border)] bg-[var(--agq-card)]/80 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-                  }`}
-                >
-                  <span>{lang === 'ar' ? 'مسار؟' : 'PATH?'}</span>
-                </button>
-              )}
-              {onToggleOverlay && (
-                <button
-                  type="button"
-                  onClick={() => onToggleOverlay('sniper')}
-                  title={
-                    lang === 'ar'
-                      ? `إظهار/إخفاء أيقونة القنص المثبّتة على آخر شمعة مع شارة BUY/SELL (آخر ${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)} شمعة)`
-                      : `Toggle Sniper reticle pinned to the latest candle with BUY/SELL badge (${snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)}-bar window)`
-                  }
-                  className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
-                    overlays.sniper
-                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                      : 'border-[var(--agq-border)] bg-[var(--agq-card)]/80 text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
-                  }`}
-                >
-                  <Crosshair className="h-3 w-3" />
-                  <span>
-                    {lang === 'ar' ? 'قنص' : 'SNP'}{' '}
-                    {snapshot.sniper?.windowBars ?? (snapshot.interval === '1m' || snapshot.interval === '5m' || snapshot.interval === '15m' || snapshot.interval === '30m' ? 60 : 30)}
-                  </span>
-                </button>
-              )}
-              {selectedSignal && (() => {
-                const headerOutcome = outcomeBySignalId.get(selectedSignal.id) ?? null;
-                const headerClosed = Boolean(headerOutcome?.isClosed);
-                const isLong = selectedSignal.direction === 'BOTTOM_LONG';
-                const rSign = (headerOutcome?.netR ?? 0) >= 0 ? '+' : '';
-                const tag = headerClosed && headerOutcome
-                  ? `${headerOutcome.statusTag} ${rSign}${headerOutcome.netR.toFixed(1)}R`
-                  : `LIVE ${rSign}${(headerOutcome?.netR ?? 0).toFixed(1)}R`;
-                return (
-                  <button
-                    type="button"
-                    onClick={onOpenDesk}
-                    className={`pointer-events-auto sm:hidden inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums shadow-sm backdrop-blur-sm cursor-pointer ${
-                      headerClosed
-                        ? headerOutcome?.isWin
-                          ? 'border-[var(--agq-bull-border)] bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                          : headerOutcome?.exitReason === 'BE'
-                            ? 'border-[var(--agq-border)] bg-[var(--agq-card)]/85 text-[var(--agq-muted)]'
-                            : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
-                        : isLong
-                          ? 'border-emerald-400/50 bg-[var(--agq-bull)] text-white'
-                          : 'border-rose-400/50 bg-[var(--agq-bear)] text-white'
-                    }`}
-                  >
-                    <span className="font-extrabold tracking-wide">{isLong ? '▲ BUY' : '▼ SELL'}</span>
-                    <span className="opacity-90">{tag}</span>
-                  </button>
-                );
-              })()}
-            </div>
-          </div>
-        )}
+                    : headerOutcome?.exitReason === 'BE'
+                      ? 'border-[var(--agq-border)] bg-[var(--agq-card)]/90 text-[var(--agq-muted)]'
+                      : 'border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] text-[var(--agq-bear)]'
+                  : isLong
+                    ? 'border-emerald-400/50 bg-[var(--agq-bull)] text-white'
+                    : 'border-rose-400/50 bg-[var(--agq-bear)] text-white'
+              }`}
+            >
+              <span className="font-extrabold tracking-wide">{isLong ? '▲ BUY' : '▼ SELL'}</span>
+              <span className="opacity-90">{tag}</span>
+            </button>
+          );
+        })()}
       </div>
     </div>
   );
