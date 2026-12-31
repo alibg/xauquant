@@ -96,45 +96,45 @@ export function drawSmcMiniIcon(
   ctx.save();
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.lineWidth = 1.1;
+  ctx.lineWidth = 0.95;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   if (kind === 'ob') {
-    ctx.fillRect(x, y - 3.2, 6.2, 2.2);
-    ctx.globalAlpha = 0.65;
-    ctx.fillRect(x, y + 0.4, 6.2, 2.2);
+    ctx.fillRect(x, y - 2.4, 4.8, 1.7);
+    ctx.globalAlpha = 0.6;
+    ctx.fillRect(x, y + 0.5, 4.8, 1.7);
   } else if (kind === 'fvg') {
-    ctx.strokeRect(x + 0.2, y - 3.2, 5.8, 6.4);
+    ctx.strokeRect(x + 0.2, y - 2.5, 4.6, 5);
     ctx.beginPath();
-    ctx.moveTo(x + 1.2, y);
-    ctx.lineTo(x + 5, y);
+    ctx.moveTo(x + 1, y);
+    ctx.lineTo(x + 4, y);
     ctx.stroke();
   } else if (kind === 'brk') {
     ctx.beginPath();
-    ctx.moveTo(x + 3.8, y - 3.4);
+    ctx.moveTo(x + 3.2, y - 2.7);
     ctx.lineTo(x + 0.8, y + 0.2);
-    ctx.lineTo(x + 3.1, y + 0.2);
-    ctx.lineTo(x + 2.1, y + 3.4);
-    ctx.lineTo(x + 5.6, y - 0.3);
-    ctx.lineTo(x + 3.3, y - 0.3);
+    ctx.lineTo(x + 2.7, y + 0.2);
+    ctx.lineTo(x + 1.8, y + 2.7);
+    ctx.lineTo(x + 4.4, y - 0.2);
+    ctx.lineTo(x + 2.6, y - 0.2);
     ctx.closePath();
     ctx.fill();
   } else if (kind === 'liq') {
     ctx.beginPath();
-    ctx.moveTo(x + 3.1, y - 3.4);
-    ctx.lineTo(x + 6.1, y);
-    ctx.lineTo(x + 3.1, y + 3.4);
+    ctx.moveTo(x + 2.5, y - 2.6);
+    ctx.lineTo(x + 4.9, y);
+    ctx.lineTo(x + 2.5, y + 2.6);
     ctx.lineTo(x + 0.1, y);
     ctx.closePath();
     ctx.fill();
   } else {
     ctx.beginPath();
-    ctx.moveTo(x, y - 2.6);
-    ctx.lineTo(x + 6, y - 2.6);
+    ctx.moveTo(x, y - 2);
+    ctx.lineTo(x + 4.8, y - 2);
     ctx.moveTo(x, y);
-    ctx.lineTo(x + 4.4, y);
-    ctx.moveTo(x, y + 2.6);
-    ctx.lineTo(x + 6, y + 2.6);
+    ctx.lineTo(x + 3.4, y);
+    ctx.moveTo(x, y + 2);
+    ctx.lineTo(x + 4.8, y + 2);
     ctx.stroke();
   }
   ctx.restore();
@@ -151,70 +151,54 @@ export function drawPatternGlyph(
   ctx.save();
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.lineWidth = 2.1;
+  ctx.lineWidth = 1.35;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
   if (pattern.startsWith('JUDAS_SWING')) {
     ctx.beginPath();
-    ctx.moveTo(cx + r * 0.12, cy - r * 0.62);
-    ctx.lineTo(cx - r * 0.34, cy + r * 0.04);
-    ctx.lineTo(cx + r * 0.04, cy + r * 0.04);
-    ctx.lineTo(cx - r * 0.14, cy + r * 0.62);
-    ctx.lineTo(cx + r * 0.36, cy - r * 0.06);
-    ctx.lineTo(cx - r * 0.02, cy - r * 0.06);
-    ctx.closePath();
-    ctx.fill();
+    ctx.moveTo(cx + r * 0.18, cy - r * 0.54);
+    ctx.lineTo(cx - r * 0.26, cy + r * 0.02);
+    ctx.lineTo(cx + r * 0.22, cy - r * 0.02);
+    ctx.lineTo(cx - r * 0.18, cy + r * 0.54);
+    ctx.stroke();
   } else if (pattern.startsWith('TURTLE_SOUP') || pattern.startsWith('STOP_HUNT')) {
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.38, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r * 0.34, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(cx, cy - r * 0.64);
-    ctx.lineTo(cx, cy - r * 0.25);
-    ctx.moveTo(cx, cy + r * 0.25);
-    ctx.lineTo(cx, cy + r * 0.64);
-    ctx.moveTo(cx - r * 0.64, cy);
-    ctx.lineTo(cx - r * 0.25, cy);
-    ctx.moveTo(cx + r * 0.25, cy);
-    ctx.lineTo(cx + r * 0.64, cy);
+    ctx.moveTo(cx, cy - r * 0.62);
+    ctx.lineTo(cx, cy - r * 0.34);
+    ctx.moveTo(cx, cy + r * 0.34);
+    ctx.lineTo(cx, cy + r * 0.62);
+    ctx.moveTo(cx - r * 0.62, cy);
+    ctx.lineTo(cx - r * 0.34, cy);
+    ctx.moveTo(cx + r * 0.34, cy);
+    ctx.lineTo(cx + r * 0.62, cy);
     ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 1.35, 0, Math.PI * 2);
-    ctx.fill();
   } else if (pattern.startsWith('RSI_DIVERGENCE')) {
     ctx.beginPath();
-    ctx.moveTo(cx - r * 0.56, cy + r * 0.28);
-    ctx.lineTo(cx - r * 0.2, cy - r * 0.24);
-    ctx.lineTo(cx + r * 0.14, cy + r * 0.14);
-    ctx.lineTo(cx + r * 0.54, cy - r * 0.4);
+    ctx.moveTo(cx - r * 0.5, cy + r * 0.12);
+    ctx.lineTo(cx - r * 0.05, cy - r * 0.34);
+    ctx.lineTo(cx + r * 0.48, cy + r * 0.06);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(cx - r * 0.54, cy + r * 0.52);
-    ctx.lineTo(cx + r * 0.5, cy + r * 0.22);
+    ctx.moveTo(cx - r * 0.46, cy + r * 0.44);
+    ctx.lineTo(cx + r * 0.46, cy + r * 0.22);
     ctx.stroke();
   } else {
     const isTop = pattern.includes('UTAD');
     ctx.beginPath();
     if (isTop) {
-      ctx.moveTo(cx - r * 0.48, cy + r * 0.34);
-      ctx.quadraticCurveTo(cx, cy - r * 0.72, cx + r * 0.44, cy + r * 0.22);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx + r * 0.12, cy + r * 0.18);
-      ctx.lineTo(cx + r * 0.46, cy + r * 0.28);
-      ctx.lineTo(cx + r * 0.48, cy - r * 0.06);
-      ctx.stroke();
+      ctx.moveTo(cx - r * 0.42, cy - r * 0.18);
+      ctx.lineTo(cx, cy + r * 0.28);
+      ctx.lineTo(cx + r * 0.42, cy - r * 0.18);
     } else {
-      ctx.moveTo(cx - r * 0.48, cy - r * 0.34);
-      ctx.quadraticCurveTo(cx, cy + r * 0.72, cx + r * 0.44, cy - r * 0.22);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx + r * 0.12, cy - r * 0.18);
-      ctx.lineTo(cx + r * 0.46, cy - r * 0.28);
-      ctx.lineTo(cx + r * 0.48, cy + r * 0.06);
-      ctx.stroke();
+      ctx.moveTo(cx - r * 0.42, cy + r * 0.18);
+      ctx.lineTo(cx, cy - r * 0.28);
+      ctx.lineTo(cx + r * 0.42, cy + r * 0.18);
     }
+    ctx.stroke();
   }
   ctx.restore();
 }

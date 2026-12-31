@@ -1761,13 +1761,13 @@ export const TradingChart = memo(function TradingChart({
         const anchorY = series.priceToCoordinate(isShort ? candle.high : candle.low);
         if (anchorY === null) continue;
 
-        const radius = isActive || isHovered ? 11 : 8.5;
+        const radius = isActive || isHovered ? 7.5 : 5.5;
         const badgeSize = radius * 2;
-        const baseY = isShort ? anchorY - badgeSize - 10 : anchorY + 10;
+        const baseY = isShort ? anchorY - badgeSize - 6 : anchorY + 6;
         const placed = grid.tryPlace(
           { x: x - radius, y: baseY, w: badgeSize, h: badgeSize },
           5,
-          isShort ? 22 : -22,
+          isShort ? 16 : -16,
         );
         if (!placed) continue;
         if (placed.y < plotTop + 2 || placed.y + placed.h > plotBottom - 2) continue;
@@ -1783,43 +1783,43 @@ export const TradingChart = memo(function TradingChart({
         });
 
         ctx.save();
-        ctx.globalAlpha = sigIsClosed && !isActive && !isHovered ? 0.78 : 1;
+        ctx.globalAlpha = sigIsClosed && !isActive && !isHovered ? 0.72 : 1;
 
         // Crisp dotted anchor connector when collision avoidance nudged the icon away from its candle wick
-        if (Math.abs(cy - anchorY) > radius + 11) {
+        if (Math.abs(cy - anchorY) > radius + 8) {
           ctx.beginPath();
-          ctx.setLineDash([2, 2.5]);
+          ctx.setLineDash([1.5, 2]);
           ctx.strokeStyle = isShort
-            ? (isDark ? 'rgba(239, 68, 68, 0.36)' : 'rgba(201, 50, 50, 0.32)')
-            : (isDark ? 'rgba(16, 185, 129, 0.36)' : 'rgba(14, 143, 100, 0.32)');
-          ctx.lineWidth = 0.85;
-          ctx.moveTo(cx, isShort ? placed.y + placed.h + 3 : placed.y - 3);
-          ctx.lineTo(cx, isShort ? anchorY - 3 : anchorY + 3);
+            ? (isDark ? 'rgba(239, 68, 68, 0.34)' : 'rgba(201, 50, 50, 0.30)')
+            : (isDark ? 'rgba(16, 185, 129, 0.34)' : 'rgba(14, 143, 100, 0.30)');
+          ctx.lineWidth = 0.75;
+          ctx.moveTo(cx, isShort ? placed.y + placed.h + 2 : placed.y - 2);
+          ctx.lineTo(cx, isShort ? anchorY - 2 : anchorY + 2);
           ctx.stroke();
           ctx.setLineDash([]);
         }
 
-        // Single refined highlight ring ONLY for active/hovered signal (no oversized halo clutter)
+        // Single refined highlight ring ONLY for active/hovered signal
         if (isActive || isHovered) {
           ctx.beginPath();
-          ctx.arc(cx, cy, radius + 3.2, 0, Math.PI * 2);
+          ctx.arc(cx, cy, radius + 2.4, 0, Math.PI * 2);
           ctx.strokeStyle = goldColor;
           ctx.globalAlpha = 0.85;
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.15;
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
 
-        // Tiny crisp pointer arrow toward exact candle wick
+        // Minimal pointer arrow toward exact candle wick
         ctx.beginPath();
         if (isShort) {
-          ctx.moveTo(cx - 3.2, placed.y + placed.h - 1.2);
-          ctx.lineTo(cx + 3.2, placed.y + placed.h - 1.2);
-          ctx.lineTo(cx, placed.y + placed.h + 4.2);
+          ctx.moveTo(cx - 2.1, placed.y + placed.h - 0.8);
+          ctx.lineTo(cx + 2.1, placed.y + placed.h - 0.8);
+          ctx.lineTo(cx, placed.y + placed.h + 2.8);
         } else {
-          ctx.moveTo(cx - 3.2, placed.y + 1.2);
-          ctx.lineTo(cx + 3.2, placed.y + 1.2);
-          ctx.lineTo(cx, placed.y - 4.2);
+          ctx.moveTo(cx - 2.1, placed.y + 0.8);
+          ctx.lineTo(cx + 2.1, placed.y + 0.8);
+          ctx.lineTo(cx, placed.y - 2.8);
         }
         ctx.closePath();
         const isClosedLoss = Boolean(sigIsClosed && sigOutcome && sigOutcome.exitReason !== 'BE' && sigOutcome.netR <= 0);
@@ -1831,80 +1831,67 @@ export const TradingChart = memo(function TradingChart({
         ctx.fillStyle = bodyFill;
         ctx.fill();
 
-        // Main compact circular badge body
+        // Compact circular badge body
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
         ctx.fillStyle = bodyFill;
         ctx.fill();
 
-        // Crisp thin white rim
+        // Ultra-thin rim (gold tint for open trades, subtle white for closed)
         ctx.beginPath();
         ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.lineWidth = 1.15;
-        ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = !sigIsClosed
+          ? goldColor
+          : (isDark ? 'rgba(255, 255, 255, 0.52)' : 'rgba(255, 255, 255, 0.88)');
         ctx.stroke();
 
-        // Crisp vector pattern icon glyph
-        drawPatternGlyph(ctx, sig.pattern, cx, cy, radius * 0.74, '#FFFFFF');
+        // Minimalist vector pattern glyph
+        drawPatternGlyph(ctx, sig.pattern, cx, cy, radius * 0.72, '#FFFFFF');
 
-        // Compact corner grade chip ONLY on active/hovered signal so historical bars stay ultra-clean
-        if (isActive || isHovered) {
-          ctx.font = '700 7px "IBM Plex Mono", monospace';
-          const gw = Math.max(12, ctx.measureText(sig.grade).width + 5);
-          const gh = 10.5;
-          const gx = placed.x + placed.w - gw + 4;
-          const gy = placed.y - 3.5;
+        // Compact grade chip ONLY when hovered so chart stays uncluttered
+        if (isHovered) {
+          ctx.font = '700 6.5px "IBM Plex Mono", monospace';
+          const gw = Math.max(11, ctx.measureText(sig.grade).width + 4);
+          const gh = 9.5;
+          const gx = placed.x + placed.w - gw + 3;
+          const gy = placed.y - 3;
           ctx.fillStyle = isDark ? '#0B0F19' : '#1B1915';
           ctx.strokeStyle = goldColor;
-          ctx.lineWidth = 0.85;
-          drawRoundRect(ctx, gx, gy, gw, gh, 3.5);
+          ctx.lineWidth = 0.75;
+          drawRoundRect(ctx, gx, gy, gw, gh, 3);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = sig.grade.startsWith('A') ? '#FDE68A' : '#F8FAFC';
-          ctx.fillText(sig.grade, gx + (gw - ctx.measureText(sig.grade).width) / 2, gy + 7.6);
+          ctx.fillText(sig.grade, gx + (gw - ctx.measureText(sig.grade).width) / 2, gy + 6.9);
         }
-
-        // Tiny high-contrast outcome status dot (bottom-left)
-        const dotX = placed.x + 1.5;
-        const dotY = placed.y + placed.h - 1.5;
-        ctx.beginPath();
-        ctx.arc(dotX, dotY, 2.8, 0, Math.PI * 2);
-        ctx.fillStyle = sigIsClosed && sigOutcome
-          ? (sigOutcome.netR > 0 ? '#10B981' : sigOutcome.exitReason === 'BE' ? '#94A3B8' : '#EF4444')
-          : '#F59E0B';
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = isDark ? '#0B0F19' : '#FFFFFF';
-        ctx.stroke();
 
         ctx.restore();
 
         // Inactive signals: concise R-multiple tag only on non-narrow screens when grid space is completely free
         if (!isActive && (!isNarrow || isHovered) && sigOutcome) {
           const rSign = sigOutcome.netR >= 0 ? '+' : '';
-          const chipTxt = sigOutcome.isClosed
-            ? sigOutcome.exitReason === 'BE'
-              ? 'BE'
-              : `${rSign}${sigOutcome.netR.toFixed(1)}R`
+          const chipTxt = sigOutcome.isClosed && sigOutcome.exitReason === 'BE'
+            ? 'BE'
             : `${rSign}${sigOutcome.netR.toFixed(1)}R`;
-          ctx.font = '700 7.5px "IBM Plex Mono", monospace';
-          const cw = ctx.measureText(chipTxt).width + 7;
-          const ch = 12;
+          ctx.font = '700 7px "IBM Plex Mono", monospace';
+          const cw = ctx.measureText(chipTxt).width + 6;
+          const ch = 10.5;
           const cRect = grid.tryPlaceExact({
             x: cx - cw / 2,
-            y: isShort ? placed.y - ch - 3 : placed.y + placed.h + 5,
+            y: isShort ? placed.y - ch - 2.5 : placed.y + placed.h + 4,
             w: cw,
             h: ch,
           });
           if (cRect && cRect.y >= plotTop + 2 && cRect.y + cRect.h <= plotBottom - 2) {
-            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.94)';
+            ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.86)' : 'rgba(255, 255, 255, 0.92)';
             ctx.strokeStyle = sigOutcome.isClosed && sigOutcome.exitReason === 'BE'
-              ? (isDark ? 'rgba(148, 163, 184, 0.5)' : 'rgba(100, 116, 139, 0.4)')
+              ? (isDark ? 'rgba(148, 163, 184, 0.42)' : 'rgba(100, 116, 139, 0.35)')
               : sigOutcome.netR >= 0
-                ? (isDark ? 'rgba(16, 185, 129, 0.55)' : 'rgba(14, 143, 100, 0.45)')
-                : (isDark ? 'rgba(239, 68, 68, 0.55)' : 'rgba(201, 50, 50, 0.45)');
-            ctx.lineWidth = 0.75;
-            drawRoundRect(ctx, cRect.x, cRect.y, cRect.w, cRect.h, 3.5);
+                ? (isDark ? 'rgba(16, 185, 129, 0.48)' : 'rgba(14, 143, 100, 0.40)')
+                : (isDark ? 'rgba(239, 68, 68, 0.48)' : 'rgba(201, 50, 50, 0.40)');
+            ctx.lineWidth = 0.7;
+            drawRoundRect(ctx, cRect.x, cRect.y, cRect.w, cRect.h, 3);
             ctx.fill();
             ctx.stroke();
             ctx.fillStyle = sigOutcome.isClosed && sigOutcome.exitReason === 'BE'
@@ -1912,7 +1899,7 @@ export const TradingChart = memo(function TradingChart({
               : sigOutcome.netR >= 0
                 ? bullColor
                 : bearColor;
-            ctx.fillText(chipTxt, cRect.x + 3.5, cRect.y + 8.6);
+            ctx.fillText(chipTxt, cRect.x + 3, cRect.y + 7.6);
             nextHitboxes.push({
               x: cRect.x - 4, y: cRect.y - 4, w: cRect.w + 8, h: cRect.h + 8,
               signal: sig,
@@ -1920,60 +1907,38 @@ export const TradingChart = memo(function TradingChart({
           }
         }
 
-        // Active signal: single clean BUY/SELL pill + optional concise confirmation tag on wide screens
+        // Active signal: single clean compact BUY/SELL pill (includes DIV+/DIV−/ABS tag inline on wide screens)
         if (isActive && !inspectedSignalIdRef.current) {
           const hasDiv = sig.factors.some((f) => f.key === 'rsiDivergence' && f.active);
           const hasCvd = sig.factors.some((f) => f.key === 'cvdDivergence' && f.active);
-          const baseTag = hasDiv ? (isShort ? 'DIV−' : 'DIV+') : hasCvd ? 'ABS' : 'SWP';
+          const confSuffix = !isNarrow && (hasDiv || hasCvd)
+            ? ` · ${hasDiv ? (isShort ? 'DIV−' : 'DIV+') : 'ABS'}`
+            : '';
 
-          const primaryTxt = `${isShort ? '▼ SELL' : '▲ BUY'} · ${Math.round(sig.posterior)}%`;
-          ctx.font = '700 8px "IBM Plex Mono", sans-serif';
-          const pw = measureTextCached(ctx, primaryTxt) + 10;
-          const ph = 15;
+          const primaryTxt = `${isShort ? '▼ SELL' : '▲ BUY'} ${Math.round(sig.posterior)}%${confSuffix}`;
+          ctx.font = '700 7.5px "IBM Plex Mono", sans-serif';
+          const pw = measureTextCached(ctx, primaryTxt) + 9;
+          const ph = 13.5;
           const pRect = grid.tryPlace(
-            { x: cx - pw / 2, y: isShort ? placed.y - ph - 4 : placed.y + placed.h + 6, w: pw, h: ph },
+            { x: cx - pw / 2, y: isShort ? placed.y - ph - 3 : placed.y + placed.h + 4.5, w: pw, h: ph },
             3,
-            isShort ? 16 : -16,
+            isShort ? 14 : -14,
           );
           if (pRect && pRect.y >= plotTop + 2 && pRect.y + pRect.h <= plotBottom - 2) {
             ctx.fillStyle = isShort
               ? (isDark ? '#DC2626' : '#C93232')
               : (isDark ? '#059669' : '#0E8F64');
-            ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.35)' : '#FFFFFF';
-            ctx.lineWidth = 0.9;
-            drawRoundRect(ctx, pRect.x, pRect.y, pRect.w, pRect.h, 4);
+            ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.3)' : '#FFFFFF';
+            ctx.lineWidth = 0.8;
+            drawRoundRect(ctx, pRect.x, pRect.y, pRect.w, pRect.h, 3.5);
             ctx.fill();
             ctx.stroke();
             ctx.fillStyle = '#FFFFFF';
-            ctx.fillText(primaryTxt, pRect.x + 5, pRect.y + 10.2);
+            ctx.fillText(primaryTxt, pRect.x + 4.5, pRect.y + 9.2);
             nextHitboxes.push({
               x: pRect.x - 5, y: pRect.y - 5, w: pRect.w + 10, h: pRect.h + 10,
               signal: sig,
             });
-          }
-
-          if (!isNarrow) {
-            const subTag = `${roleLabel} · ${baseTag}`;
-            ctx.font = '600 7px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
-            const sw = measureTextCached(ctx, subTag) + 8;
-            const subRect = grid.tryPlaceExact({
-              x: cx - sw / 2,
-              y: isShort
-                ? (pRect ? pRect.y - 14 : placed.y - 18)
-                : (pRect ? pRect.y + pRect.h + 3 : placed.y + placed.h + 8),
-              w: sw,
-              h: 11.5,
-            });
-            if (subRect && subRect.y >= plotTop && subRect.y + subRect.h <= plotBottom) {
-              ctx.fillStyle = badgeGoldBg;
-              ctx.strokeStyle = badgeGoldBorder;
-              ctx.lineWidth = 0.7;
-              drawRoundRect(ctx, subRect.x, subRect.y, subRect.w, subRect.h, 3.5);
-              ctx.fill();
-              ctx.stroke();
-              ctx.fillStyle = goldColor;
-              ctx.fillText(subTag, subRect.x + 4, subRect.y + 8.3);
-            }
           }
         }
       }
@@ -2198,20 +2163,20 @@ export const TradingChart = memo(function TradingChart({
     ctx.stroke();
 
     // Compact scan window header badge
-    const winLabel = isAr ? `قنص · ${sniper.windowBars}` : `SNP · ${sniper.windowBars}B`;
-    ctx.font = '600 7.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
-    const winW = ctx.measureText(winLabel).width + 10;
-    const winH = 13;
+    const winLabel = isAr ? `قنص · ${sniper.windowBars}` : `SNP · ${sniper.windowBars}`;
+    ctx.font = '600 7px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
+    const winW = ctx.measureText(winLabel).width + 8;
+    const winH = 11.5;
     const winX = Math.max(6, Math.min(plotRight - winW - 4, endX - winW));
     const winY = frameTop - winH / 2;
-    ctx.fillStyle = isDark ? 'rgba(15, 20, 30, 0.86)' : 'rgba(253, 250, 242, 0.92)';
-    ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.36)' : 'rgba(155, 112, 32, 0.34)';
-    ctx.lineWidth = 0.75;
-    drawRoundRect(ctx, winX, winY, winW, winH, 3.5);
+    ctx.fillStyle = isDark ? 'rgba(15, 20, 30, 0.84)' : 'rgba(253, 250, 242, 0.90)';
+    ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.34)' : 'rgba(155, 112, 32, 0.32)';
+    ctx.lineWidth = 0.7;
+    drawRoundRect(ctx, winX, winY, winW, winH, 3);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = goldColor;
-    ctx.fillText(winLabel, winX + 5, winY + 9.2);
+    ctx.fillText(winLabel, winX + 4, winY + 8.2);
 
     const buildInfo = (t: SniperTarget): AnnotationInfo => ({
       code: `SNIPER ${sniper.windowBars}`,
@@ -2246,17 +2211,17 @@ export const TradingChart = memo(function TradingChart({
       const isTop = anc.direction === 'TOP_SHORT';
       const col = isTop ? bearColor : bullColor;
       ctx.save();
-      ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = 0.52;
       ctx.strokeStyle = col;
-      ctx.lineWidth = 0.9;
-      ctx.setLineDash([2, 2]);
+      ctx.lineWidth = 0.8;
+      ctx.setLineDash([1.5, 2]);
       ctx.beginPath();
-      ctx.arc(ax, ay, 5, 0, Math.PI * 2);
+      ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(ax, ay, 1.6, 0, Math.PI * 2);
+      ctx.arc(ax, ay, 1.3, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
@@ -2311,106 +2276,83 @@ export const TradingChart = memo(function TradingChart({
       const actionWord = isShort ? 'SELL' : 'BUY';
       const pulseSpeed = showNewPulse ? 5.2 : 2.2;
       const pulse = staticLock ? 0.35 : (0.5 + 0.5 * Math.sin(elapsedSec * pulseSpeed));
-      const outerR = 8 + pulse * (showNewPulse ? 5.5 : 3.2);
-      const boxHalf = 7.5;
-      const cornerLen = 3;
-
-      // Subtle compact glow halo behind crosshair reticle
-      ctx.fillStyle = isShort ? 'rgba(239, 68, 68, 0.08)' : 'rgba(16, 185, 129, 0.08)';
-      ctx.beginPath();
-      ctx.arc(clampedX, clampedY, showNewPulse ? 14 : 12, 0, Math.PI * 2);
-      ctx.fill();
+      const outerR = 5.6 + pulse * (showNewPulse ? 3.5 : 2.2);
 
       // Gentle breathing outer lock ring
       ctx.save();
       ctx.strokeStyle = retCol;
-      ctx.globalAlpha = (1 - pulse * 0.5) * (showNewPulse ? 0.72 : 0.42) * lockIntensity;
-      ctx.lineWidth = showNewPulse ? 1.25 : 0.95;
+      ctx.globalAlpha = (1 - pulse * 0.45) * (showNewPulse ? 0.72 : 0.42) * lockIntensity;
+      ctx.lineWidth = showNewPulse ? 1.15 : 0.85;
       ctx.beginPath();
       ctx.arc(clampedX, clampedY, outerR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
-      // Inner precision ring
-      ctx.strokeStyle = isDark ? 'rgba(245, 196, 81, 0.85)' : goldColor;
-      ctx.lineWidth = 0.95;
-      ctx.beginPath();
-      ctx.arc(clampedX, clampedY, 4.8, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // 4 crisp corner sniper brackets [ ]
+      // Single crisp precision scope ring
       ctx.strokeStyle = retCol;
-      ctx.lineWidth = 1.3;
-      ctx.lineCap = 'square';
-      const drawBracket = (sx: number, sy: number) => {
-        ctx.beginPath();
-        ctx.moveTo(clampedX + sx * (boxHalf - cornerLen), clampedY + sy * boxHalf);
-        ctx.lineTo(clampedX + sx * boxHalf, clampedY + sy * boxHalf);
-        ctx.lineTo(clampedX + sx * boxHalf, clampedY + sy * (boxHalf - cornerLen));
-        ctx.stroke();
-      };
-      drawBracket(-1, -1);
-      drawBracket(1, -1);
-      drawBracket(-1, 1);
-      drawBracket(1, 1);
-
-      // 4 hairline crosshair ticks
-      ctx.strokeStyle = isDark ? '#F8FAFC' : '#1E293B';
-      ctx.lineWidth = 0.9;
+      ctx.lineWidth = 1.05;
       ctx.beginPath();
-      ctx.moveTo(clampedX - 10, clampedY);
-      ctx.lineTo(clampedX - 3.2, clampedY);
-      ctx.moveTo(clampedX + 3.2, clampedY);
-      ctx.lineTo(clampedX + 10, clampedY);
-      ctx.moveTo(clampedX, clampedY - 10);
-      ctx.lineTo(clampedX, clampedY - 3.2);
-      ctx.moveTo(clampedX, clampedY + 3.2);
-      ctx.lineTo(clampedX, clampedY + 10);
+      ctx.arc(clampedX, clampedY, 4.1, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Center precision dot
-      ctx.fillStyle = retCol;
+      // 4 crisp hairline crosshair ticks
+      ctx.strokeStyle = isDark ? 'rgba(248, 250, 252, 0.88)' : 'rgba(30, 41, 59, 0.85)';
+      ctx.lineWidth = 0.85;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(clampedX, clampedY, 1.8, 0, Math.PI * 2);
+      ctx.moveTo(clampedX - 7.5, clampedY);
+      ctx.lineTo(clampedX - 2.6, clampedY);
+      ctx.moveTo(clampedX + 2.6, clampedY);
+      ctx.lineTo(clampedX + 7.5, clampedY);
+      ctx.moveTo(clampedX, clampedY - 7.5);
+      ctx.lineTo(clampedX, clampedY - 2.6);
+      ctx.moveTo(clampedX, clampedY + 2.6);
+      ctx.lineTo(clampedX, clampedY + 7.5);
+      ctx.stroke();
+
+      // Center precision pinpoint
+      ctx.fillStyle = goldColor;
+      ctx.beginPath();
+      ctx.arc(clampedX, clampedY, 1.35, 0, Math.PI * 2);
       ctx.fill();
 
       // Sleek compact BUY/SELL badge anchored cleanly beside the reticle
       const newSuffix = showNewPulse ? (isAr ? ' · جديد' : ' · NEW') : '';
       const detailTxt = `${focusTarget.score}${newSuffix}`;
 
-      ctx.font = '800 7.5px "IBM Plex Mono", sans-serif';
-      const actionW = measureTextCached(ctx, actionWord) + 8;
-      ctx.font = '700 7.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
-      const detailW = measureTextCached(ctx, detailTxt) + 8;
+      ctx.font = '800 7px "IBM Plex Mono", sans-serif';
+      const actionW = measureTextCached(ctx, actionWord) + 7;
+      ctx.font = '700 7px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
+      const detailW = measureTextCached(ctx, detailTxt) + 7;
       const bw = actionW + detailW;
-      const bh = 15;
-      const preferAbove = isShort ? clampedY > frameTop + 32 : clampedY > plotBottom - 36;
+      const bh = 13;
+      const preferAbove = isShort ? clampedY > frameTop + 28 : clampedY > plotBottom - 32;
       const bx = Math.max(6, Math.min(plotRight - bw - 6, clampedX - bw / 2));
-      const by = preferAbove ? clampedY - 26 : clampedY + 13;
+      const by = preferAbove ? clampedY - 22 : clampedY + 10;
 
-      ctx.fillStyle = isDark ? 'rgba(11, 15, 23, 0.94)' : 'rgba(255, 255, 255, 0.96)';
+      ctx.fillStyle = isDark ? 'rgba(11, 15, 23, 0.92)' : 'rgba(255, 255, 255, 0.95)';
       ctx.strokeStyle = isShort
-        ? (isDark ? 'rgba(239, 68, 68, 0.68)' : 'rgba(201, 50, 50, 0.56)')
-        : (isDark ? 'rgba(16, 185, 129, 0.68)' : 'rgba(14, 143, 100, 0.56)');
-      ctx.lineWidth = showNewPulse ? 1.1 : 0.85;
-      drawRoundRect(ctx, bx, by, bw, bh, 4);
+        ? (isDark ? 'rgba(239, 68, 68, 0.60)' : 'rgba(201, 50, 50, 0.50)')
+        : (isDark ? 'rgba(16, 185, 129, 0.60)' : 'rgba(14, 143, 100, 0.50)');
+      ctx.lineWidth = showNewPulse ? 1 : 0.75;
+      drawRoundRect(ctx, bx, by, bw, bh, 3);
       ctx.fill();
       ctx.stroke();
 
       ctx.save();
-      drawRoundRect(ctx, bx + 1, by + 1, bw - 2, bh - 2, 3);
+      drawRoundRect(ctx, bx + 1, by + 1, bw - 2, bh - 2, 2.5);
       ctx.clip();
       ctx.fillStyle = isShort ? bearColor : bullColor;
       ctx.fillRect(bx + 1, by + 1, actionW - 1, bh - 2);
       ctx.restore();
 
-      ctx.font = '800 7.5px "IBM Plex Mono", sans-serif';
+      ctx.font = '800 7px "IBM Plex Mono", sans-serif';
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillText(actionWord, bx + 4, by + 10.2);
+      ctx.fillText(actionWord, bx + 3.5, by + 8.9);
 
-      ctx.font = '700 7.5px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
+      ctx.font = '700 7px "IBM Plex Mono", "IBM Plex Sans Arabic", sans-serif';
       ctx.fillStyle = retCol;
-      ctx.fillText(detailTxt, bx + actionW + 3.5, by + 10.2);
+      ctx.fillText(detailTxt, bx + actionW + 3, by + 8.9);
 
       const info: AnnotationInfo = {
         ...buildInfo(focusTarget),
