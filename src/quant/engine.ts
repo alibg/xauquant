@@ -21,6 +21,7 @@ import {
 } from './indicators';
 import { buildCausalMTFResolver, findHistoricalAnalogs } from './mtf';
 import { computeFutureTraps } from './futureTraps';
+import { computeQuantitativeScore } from './scoringEngine';
 import { computeSniperScanState } from './sniper';
 import { detectCausalSwings, detectFVGs, detectOrderBlocks, detectStructureBreaks } from './structure';
 import { getMaxHoldBars } from './tradeMap';
@@ -670,8 +671,8 @@ export function runAnalysisAndBacktest(
         !partialTaken &&
         tp1Hit
       ) {
-        // Smart Scale-Out: lock 50% at TP1 and move stop to breakeven (+friction buffer)
-        const beOffset = settings.spreadCost * 0.25;
+        // Smart Scale-Out: lock 50% at TP1 and move stop to true net-breakeven (spread + RT commission)
+        const beOffset = (settings.spreadCost + signal.entry * (settings.commissionPct / 100)) * 1.05;
         activeTrade.partialTaken = true;
         activeTrade.realizedPartialR = 0.5 * signal.rr1;
         activeTrade.currentStop = isShort ? signal.entry - beOffset : signal.entry + beOffset;
@@ -1018,10 +1019,11 @@ export function runAnalysisAndBacktest(
     const e50 = ema50[i];
     const e200 = ema200[i];
 
-    // Structural Stop Loss anchored behind the swept 4-bar liquidity Top/Bottom
+    // Structural Stop Loss anchored behind the actual swept liquidity Top/Bottom (12-bar for multi-bar stop hunts)
     const entry = roundPrice(c.close, symbol);
     const frictionPrice = settings.spreadCost + entry * (settings.commissionPct / 100);
-    const stopLookback = 4;
+    const stopLookback =
+      trap.pattern === 'STOP_HUNT_SHORT' || trap.pattern === 'STOP_HUNT_LONG' ? 12 : 6;
     let sweepExtreme = isShort ? c.high : c.low;
     for (let k = Math.max(0, i - stopLookback); k < i; k++) {
       sweepExtreme = isShort ? Math.max(sweepExtreme, candles[k].high) : Math.min(sweepExtreme, candles[k].low);
@@ -1063,8 +1065,12 @@ export function runAnalysisAndBacktest(
     if (scored.posterior < effectiveMinPosterior || localAtrPct < profile.atrPctMin) continue;
 
     if (settings.highPrecisionOnly) {
-      // 0. Timeframe-Calibrated Friction-to-Risk Gate (deducts real spread+fees honestly in backtest)
-      const estFrictionR = riskAmount > 0 ? frictionPrice / riskAmount : 1;
+      // 0a. Flash-news / blowoff volatility spike shield (avoid wide-spread whipsaw entries)
+      if (barSpan > localAtr * 3.1 && localAtrPct > 94) continue;
+
+      // 0b. Timeframe-Calibrated Friction-to-Risk Gate (scales slippage buffer during elevated volatility)
+      const effectiveFrictionPrice = frictionPrice * (localAtrPct > 85 ? 1.35 : 1.0);
+      const estFrictionR = riskAmount > 0 ? effectiveFrictionPrice / riskAmount : 1;
       if (estFrictionR > profile.maxFrictionR) continue;
 
       // 1. Directional Reversal Close & Candle Body Rejection Strength
@@ -1088,12 +1094,17 @@ export function runAnalysisAndBacktest(
         if (!macroAnchored) continue;
       }
 
+      const strongHtfHeadwind = Boolean(activeMtf) && mtfScore <= -28;
+      const overwhelmingReversal =
+        recentChoch && trap.hasDivergence && drPos >= 76 && crossScale.hawkesExhaustion >= 0.35;
+
       const trendPullbackSetup =
-        ((e21Aligned && e200Aligned && drPos >= (isSmallTf ? 56 : 42) && (!activeMtf || mtfScore >= -8)) ||
+        ((e21Aligned && e200Aligned && drPos >= (isSmallTf ? 56 : 42) && (!activeMtf || mtfScore >= -5)) ||
           (e21Aligned && drPos >= (isSmallTf ? 60 : 48) && (!activeMtf || mtfScore >= 2))) &&
         localAdx >= profile.minAdx;
 
       const exhaustionReversalSetup =
+        (!strongHtfHeadwind || overwhelmingReversal) &&
         drPos >= (isSmallTf ? (isMicroTf ? 70 : 68) : 60) &&
         closeStrength >= (isMicroTf ? 0.56 : 0.53) &&
         (localAdx < 33 || adxRollingOver || recentChoch) &&
@@ -1109,6 +1120,7 @@ export function runAnalysisAndBacktest(
 
       const microPrecisionSetup =
         isLargeTf &&
+        (!strongHtfHeadwind || overwhelmingReversal) &&
         drPos >= 50 &&
         closeStrength >= 0.52 &&
         (crossScale.ltfMicroConfirm ||
@@ -1120,13 +1132,42 @@ export function runAnalysisAndBacktest(
       continue;
     }
 
-    // Smart Liquidity-Aware TP1 anchored toward Dealing Range Equilibrium (clamped 1.00R..1.30R)
+    // Smart Liquidity-Aware TP1 (Equilibrium 1.00R..1.30R) + Dynamic TP2/TP3 anchored before opposing pools
     const eqMove = isShort ? entry - dealingRange.equilibrium : dealingRange.equilibrium - entry;
     const eqR = riskAmount > 0 ? eqMove / riskAmount : 1.1;
     const tp1R = Number(Math.max(1.0, Math.min(1.3, eqR > 0.7 ? eqR : 1.1)).toFixed(2));
+
+    const causalKeyLvls = computeKeyLevels(candles, i);
+    const opposingObs = orderBlocks
+      .filter(
+        (ob) =>
+          ob.index < i - 1 &&
+          i - ob.index <= 160 &&
+          (!ob.mitigated || (ob.mitigatedIndex !== null && ob.mitigatedIndex >= i - 1)) &&
+          ob.direction !== fvgDirNeeded,
+      )
+      .map((ob) => (isShort ? ob.top : ob.bottom));
+    const opposingRawLevels = [
+      ...(isShort
+        ? [causalKeyLvls.pdl, causalKeyLvls.pwl, dealingRange.anchorLow]
+        : [causalKeyLvls.pdh, causalKeyLvls.pwh, dealingRange.anchorHigh]),
+      ...opposingObs,
+    ].filter((lvl): lvl is number => lvl !== null && Number.isFinite(lvl));
+
+    const opposingRs = opposingRawLevels
+      .map((lvl) => (riskAmount > 0 ? ((isShort ? entry - lvl : lvl - entry) - localAtr * 0.1) / riskAmount : 0))
+      .filter((r) => r >= 1.45 && r <= 3.6)
+      .sort((a, b) => a - b);
+
+    const tp2Match = opposingRs.find((r) => r >= 1.45 && r <= 2.35);
+    const tp2R = Number((tp2Match ?? 1.9).toFixed(2));
+    const tp3Min = Math.max(tp2R + 0.65, 2.35);
+    const tp3Match = opposingRs.find((r) => r >= tp3Min && r <= 3.6);
+    const tp3R = Number((tp3Match ?? Math.max(3.0, tp3Min)).toFixed(2));
+
     const tp1 = roundPrice(isShort ? entry - riskAmount * tp1R : entry + riskAmount * tp1R, symbol);
-    const tp2 = roundPrice(isShort ? entry - riskAmount * 1.9 : entry + riskAmount * 1.9, symbol);
-    const tp3 = roundPrice(isShort ? entry - riskAmount * 3.0 : entry + riskAmount * 3.0, symbol);
+    const tp2 = roundPrice(isShort ? entry - riskAmount * tp2R : entry + riskAmount * tp2R, symbol);
+    const tp3 = roundPrice(isShort ? entry - riskAmount * tp3R : entry + riskAmount * tp3R, symbol);
     const grade = gradeSignal(
       scored.posterior,
       confluenceCount,
@@ -1154,8 +1195,8 @@ export function runAnalysisAndBacktest(
       tp3,
       riskAmount: roundPrice(riskAmount, symbol),
       rr1: tp1R,
-      rr2: 1.9,
-      rr3: 3.0,
+      rr2: tp2R,
+      rr3: tp3R,
       posterior: scored.posterior,
       priorUsed: scored.priorUsed,
       confluenceCount,
@@ -1178,6 +1219,14 @@ export function runAnalysisAndBacktest(
       summaryEn: trap.summaryEn,
       crossScale,
     };
+
+    // Unify displayed 0..100 confluence score with actual trade-entry gating in high-precision mode
+    if (settings.highPrecisionOnly) {
+      const quantCheck = computeQuantitativeScore(signal, {
+        volumeAvailable: c.volume > 0 && volRatio[i] > 0,
+      });
+      if (quantCheck.totalScore < 52) continue;
+    }
 
     signals.push(signal);
     lastSignalBar = i;

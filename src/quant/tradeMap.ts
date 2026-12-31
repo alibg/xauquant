@@ -170,7 +170,7 @@ export function resolveSignalOutcome(
     }
 
     if (cfg.usePartialTp && cfg.targetTp !== 'TP1' && !partialTaken && tp1Hit) {
-      const beOffset = cfg.spreadCost * 0.25;
+      const beOffset = (cfg.spreadCost + signal.entry * (cfg.commissionPct / 100)) * 1.05;
       partialTaken = true;
       realizedPartialR = 0.5 * signal.rr1;
       currentStop = isShort ? signal.entry - beOffset : signal.entry + beOffset;

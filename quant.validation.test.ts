@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { evaluateStatisticalCalibration } from './src/quant/calibration';
 import { runAnalysisAndBacktest } from './src/quant/engine';
 import { computeFutureTraps } from './src/quant/futureTraps';
+import { computeQuantitativeScore } from './src/quant/scoringEngine';
+import { detectReversalTrapAtBar } from './src/quant/traps';
 import {
   ALL_MANIPULATION_PATTERNS,
   ALL_MANIPULATION_STATUSES,
@@ -431,6 +433,88 @@ test('Backtest outOfSample returnPct uses IS ending equity as baseline', () => {
   const expectedOosBase = Math.max(1, Number((TEST_SETTINGS.accountBalance + isPnl).toFixed(2)));
   const expectedOosReturnPct = Number(((oosPnl / expectedOosBase) * 100).toFixed(2));
   assert.equal(res.backtest.outOfSample.totalReturnPct, expectedOosReturnPct);
+});
+
+// 12) Trade-Accuracy Upgrades: MTF sign fix for shorts, 30m Judas Swing, and dynamic TP2/TP3 ordering
+test('Accuracy upgrades: TOP_SHORT MTF sign, 30m Judas Swing, and dynamic R-ordering', () => {
+  const mkShortSig = (mtfScore: number) => ({
+    id: `sig-test-${mtfScore}`,
+    symbol: 'XAUUSD' as const,
+    interval: '15m' as const,
+    barIndex: 100,
+    time: 1_704_096_000,
+    direction: 'TOP_SHORT' as const,
+    pattern: 'JUDAS_SWING_SHORT' as const,
+    patternLabelAr: 'اختبار',
+    patternLabelEn: 'Test',
+    entry: 2650,
+    stopLoss: 2660,
+    tp1: 2639,
+    tp2: 2631,
+    tp3: 2620,
+    riskAmount: 10,
+    rr1: 1.1,
+    rr2: 1.9,
+    rr3: 3.0,
+    posterior: 68,
+    priorUsed: 50,
+    confluenceCount: 5,
+    maxConfluences: 10,
+    grade: 'A' as const,
+    mtfScore,
+    zScore: 1.6,
+    rsiAtSignal: 70,
+    adxAtSignal: 24,
+    adxRollingOver: true,
+    closeStrength: 0.72,
+    volRatioAtSignal: 1.3,
+    atrPctRank: 55,
+    analog: null,
+    factors: [],
+    regimeAtSignal: 'BEARISH' as const,
+    rangePositionPct: 82,
+    atrAtSignal: 6,
+    summaryAr: '',
+    summaryEn: '',
+  });
+  const alignedShort = computeQuantitativeScore(mkShortSig(80));
+  const opposingShort = computeQuantitativeScore(mkShortSig(-80));
+  const alignedMtfScore = alignedShort.components.find((c) => c.key === 'mtf')?.rawScore ?? 0;
+  const opposingMtfScore = opposingShort.components.find((c) => c.key === 'mtf')?.rawScore ?? 0;
+  assert.equal(alignedMtfScore, 90, 'Aligned TOP_SHORT (+80) must score 90/100 on MTF');
+  assert.equal(opposingMtfScore, 10, 'Opposing TOP_SHORT (-80) must score 10/100 on MTF');
+  assert.ok(alignedShort.totalScore > opposingShort.totalScore);
+
+  // 30m London Killzone Judas Swing check (08:00 UTC)
+  const londonOpenSec = Date.UTC(2024, 0, 2, 8, 0, 0) / 1000;
+  const bars30m = Array.from({ length: 26 }, (_, idx) => ({
+    time: londonOpenSec - (25 - idx) * 1800,
+    open: 2645,
+    high: 2650,
+    low: 2642,
+    close: 2646,
+    volume: 100,
+  }));
+  bars30m[25] = {
+    time: londonOpenSec,
+    open: 2649,
+    high: 2654, // sweeps 2650 high
+    low: 2644,
+    close: 2645, // strong bearish rejection back inside range
+    volume: 180,
+  };
+  const trap30m = detectReversalTrapAtBar(bars30m, 25, '30m', [], 4, 66, 1.8);
+  assert.ok(trap30m, '30m London Killzone sweep must trigger a trap');
+  assert.equal(trap30m.pattern, 'JUDAS_SWING_SHORT', '30m must now support JUDAS_SWING_SHORT');
+
+  // Dynamic TP2/TP3 R-ordering invariant across generated signals
+  const longSeries = makeDeterministicTestCandles(260);
+  const res = runAnalysisAndBacktest('XAUUSD', '1h', longSeries, TEST_SETTINGS);
+  for (const sig of res.snapshot.signals) {
+    assert.ok(sig.rr1 > 0 && sig.rr2 > sig.rr1 && sig.rr3 > sig.rr2, 'Expected strictly increasing RR targets');
+    assert.ok(sig.rr2 >= 1.45 && sig.rr2 <= 2.35, `TP2 R out of bounds: ${sig.rr2}`);
+    assert.ok(sig.rr3 >= sig.rr2 + 0.64, `TP3 R must sit cleanly past TP2: ${sig.rr2} vs ${sig.rr3}`);
+  }
 });
 
 console.log(`\nALL ${passed} VALIDATION TESTS PASSED.`);

@@ -109,7 +109,8 @@ export function computeQuantitativeScore(
     : 0;
 
   // 6. Multi-Timeframe Alignment (10%)
-  const alignedMtf = isShort ? -signal.mtfScore : signal.mtfScore; // positive when aligned with reversal
+  // engine.ts already computes mtfScore direction-aligned (+ = aligned with trade, - = opposing) for both longs & shorts
+  const alignedMtf = signal.mtfScore;
   const mtfRaw = clamp(50 + alignedMtf * 0.5, 0, 100);
 
   // 7. Volatility & Market Conditions (10%)

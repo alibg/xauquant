@@ -161,7 +161,8 @@ export function detectReversalTrapAtBar(
   const keyLvls = computeKeyLevels(candles, barIndex);
 
   const div = detectRsiDivergence(confirmedSwings, barIndex, rsiValue, Math.min(c.low, prev.low), Math.max(c.high, prev.high));
-  const isIntraday = interval === '1m' || interval === '5m' || interval === '15m' || interval === '1h';
+  const isIntraday =
+    interval === '1m' || interval === '5m' || interval === '15m' || interval === '30m' || interval === '1h';
   const session = isIntraday ? isKillzoneUtc(c.time) : null;
   const meaningfulBody = body >= atrValue * 0.12;
 
