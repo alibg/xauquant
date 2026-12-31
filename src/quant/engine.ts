@@ -519,7 +519,6 @@ export function runAnalysisAndBacktest(
     entryBar: number;
     activeFactors: Record<FactorKey, boolean>;
     riskUsd: number;
-    units: number;
     sampleSegment: 'IN_SAMPLE' | 'OUT_OF_SAMPLE';
   } | null = null;
 
@@ -558,7 +557,6 @@ export function runAnalysisAndBacktest(
       entryBar,
       activeFactors,
       riskUsd,
-      units,
       sampleSegment,
     } = activeTrade;
     const isShort = signal.direction === 'TOP_SHORT';
@@ -567,7 +565,7 @@ export function runAnalysisAndBacktest(
     const remainingGrossR = signal.riskAmount > 0 ? grossMove / signal.riskAmount : 0;
     const grossR = partialTaken ? realizedPartialR + 0.5 * remainingGrossR : remainingGrossR;
 
-    // Deduct spread/slippage + round-trip commission expressed in R-units
+    // Deduct spread/slippage + round-trip commission (commissionPct is RT %) expressed in R-units
     const commissionPrice = signal.entry * (settings.commissionPct / 100);
     const totalFrictionPrice = settings.spreadCost + commissionPrice;
     const frictionR = signal.riskAmount > 0 ? totalFrictionPrice / signal.riskAmount : 0;
@@ -623,7 +621,6 @@ export function runAnalysisAndBacktest(
         signal.regimeAtSignal,
       );
     }
-    void units;
     activeTrade = null;
   };
 
@@ -1193,7 +1190,6 @@ export function runAnalysisAndBacktest(
       const targetPrice =
         settings.targetTp === 'TP1' ? tp1 : settings.targetTp === 'TP3' ? tp3 : tp2;
       const riskUsd = equity * (settings.riskPerTradePct / 100);
-      const units = riskAmount > 0 ? riskUsd / riskAmount : 0;
       activeTrade = {
         signal,
         targetPrice,
@@ -1204,7 +1200,6 @@ export function runAnalysisAndBacktest(
         entryBar: i,
         activeFactors,
         riskUsd,
-        units,
         sampleSegment: i < splitIdx ? 'IN_SAMPLE' : 'OUT_OF_SAMPLE',
       };
     }
@@ -1313,6 +1308,8 @@ export function runAnalysisAndBacktest(
           rsi,
           zScore,
           crossScaleLatest,
+          hawkesTopExhaustion: candles.length >= 25 ? physics.hawkesTopExhaustion[lastIdx] : null,
+          hawkesBotExhaustion: candles.length >= 25 ? physics.hawkesBotExhaustion[lastIdx] : null,
         })
       : null;
 
@@ -1345,6 +1342,12 @@ export function runAnalysisAndBacktest(
     futureTraps,
   };
 
+  const inSampleNetPnl = inSampleTrades.reduce((sum, t) => sum + t.pnlUsd, 0);
+  const outOfSampleStartBalance = Math.max(
+    1,
+    Number((settings.accountBalance + inSampleNetPnl).toFixed(2)),
+  );
+
   const backtest: BacktestResult = {
     id: `bt-${symbol}-${interval}-${Date.now()}`,
     createdAt: new Date().toISOString(),
@@ -1354,7 +1357,7 @@ export function runAnalysisAndBacktest(
     settings,
     metrics: computeMetricsFromTrades(trades, settings.accountBalance),
     inSample: computeMetricsFromTrades(inSampleTrades, settings.accountBalance),
-    outOfSample: computeMetricsFromTrades(outSampleTrades, settings.accountBalance),
+    outOfSample: computeMetricsFromTrades(outSampleTrades, outOfSampleStartBalance),
     trades: [...trades].reverse(),
     equityCurve,
     monteCarlo,

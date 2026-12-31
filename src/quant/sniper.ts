@@ -63,7 +63,6 @@ export function computeSniperScanState(params: {
 
   const scoreCandidate = (i: number, side: 'TOP_SHORT' | 'BOTTOM_LONG'): SniperTarget => {
     const c = candles[i];
-    const barAtr = Math.max(1e-6, atr[i] ?? liveAtr);
     const barSpan = Math.max(1e-6, c.high - c.low);
     const bodyTop = Math.max(c.open, c.close);
     const bodyBot = Math.min(c.open, c.close);
@@ -193,8 +192,6 @@ export function computeSniperScanState(params: {
         : sweptPrior || (barReversal && score >= 64)
           ? 'ARMED'
           : 'SCANNING';
-
-    void barAtr;
 
     return {
       barIndex: i,

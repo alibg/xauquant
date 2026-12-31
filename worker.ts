@@ -7,12 +7,18 @@ interface WorkerEnv {
   };
 }
 
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
 function jsonResponse(body: unknown, status: number, cacheSeconds = 0): Response {
   return Response.json(body, {
     status,
     headers: {
       'Cache-Control': cacheSeconds > 0 ? `public, max-age=${cacheSeconds}, s-maxage=${cacheSeconds}` : 'no-store',
-      'X-Content-Type-Options': 'nosniff',
+      ...SECURITY_HEADERS,
     },
   });
 }
@@ -24,7 +30,7 @@ export default {
     if (request.method === 'OPTIONS' && url.pathname.startsWith('/api/')) {
       return new Response(null, {
         status: 204,
-        headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+        headers: { 'Cache-Control': 'no-store', ...SECURITY_HEADERS },
       });
     }
 
@@ -79,7 +85,9 @@ export default {
     if (env.ASSETS) {
       const res = await env.ASSETS.fetch(request);
       const headers = new Headers(res.headers);
-      headers.set('X-Content-Type-Options', 'nosniff');
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+        headers.set(k, v);
+      }
       return new Response(res.body, {
         status: res.status,
         statusText: res.statusText,
@@ -88,7 +96,7 @@ export default {
     }
     return new Response('Assets binding not configured', {
       status: 500,
-      headers: { 'X-Content-Type-Options': 'nosniff' },
+      headers: { ...SECURITY_HEADERS },
     });
   },
 };

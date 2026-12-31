@@ -54,6 +54,8 @@ export function computeFutureTraps(params: {
   rsi: Array<number | null>;
   zScore: number[];
   crossScaleLatest?: CrossScaleTelemetry | null;
+  hawkesTopExhaustion?: number | null;
+  hawkesBotExhaustion?: number | null;
   livePriceOverride?: number | null;
 }): FutureTrapReport {
   const {
@@ -69,6 +71,8 @@ export function computeFutureTraps(params: {
     rsi,
     zScore,
     crossScaleLatest = null,
+    hawkesTopExhaustion = null,
+    hawkesBotExhaustion = null,
     livePriceOverride = null,
   } = params;
   const isSmallTf =
@@ -117,10 +121,9 @@ export function computeFutureTraps(params: {
     else recentLowSwings.push(s);
   }
 
-  // Check if a confirmed swing level was already cleanly closed/swept after it formed
+  // Check if a confirmed swing level was already cleanly swept through the live bar (inclusive)
   const isLevelUnswept = (fromIdx: number, level: number, side: 'ABOVE' | 'BELOW'): boolean => {
-    const endCheck = Math.min(lastIdx - 1, fromIdx + 120);
-    for (let k = fromIdx + 1; k <= endCheck; k++) {
+    for (let k = fromIdx + 1; k <= lastIdx; k++) {
       if (side === 'ABOVE' && candles[k].high > level + localAtr * 0.12) return false;
       if (side === 'BELOW' && candles[k].low < level - localAtr * 0.12) return false;
     }
@@ -177,22 +180,78 @@ export function computeFutureTraps(params: {
     });
   }
 
-  // 2. Institutional Key Levels (PDH / PDL / PWH / PWL)
+  // 2. Institutional Key Levels (PDH / PDL / PWH / PWL) — exclude levels already swept in current UTC day/week
+  const curDay = Math.floor(lastCandle.time / 86400);
+  const curWeek = Math.floor((lastCandle.time + 3 * 86400) / (7 * 86400));
+  let dayHighSoFar = lastCandle.high;
+  let dayLowSoFar = lastCandle.low;
+  let weekHighSoFar = lastCandle.high;
+  let weekLowSoFar = lastCandle.low;
+  for (let k = lastIdx - 1; k >= 0; k--) {
+    const ck = candles[k];
+    const ckDay = Math.floor(ck.time / 86400);
+    const ckWeek = Math.floor((ck.time + 3 * 86400) / (7 * 86400));
+    if (ckDay === curDay) {
+      if (ck.high > dayHighSoFar) dayHighSoFar = ck.high;
+      if (ck.low < dayLowSoFar) dayLowSoFar = ck.low;
+    }
+    if (ckWeek === curWeek) {
+      if (ck.high > weekHighSoFar) weekHighSoFar = ck.high;
+      if (ck.low < weekLowSoFar) weekLowSoFar = ck.low;
+    } else if (ckDay < curDay && ckWeek < curWeek) {
+      break;
+    }
+  }
+  const keySweepTol = localAtr * 0.08;
+
   const keyDefs: Array<{
     key: string;
     price: number | null;
     side: 'ABOVE' | 'BELOW';
     weight: number;
+    alreadySwept: boolean;
     tagAr: string;
     tagEn: string;
   }> = [
-    { key: 'PDH', price: keyLevels.pdh, side: 'ABOVE', weight: 32, tagAr: 'قمة اليوم السابق (PDH)', tagEn: 'Previous Day High (PDH)' },
-    { key: 'PWH', price: keyLevels.pwh, side: 'ABOVE', weight: 35, tagAr: 'قمة الأسبوع السابق (PWH)', tagEn: 'Previous Week High (PWH)' },
-    { key: 'PDL', price: keyLevels.pdl, side: 'BELOW', weight: 32, tagAr: 'قاع اليوم السابق (PDL)', tagEn: 'Previous Day Low (PDL)' },
-    { key: 'PWL', price: keyLevels.pwl, side: 'BELOW', weight: 35, tagAr: 'قاع الأسبوع السابق (PWL)', tagEn: 'Previous Week Low (PWL)' },
+    {
+      key: 'PDH',
+      price: keyLevels.pdh,
+      side: 'ABOVE',
+      weight: 32,
+      alreadySwept: keyLevels.pdh !== null && dayHighSoFar > keyLevels.pdh + keySweepTol,
+      tagAr: 'قمة اليوم السابق (PDH)',
+      tagEn: 'Previous Day High (PDH)',
+    },
+    {
+      key: 'PWH',
+      price: keyLevels.pwh,
+      side: 'ABOVE',
+      weight: 35,
+      alreadySwept: keyLevels.pwh !== null && weekHighSoFar > keyLevels.pwh + keySweepTol,
+      tagAr: 'قمة الأسبوع السابق (PWH)',
+      tagEn: 'Previous Week High (PWH)',
+    },
+    {
+      key: 'PDL',
+      price: keyLevels.pdl,
+      side: 'BELOW',
+      weight: 32,
+      alreadySwept: keyLevels.pdl !== null && dayLowSoFar < keyLevels.pdl - keySweepTol,
+      tagAr: 'قاع اليوم السابق (PDL)',
+      tagEn: 'Previous Day Low (PDL)',
+    },
+    {
+      key: 'PWL',
+      price: keyLevels.pwl,
+      side: 'BELOW',
+      weight: 35,
+      alreadySwept: keyLevels.pwl !== null && weekLowSoFar < keyLevels.pwl - keySweepTol,
+      tagAr: 'قاع الأسبوع السابق (PWL)',
+      tagEn: 'Previous Week Low (PWL)',
+    },
   ];
   for (const kd of keyDefs) {
-    if (kd.price === null || !Number.isFinite(kd.price)) continue;
+    if (kd.price === null || !Number.isFinite(kd.price) || kd.alreadySwept) continue;
     const dist = kd.side === 'ABOVE' ? kd.price - refPrice : refPrice - kd.price;
     if (dist < minScanDist || dist > maxScanDist) continue;
     candidates.push({
@@ -206,16 +265,20 @@ export function computeFutureTraps(params: {
     });
   }
 
-  // 3. Unmitigated Order Blocks & FVGs acting as institutional trap anchors
+  // 3. Unmitigated Order Blocks & FVGs acting as institutional trap anchors (recency-capped)
+  const MAX_ZONE_AGE_BARS = 200;
   for (const ob of orderBlocks) {
     if (ob.mitigated) continue;
+    const ageBars = lastIdx - ob.index;
+    if (ageBars < 0 || ageBars > MAX_ZONE_AGE_BARS) continue;
+    const freshnessBonus = ageBars <= 45 ? 3 : 0;
     if (ob.direction === 'BEARISH' && ob.bottom - refPrice >= minScanDist && ob.bottom - refPrice <= maxScanDist) {
       candidates.push({
         id: `ob-bear-${ob.index}`,
         side: 'ABOVE',
         level: ob.bottom,
         kind: 'OB_FVG_INDUCEMENT',
-        baseWeight: 26,
+        baseWeight: 26 + freshnessBonus,
         tagAr: 'بلوك عرض مؤسسي غير مختبر (OB-)',
         tagEn: 'Unmitigated Bearish Order Block',
       });
@@ -225,7 +288,7 @@ export function computeFutureTraps(params: {
         side: 'BELOW',
         level: ob.top,
         kind: 'OB_FVG_INDUCEMENT',
-        baseWeight: 26,
+        baseWeight: 26 + freshnessBonus,
         tagAr: 'بلوك طلب مؤسسي غير مختبر (OB+)',
         tagEn: 'Unmitigated Bullish Order Block',
       });
@@ -234,6 +297,9 @@ export function computeFutureTraps(params: {
 
   for (const fvg of fvgs) {
     if (fvg.mitigated) continue;
+    const ageBars = lastIdx - fvg.startIndex;
+    if (ageBars < 0 || ageBars > MAX_ZONE_AGE_BARS) continue;
+    const freshnessBonus = ageBars <= 45 ? 3 : 0;
     const mid = (fvg.bottom + fvg.top) / 2;
     if (fvg.direction === 'BEARISH' && mid - refPrice >= minScanDist && mid - refPrice <= maxScanDist) {
       candidates.push({
@@ -241,7 +307,7 @@ export function computeFutureTraps(params: {
         side: 'ABOVE',
         level: fvg.bottom,
         kind: 'OB_FVG_INDUCEMENT',
-        baseWeight: 21,
+        baseWeight: 21 + freshnessBonus,
         tagAr: 'فجوة سعرية هابطة (FVG-)',
         tagEn: 'Unmitigated Bearish FVG',
       });
@@ -251,7 +317,7 @@ export function computeFutureTraps(params: {
         side: 'BELOW',
         level: fvg.top,
         kind: 'OB_FVG_INDUCEMENT',
-        baseWeight: 21,
+        baseWeight: 21 + freshnessBonus,
         tagAr: 'فجوة سعرية صاعدة (FVG+)',
         tagEn: 'Unmitigated Bullish FVG',
       });
@@ -350,17 +416,16 @@ export function computeFutureTraps(params: {
       reasonsEn.push('Downside Momentum Stretch');
     }
 
-    if (crossScaleLatest) {
-      if (crossScaleLatest.hurst < 0.48) {
-        score += 6;
-        reasonsAr.push(`ميل ارتدادي (H=${crossScaleLatest.hurst.toFixed(2)})`);
-        reasonsEn.push(`Mean-Reverting Regime (H=${crossScaleLatest.hurst.toFixed(2)})`);
-      }
-      if (crossScaleLatest.hawkesExhaustion >= 0.48) {
-        score += 7;
-        reasonsAr.push('استنفاد هاوكس وشيك');
-        reasonsEn.push('Hawkes Exhaustion Primed');
-      }
+    if (crossScaleLatest && crossScaleLatest.hurst < 0.48) {
+      score += 6;
+      reasonsAr.push(`ميل ارتدادي (H=${crossScaleLatest.hurst.toFixed(2)})`);
+      reasonsEn.push(`Mean-Reverting Regime (H=${crossScaleLatest.hurst.toFixed(2)})`);
+    }
+    const dirHawkes = isBullTrap ? hawkesTopExhaustion : hawkesBotExhaustion;
+    if (dirHawkes !== null && Number.isFinite(dirHawkes) && dirHawkes >= 0.48) {
+      score += 7;
+      reasonsAr.push(isBullTrap ? 'استنفاد صاعد (هاوكس) وشيك' : 'استنفاد هابط (هاوكس) وشيك');
+      reasonsEn.push(isBullTrap ? 'Upside Hawkes Exhaustion Primed' : 'Downside Hawkes Exhaustion Primed');
     }
 
     if (isBullTrap && recentBullBos) {

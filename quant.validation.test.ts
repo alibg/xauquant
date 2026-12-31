@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { evaluateStatisticalCalibration } from './src/quant/calibration';
 import { runAnalysisAndBacktest } from './src/quant/engine';
+import { computeFutureTraps } from './src/quant/futureTraps';
 import {
   ALL_MANIPULATION_PATTERNS,
   ALL_MANIPULATION_STATUSES,
@@ -305,6 +306,131 @@ test('Dual TF specialization: small TF (15m) vs large TF (1h) causal integrity',
   for (const sig of [...res15m.snapshot.signals, ...res1h.snapshot.signals]) {
     assert.ok(Number.isFinite(sig.entry) && Number.isFinite(sig.stopLoss) && sig.riskAmount > 0);
   }
+});
+
+// 10) Future Traps Precision Fixes: Directional Hawkes, Live/Old Sweeps, Swept Key Levels & Zone Recency
+test('Future Traps fixes: directional Hawkes isolation, sweep accuracy, swept PDH, and OB recency', () => {
+  const baseTime = 1_704_067_200; // 2024-01-01 00:00:00 UTC (Monday)
+  const makeFlatCandles = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      time: baseTime + i * 3600,
+      open: 2650,
+      high: 2652,
+      low: 2648,
+      close: 2650,
+      volume: 100,
+    }));
+
+  const candles = makeFlatCandles(230);
+  const atr = candles.map(() => 4);
+  const rsi = candles.map(() => 50);
+  const zScore = candles.map(() => 0);
+  const dealingRange = {
+    anchorHigh: 2670,
+    anchorLow: 2630,
+    anchorHighTime: baseTime,
+    anchorLowTime: baseTime,
+    equilibrium: 2650,
+    oteShortLow: 2654.72,
+    oteShortHigh: 2661.44,
+    oteLongHigh: 2645.28,
+    oteLongLow: 2638.56,
+    positionPct: 50,
+    zone: 'EQUILIBRIUM' as const,
+  };
+  const baseParams = {
+    interval: '1h' as const,
+    candles,
+    swings: [
+      { index: 200, confirmIndex: 202, time: candles[200].time, price: 2658, type: 'HIGH' as const, label: 'H' as const, rsi: 60 },
+      { index: 205, confirmIndex: 207, time: candles[205].time, price: 2642, type: 'LOW' as const, label: 'L' as const, rsi: 40 },
+    ],
+    fvgs: [],
+    orderBlocks: [],
+    breaks: [],
+    keyLevels: { pdh: null, pdl: null, pwh: null, pwl: null },
+    dealingRange,
+    atr,
+    rsi,
+    zScore,
+    crossScaleLatest: null,
+  };
+
+  // Directional Hawkes: top exhaustion boosts ONLY Bull Trap (TOP_SHORT), never Bear Trap (BOTTOM_LONG)
+  const neutralFt = computeFutureTraps({ ...baseParams, hawkesTopExhaustion: 0, hawkesBotExhaustion: 0 });
+  const topExFt = computeFutureTraps({ ...baseParams, hawkesTopExhaustion: 0.85, hawkesBotExhaustion: 0 });
+  assert.ok(neutralFt.nearestBullTrap && neutralFt.nearestBearTrap);
+  assert.ok(topExFt.nearestBullTrap && topExFt.nearestBearTrap);
+  assert.equal(
+    topExFt.nearestBullTrap.readinessScore,
+    neutralFt.nearestBullTrap.readinessScore + 7,
+    'Top Hawkes exhaustion must add +7 to Bull Trap readiness',
+  );
+  assert.equal(
+    topExFt.nearestBearTrap.readinessScore,
+    neutralFt.nearestBearTrap.readinessScore,
+    'Top Hawkes exhaustion must NOT boost Bear Trap readiness',
+  );
+
+  // Live-bar sweep removes the swing from Bull Traps immediately
+  const liveSweptCandles = [...candles];
+  liveSweptCandles[liveSweptCandles.length - 1] = {
+    ...liveSweptCandles[liveSweptCandles.length - 1],
+    high: 2662, // sweeps 2658 + 0.12*4 = 2658.48 on the live bar
+  };
+  const liveSweptFt = computeFutureTraps({ ...baseParams, candles: liveSweptCandles });
+  assert.equal(liveSweptFt.nearestBullTrap, null, 'Live-bar sweep must retire the Bull Trap swing');
+
+  // Swing aged ~145 bars swept ~15 bars ago (>120 bars after formation) must be detected as swept
+  const oldSweptCandles = makeFlatCandles(230);
+  oldSweptCandles[215] = { ...oldSweptCandles[215], high: 2662 };
+  const oldSwingFt = computeFutureTraps({
+    ...baseParams,
+    candles: oldSweptCandles,
+    swings: [
+      { index: 84, confirmIndex: 86, time: oldSweptCandles[84].time, price: 2658, type: 'HIGH' as const, label: 'H' as const, rsi: 62 },
+    ],
+  });
+  assert.equal(oldSwingFt.nearestBullTrap, null, 'Old swing (age ~145) swept after bar +120 must be retired');
+
+  // Already-swept PDH on the current UTC day must be excluded from Future Traps
+  const sweptKeyCandles = makeFlatCandles(230);
+  sweptKeyCandles[225] = { ...sweptKeyCandles[225], high: 2661 }; // same UTC day as index 229
+  const sweptKeyFt = computeFutureTraps({
+    ...baseParams,
+    candles: sweptKeyCandles,
+    swings: [],
+    keyLevels: { pdh: 2656, pdl: 2644, pwh: null, pwl: null },
+  });
+  assert.equal(sweptKeyFt.nearestBullTrap, null, 'Already-swept PDH in current UTC day must be filtered out');
+  assert.ok(sweptKeyFt.nearestBearTrap, 'Unswept PDL in current UTC day must remain active');
+
+  // Stale OB older than 200 bars must be ignored while fresh OB is kept
+  const obFt = computeFutureTraps({
+    ...baseParams,
+    swings: [],
+    orderBlocks: [
+      { id: 'old', direction: 'BEARISH', index: 10, time: candles[10].time, top: 2660, bottom: 2657, strength: 2, mitigated: false, mitigatedIndex: null },
+      { id: 'fresh', direction: 'BULLISH', index: 210, time: candles[210].time, top: 2643, bottom: 2640, strength: 2, mitigated: false, mitigatedIndex: null },
+    ],
+  });
+  assert.equal(obFt.nearestBullTrap, null, 'Stale >200-bar OB must be excluded');
+  assert.ok(obFt.nearestBearTrap, 'Fresh unmitigated OB must be included');
+});
+
+// 11) OOS baseline equity math consistency
+test('Backtest outOfSample returnPct uses IS ending equity as baseline', () => {
+  const longSeries = makeDeterministicTestCandles(260);
+  const res = runAnalysisAndBacktest('XAUUSD', '1h', longSeries, TEST_SETTINGS);
+  const isPnl = res.backtest.trades
+    .filter((t) => t.sampleSegment === 'IN_SAMPLE')
+    .reduce((acc, t) => acc + t.pnlUsd, 0);
+  const oosPnl = res.backtest.trades
+    .filter((t) => t.sampleSegment === 'OUT_OF_SAMPLE')
+    .reduce((acc, t) => acc + t.pnlUsd, 0);
+  const expectedOosBase = Math.max(1, Number((TEST_SETTINGS.accountBalance + isPnl).toFixed(2)));
+  const expectedOosReturnPct = Number(((oosPnl / expectedOosBase) * 100).toFixed(2));
+  assert.equal(res.backtest.outOfSample.totalReturnPct, expectedOosReturnPct);
 });
 
 console.log(`\nALL ${passed} VALIDATION TESTS PASSED.`);

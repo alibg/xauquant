@@ -954,22 +954,30 @@ export async function handleCandlesRequest(
             connectionStatus: 'CONNECTED',
           };
         } catch (err) {
-          void err; // Graceful fallback to Yahoo Futures / Gold-API Spot
+          if (typeof process !== 'undefined' && process.env?.DEBUG_MARKET_FEED === '1') {
+            console.warn('[marketApi] TwelveData candles fallback:', err instanceof Error ? err.message : err);
+          }
         }
       }
 
       if (!payload) {
+        const logFallback = (label: string, err: unknown) => {
+          if (typeof process !== 'undefined' && process.env?.DEBUG_MARKET_FEED === '1') {
+            console.warn(`[marketApi] ${label} fallback:`, err instanceof Error ? err.message : err);
+          }
+          return null;
+        };
         const [spotResult, biquoteRes, historyRes] = await Promise.all([
           fetchGoldSpotPrice(),
-          fetchBiquoteSpotCandles(intervalRaw, fetchLimit).catch(() => null),
+          fetchBiquoteSpotCandles(intervalRaw, fetchLimit).catch((err) => logFallback('Biquote candles', err)),
           (async () => {
             try {
               return await fetchYahooFutures('XAUUSD', intervalRaw, fetchLimit);
             } catch (err) {
-              void err; // Fallback from Yahoo Futures to Binance PAXGUSDT klines
+              logFallback('Yahoo Futures', err);
               return await fetchBinanceKlines('PAXGUSDT', intervalRaw, fetchLimit);
             }
-          })().catch(() => null),
+          })().catch((err) => logFallback('History candles', err)),
         ]);
 
         let finalCandles: RawCandle[] = [];
