@@ -1961,8 +1961,16 @@ export const TradingChart = memo(function TradingChart({
     const hasSniperToDraw = Boolean(overlaysRef.current.sniper && sniper && snap && snap.candles.length > 0);
     const hasPathToDraw = Boolean(mp && snap && snap.candles.length >= 30);
     const hasManipToDraw = Boolean(overlaysRef.current.zones && manipulationRef.current.latestActive);
+    const hasFutureTrapsToDraw = Boolean(overlaysRef.current.zones && snap?.futureTraps?.zones.length);
 
-    if (!canvas || !chart || !series || !snap || !container || (!hasSniperToDraw && !hasPathToDraw && !hasManipToDraw)) {
+    if (
+      !canvas ||
+      !chart ||
+      !series ||
+      !snap ||
+      !container ||
+      (!hasSniperToDraw && !hasPathToDraw && !hasManipToDraw && !hasFutureTrapsToDraw)
+    ) {
       sniperHitboxesRef.current = [];
       if (canvas && !sniperCanvasClearedRef.current) {
         const c = canvas.getContext('2d');
@@ -2011,12 +2019,16 @@ export const TradingChart = memo(function TradingChart({
     };
 
     const drawMarketPathLayer = (ctx2: CanvasRenderingContext2D) => {
+      const lastBarIdx = snap.candles.length - 1;
       drawMarketPathAndManipulationLayer({
         ctx: ctx2,
         series,
         barToX,
         mp,
         manipulation: manipulationRef.current,
+        futureTraps: snap.futureTraps ?? null,
+        lastBarIndex: lastBarIdx,
+        lastBarTime: snap.candles[lastBarIdx]?.time,
         showZones: overlaysRef.current.zones,
         plotTop,
         plotBottom,
@@ -2374,6 +2386,90 @@ export const TradingChart = memo(function TradingChart({
         h: bh + 8,
         info,
       });
+
+      // 4. Snipe-to-Cage Dispatch Beam & Lock Tether into bottom-right Trap Cage
+      const isSnipedCapture = Boolean(latestSig || active.status === 'LOCKED');
+      if (isSnipedCapture) {
+        let srcX = clampedX;
+        let srcY = clampedY;
+        if (latestSig && latestSig.time >= active.time) {
+          const sxRaw = barToX(latestSig.barIndex, latestSig.time);
+          const syRaw = series.priceToCoordinate(latestSig.entry);
+          if (sxRaw !== null && syRaw !== null) {
+            srcX = Math.max(18, Math.min(plotRight - 18, Number(sxRaw)));
+            srcY = Math.max(plotTop + 18, Math.min(plotBottom - 18, Number(syRaw)));
+          }
+        }
+        const cageX = Math.max(plotRight - 44, 60);
+        const cageY = Math.max(plotTop + 30, plotBottom - 44);
+        if (Math.hypot(cageX - srcX, cageY - srcY) > 26) {
+          const cpX = Math.min(plotRight - 10, (srcX + cageX) * 0.5 + 24);
+          const cpY = Math.min(plotBottom - 14, Math.max(srcY, cageY) - 24);
+          const evalQ = (t: number) => {
+            const mt = 1 - t;
+            return {
+              x: mt * mt * srcX + 2 * mt * t * cpX + t * t * cageX,
+              y: mt * mt * srcY + 2 * mt * t * cpY + t * t * cageY,
+            };
+          };
+
+          // Subtle persistent lock tether linking captured snipe to the Cage
+          ctx.save();
+          ctx.strokeStyle = retCol;
+          ctx.globalAlpha = showNewPulse ? 0.34 : 0.16;
+          ctx.lineWidth = showNewPulse ? 1.1 : 0.85;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(srcX, srcY);
+          ctx.quadraticCurveTo(cpX, cpY, cageX, cageY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Active dispatch laser packet flying from sniped trade into the Cage
+          if (!staticLock && discoveryAgeSec < 2.2) {
+            const rawP = Math.min(1, discoveryAgeSec / 1.1);
+            const p = 1 - Math.pow(1 - rawP, 3);
+            const tailStart = Math.max(0, p - 0.18);
+            const steps = 10;
+
+            ctx.strokeStyle = goldColor;
+            ctx.globalAlpha = 0.82 * (1 - Math.max(0, (discoveryAgeSec - 1.2) / 1.0));
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            const p0 = evalQ(tailStart);
+            ctx.moveTo(p0.x, p0.y);
+            for (let i = 1; i <= steps; i++) {
+              const pt = evalQ(tailStart + ((p - tailStart) * i) / steps);
+              ctx.lineTo(pt.x, pt.y);
+            }
+            ctx.stroke();
+
+            if (p < 0.995) {
+              const head = evalQ(p);
+              ctx.globalAlpha = 0.95;
+              ctx.fillStyle = retCol;
+              ctx.beginPath();
+              ctx.arc(head.x, head.y, 3.2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.arc(head.x, head.y, 1.3, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            if (discoveryAgeSec >= 0.85) {
+              const impact = Math.min(1, (discoveryAgeSec - 0.85) / 1.05);
+              ctx.globalAlpha = (1 - impact) * 0.78;
+              ctx.strokeStyle = goldColor;
+              ctx.lineWidth = 1.3;
+              ctx.beginPath();
+              ctx.arc(cageX, cageY, 7 + impact * 18, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
+      }
     }
 
     sniperHitboxesRef.current = nextSniperHitboxes;
@@ -2795,7 +2891,9 @@ export const TradingChart = memo(function TradingChart({
     const loopStartedAt = performance.now();
     const tick = (now: number) => {
       if (cancelled) return;
-      const frameInterval = now - loopStartedAt < 7000 ? 55 : 140;
+      const inDispatchWindow =
+        sniperDiscoveryMsRef.current > 0 && now - sniperDiscoveryMsRef.current < 2400;
+      const frameInterval = inDispatchWindow ? 28 : now - loopStartedAt < 7000 ? 55 : 140;
       if (document.visibilityState === 'visible' && now - sniperLastFrameRef.current >= frameInterval) {
         sniperLastFrameRef.current = now;
         drawSniperLayerRef.current(now, false);

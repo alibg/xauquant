@@ -20,6 +20,7 @@ import {
   computeZScore,
 } from './indicators';
 import { buildCausalMTFResolver, findHistoricalAnalogs } from './mtf';
+import { computeFutureTraps } from './futureTraps';
 import { computeSniperScanState } from './sniper';
 import { detectCausalSwings, detectFVGs, detectOrderBlocks, detectStructureBreaks } from './structure';
 import { getMaxHoldBars } from './tradeMap';
@@ -1228,6 +1229,26 @@ export function runAnalysisAndBacktest(
     zScore,
   });
 
+  const keyLevels =
+    candles.length > 0 ? computeKeyLevels(candles, lastIdx) : { pdh: null, pdl: null, pwh: null, pwl: null };
+
+  const futureTraps =
+    candles.length > 0
+      ? computeFutureTraps({
+          candles,
+          swings,
+          fvgs,
+          orderBlocks,
+          breaks,
+          keyLevels,
+          dealingRange,
+          atr,
+          rsi,
+          zScore,
+          crossScaleLatest,
+        })
+      : null;
+
   const snapshot: AnalysisSnapshot = {
     symbol,
     interval,
@@ -1251,9 +1272,10 @@ export function runAnalysisAndBacktest(
     barDelta,
     cvd,
     mtf: mtf ?? (mtfResolver.latest.timeframes.some((tf) => tf.available) ? mtfResolver.latest : null),
-    keyLevels: candles.length > 0 ? computeKeyLevels(candles, lastIdx) : { pdh: null, pdl: null, pwh: null, pwl: null },
+    keyLevels,
     crossScaleLatest,
     sniper,
+    futureTraps,
   };
 
   const backtest: BacktestResult = {

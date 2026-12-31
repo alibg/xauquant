@@ -328,6 +328,40 @@ export interface SniperScanState {
   scanPoints: SniperTarget[];
 }
 
+export type FutureTrapKind =
+  | 'LIQUIDITY_SWEEP_TRAP'
+  | 'KEY_LEVEL_TRAP'
+  | 'OB_FVG_INDUCEMENT'
+  | 'EXHAUSTION_SPRING';
+
+export type FutureTrapStatus = 'ARMED' | 'PRIMED' | 'WATCHING';
+
+export interface FutureTrapZone {
+  id: string;
+  kind: FutureTrapKind;
+  expectedDirection: SignalDirection; // BOTTOM_LONG = bear trap below price -> long; TOP_SHORT = bull trap above -> short
+  triggerLevel: number;
+  zoneLow: number;
+  zoneHigh: number;
+  confirmLevel: number;
+  invalidationLevel: number;
+  distanceAtr: number;
+  readinessScore: number; // 0..99 causal readiness estimate
+  status: FutureTrapStatus;
+  labelAr: string;
+  labelEn: string;
+  reasonsAr: string[];
+  reasonsEn: string[];
+}
+
+export interface FutureTrapReport {
+  zones: FutureTrapZone[];
+  nearestBullTrap: FutureTrapZone | null; // Above price -> expected TOP_SHORT reversal
+  nearestBearTrap: FutureTrapZone | null; // Below price -> expected BOTTOM_LONG reversal
+  primaryTrap: FutureTrapZone | null;
+  marketTrapBias: 'BULL_TRAP_IMMINENT' | 'BEAR_TRAP_IMMINENT' | 'BALANCED';
+}
+
 export interface AnalysisSnapshot {
   symbol: MarketSymbol;
   interval: Timeframe;
@@ -354,6 +388,7 @@ export interface AnalysisSnapshot {
   keyLevels: KeyLevels;
   crossScaleLatest?: CrossScaleTelemetry | null;
   sniper?: SniperScanState | null;
+  futureTraps?: FutureTrapReport | null;
 }
 
 export interface KeyLevels {

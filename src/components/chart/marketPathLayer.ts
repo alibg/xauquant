@@ -1,6 +1,7 @@
 import type { ISeriesApi } from 'lightweight-charts';
 import type { InstitutionalManipulationReport } from '../../quant/manipulation';
 import type { MarketPathProjection } from '../../quant/marketPath';
+import type { FutureTrapReport, FutureTrapZone } from '../../quant/types';
 import { drawRoundRect } from './canvasHelpers';
 
 export interface MarketPathLayerParams {
@@ -9,6 +10,9 @@ export interface MarketPathLayerParams {
   barToX: (idx: number, fallbackTime?: number) => number | null;
   mp: MarketPathProjection | null;
   manipulation: InstitutionalManipulationReport;
+  futureTraps?: FutureTrapReport | null;
+  lastBarIndex?: number;
+  lastBarTime?: number;
   showZones: boolean;
   plotTop: number;
   plotBottom: number;
@@ -18,6 +22,117 @@ export interface MarketPathLayerParams {
   goldColor: string;
   bullColor: string;
   bearColor: string;
+}
+
+export function drawFutureTrapsLayer(params: MarketPathLayerParams): void {
+  const {
+    ctx,
+    series,
+    barToX,
+    futureTraps,
+    lastBarIndex,
+    lastBarTime,
+    showZones,
+    plotTop,
+    plotBottom,
+    plotRight,
+    isDark,
+    isAr,
+    goldColor,
+    bullColor,
+    bearColor,
+  } = params;
+
+  if (!showZones || !futureTraps || futureTraps.zones.length === 0) return;
+
+  const traps: FutureTrapZone[] = [];
+  if (futureTraps.nearestBullTrap) traps.push(futureTraps.nearestBullTrap);
+  if (
+    futureTraps.nearestBearTrap &&
+    futureTraps.nearestBearTrap.id !== futureTraps.nearestBullTrap?.id
+  ) {
+    traps.push(futureTraps.nearestBearTrap);
+  }
+  if (traps.length === 0) return;
+
+  const lastXRaw =
+    typeof lastBarIndex === 'number' ? barToX(lastBarIndex, lastBarTime) : null;
+  const startX =
+    lastXRaw !== null
+      ? Math.max(20, Math.min(plotRight - 58, Number(lastXRaw) + 8))
+      : Math.max(20, plotRight - 92);
+  const endX = Math.min(plotRight - 6, startX + 74);
+  if (endX - startX < 24) return;
+
+  for (const trap of traps) {
+    const yTrigRaw = series.priceToCoordinate(trap.triggerLevel);
+    const yHighRaw = series.priceToCoordinate(trap.zoneHigh);
+    const yLowRaw = series.priceToCoordinate(trap.zoneLow);
+    if (yTrigRaw === null || yHighRaw === null || yLowRaw === null) continue;
+
+    const yTop = Math.min(Number(yHighRaw), Number(yLowRaw));
+    const yBot = Math.max(Number(yHighRaw), Number(yLowRaw));
+    const yTrig = Number(yTrigRaw);
+    if (yBot < plotTop + 4 || yTop > plotBottom - 4) continue;
+
+    const clampedTop = Math.max(plotTop + 4, yTop);
+    const clampedBot = Math.min(plotBottom - 4, Math.max(clampedTop + 4, yBot));
+    const isBullTrap = trap.expectedDirection === 'TOP_SHORT'; // Above price -> bearish reversal trap
+    const baseCol = isBullTrap ? bearColor : bullColor;
+    const isArmed = trap.status === 'ARMED';
+
+    ctx.save();
+    ctx.globalAlpha = isArmed ? (isDark ? 0.14 : 0.11) : (isDark ? 0.08 : 0.06);
+    ctx.fillStyle = baseCol;
+    ctx.fillRect(startX, clampedTop, endX - startX, clampedBot - clampedTop);
+
+    // Dashed trigger rail + open-cage corner jaws at right end
+    ctx.globalAlpha = isArmed ? 0.85 : 0.56;
+    ctx.strokeStyle = isArmed ? goldColor : baseCol;
+    ctx.lineWidth = isArmed ? 1.05 : 0.85;
+    ctx.setLineDash([3, 2.5]);
+    ctx.beginPath();
+    ctx.moveTo(startX, Math.max(plotTop + 4, Math.min(plotBottom - 4, yTrig)));
+    ctx.lineTo(endX, Math.max(plotTop + 4, Math.min(plotBottom - 4, yTrig)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Miniature open trap jaws framing the right end
+    ctx.strokeStyle = baseCol;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(endX - 6, clampedTop);
+    ctx.lineTo(endX, clampedTop);
+    ctx.lineTo(endX, clampedBot);
+    ctx.lineTo(endX - 6, clampedBot);
+    ctx.stroke();
+
+    // Compact tag above bull trap / below bear trap
+    const tagTxt = isAr
+      ? `${isBullTrap ? 'فخ↓' : 'فخ↑'} ${trap.readinessScore}%`
+      : `${isBullTrap ? 'TRAP↓' : 'TRAP↑'} ${trap.readinessScore}%`;
+    ctx.font = isAr
+      ? '700 7.5px "IBM Plex Sans Arabic", "IBM Plex Mono", sans-serif'
+      : '700 7px "IBM Plex Mono", sans-serif';
+    const tw = ctx.measureText(tagTxt).width + 8;
+    const tx = Math.max(startX, endX - tw);
+    const ty = isBullTrap
+      ? Math.max(plotTop + 2, clampedTop - 13.5)
+      : Math.min(plotBottom - 14, clampedBot + 2.5);
+
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = isDark ? 'rgba(13, 16, 23, 0.88)' : 'rgba(252, 250, 246, 0.94)';
+    ctx.strokeStyle = isArmed ? goldColor : baseCol;
+    ctx.lineWidth = 0.7;
+    drawRoundRect(ctx, tx, ty, tw, 11.5, 2.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isArmed ? goldColor : baseCol;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(tagTxt, tx + 4, ty + 8.4);
+    ctx.restore();
+  }
 }
 
 export function drawManipulationZoneLayer(params: MarketPathLayerParams): void {
@@ -85,6 +200,7 @@ export function drawManipulationZoneLayer(params: MarketPathLayerParams): void {
 
 export function drawMarketPathAndManipulationLayer(params: MarketPathLayerParams): void {
   drawManipulationZoneLayer(params);
+  drawFutureTrapsLayer(params);
   const {
     ctx,
     series,

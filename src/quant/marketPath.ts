@@ -219,6 +219,17 @@ function computeScenarioStrengths(
     }
   }
 
+  // 9) Future Trap proximity & readiness pressure (causal un-swept liquidity magnet)
+  const ft = snapshot.futureTraps;
+  if (ft?.nearestBullTrap && ft.nearestBullTrap.status !== 'WATCHING') {
+    const w = clamp((ft.nearestBullTrap.readinessScore - 50) / 140, 0.05, 0.34);
+    bear += ft.nearestBullTrap.status === 'ARMED' ? w : w * 0.55;
+  }
+  if (ft?.nearestBearTrap && ft.nearestBearTrap.status !== 'WATCHING') {
+    const w = clamp((ft.nearestBearTrap.readinessScore - 50) / 140, 0.05, 0.34);
+    bull += ft.nearestBearTrap.status === 'ARMED' ? w : w * 0.55;
+  }
+
   const strengthPct = roundToSum100(bull, neutral, bear);
   const dominantScenario: 'BULLISH' | 'NEUTRAL' | 'BEARISH' =
     strengthPct.bullish >= strengthPct.neutral && strengthPct.bullish >= strengthPct.bearish

@@ -5,6 +5,7 @@ import { ChartRadarOverlay } from './components/ChartRadarOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
+import { TrapCageOverlay } from './components/TrapCageOverlay';
 import { useFirebaseAuth } from './contexts/FirebaseContext';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
 import { TRANSLATIONS } from './i18n/translations';
@@ -1550,6 +1551,38 @@ export default function App() {
     ? `${selectedOutcome.netR >= 0 ? '+' : ''}${selectedOutcome.netR.toFixed(1)}R`
     : '';
 
+  // Latest active sniped trade captured into the bottom-right Trap Cage
+  const cageCapturedSignal = useMemo<QuantSignal | null>(() => {
+    if (freshSignals.length === 0) return null;
+    return freshSignals.reduce(
+      (best, cur) => (cur.time >= best.time ? cur : best),
+      freshSignals[0],
+    );
+  }, [freshSignals]);
+
+  const cageCapturedOutcome = useMemo(
+    () =>
+      cageCapturedSignal && displaySnapshot
+        ? resolveSignalOutcome(
+            cageCapturedSignal,
+            displaySnapshot.candles,
+            tradeBySignalId.get(cageCapturedSignal.id) ?? null,
+            currentSettings,
+            slowLivePrice,
+          )
+        : null,
+    [cageCapturedSignal, displaySnapshot, tradeBySignalId, currentSettings, slowLivePrice],
+  );
+
+  const handleFocusCageSignal = useCallback(
+    (sig: QuantSignal) => {
+      setSelectedSignalId(sig.id);
+      setFocusSignalTime(sig.time);
+      setTab('terminal');
+    },
+    [],
+  );
+
   const unifiedBrain = useMemo(
     () =>
       evaluateUnifiedBrain({
@@ -1751,6 +1784,21 @@ export default function App() {
                     onOpenChart={handleOpenFromRadar}
                     t={t}
                     lang={lang}
+                  />
+
+                  {/* Bottom-Right Future Traps & Sniped Trade Cage HUD opposite the Radar */}
+                  <TrapCageOverlay
+                    activeSymbol={symbol}
+                    activeInterval={interval}
+                    futureTraps={chartDisplaySnapshot?.futureTraps ?? null}
+                    sniper={activeTimeframeSniper}
+                    capturedSignal={cageCapturedSignal}
+                    capturedOutcome={cageCapturedOutcome}
+                    livePrice={slowLivePrice}
+                    lang={lang}
+                    onFocusSignal={handleFocusCageSignal}
+                    onFocusSniper={handleFocusSniper}
+                    onOpenDesk={handleOpenDesk}
                   />
                 </div>
               </div>

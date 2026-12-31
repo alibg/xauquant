@@ -259,4 +259,33 @@ test('Calibration engine: DSR, deterministic Block Bootstrap & Walk-Forward boun
   assert.equal(repA.verdict, 'PROVISIONAL');
 });
 
+// 8) Future Traps Engine: Causal Prefix Invariance & Directional Bounds
+test('Future Traps engine: causal determinism and directional price bounds', () => {
+  const prefixA = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles.slice(0, cutoff), TEST_SETTINGS).snapshot;
+  const prefixB = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles.slice(0, cutoff), TEST_SETTINGS).snapshot;
+  assert.ok(prefixA.futureTraps, 'snapshot.futureTraps must be populated');
+  assert.deepEqual(prefixA.futureTraps, prefixB.futureTraps, 'Future traps must be deterministic');
+
+  const fullSnap = runAnalysisAndBacktest('XAUUSD', '1h', fullCandles, TEST_SETTINGS).snapshot;
+  const ft = fullSnap.futureTraps;
+  assert.ok(ft, 'full snapshot must include futureTraps');
+  const lastClose = fullSnap.candles[fullSnap.candles.length - 1].close;
+
+  for (const z of ft.zones) {
+    assert.ok(Number.isFinite(z.triggerLevel) && Number.isFinite(z.zoneLow) && Number.isFinite(z.zoneHigh));
+    assert.ok(z.zoneLow <= z.zoneHigh, 'zoneLow must be <= zoneHigh');
+    assert.ok(z.readinessScore >= 22 && z.readinessScore <= 96, 'readinessScore bounded in [22,96]');
+    assert.ok(z.distanceAtr >= 0, 'distanceAtr must be non-negative');
+    if (z.expectedDirection === 'TOP_SHORT') {
+      assert.ok(z.triggerLevel >= lastClose, 'Bull trap (TOP_SHORT) trigger must sit above current price');
+      assert.ok(z.invalidationLevel > z.triggerLevel, 'Bull trap invalidation must be above trigger');
+      assert.ok(z.confirmLevel < z.triggerLevel, 'Bull trap confirm must be below trigger');
+    } else {
+      assert.ok(z.triggerLevel <= lastClose, 'Bear trap (BOTTOM_LONG) trigger must sit below current price');
+      assert.ok(z.invalidationLevel < z.triggerLevel, 'Bear trap invalidation must be below trigger');
+      assert.ok(z.confirmLevel > z.triggerLevel, 'Bear trap confirm must be above trigger');
+    }
+  }
+});
+
 console.log(`\nALL ${passed} VALIDATION TESTS PASSED.`);
