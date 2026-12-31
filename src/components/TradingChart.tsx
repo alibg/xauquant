@@ -2455,6 +2455,25 @@ export const TradingChart = memo(function TradingChart({
               ctx.beginPath();
               ctx.arc(head.x, head.y, 1.3, 0, Math.PI * 2);
               ctx.fill();
+
+              // Flying BUY / SELL signal callsign riding the beam straight into the Cage
+              const flyTxt = isShort ? 'SELL ▼' : 'BUY ▲';
+              ctx.font = '800 7.5px "IBM Plex Mono", sans-serif';
+              const fw = measureTextCached(ctx, flyTxt) + 8;
+              const fh = 12;
+              const fx = Math.max(6, Math.min(plotRight - fw - 4, head.x + 6));
+              const fy = Math.max(plotTop + 4, Math.min(plotBottom - fh - 4, head.y - 14));
+              ctx.fillStyle = isShort
+                ? (isDark ? '#DC2626' : '#C93232')
+                : (isDark ? '#059669' : '#0E8F64');
+              ctx.strokeStyle = goldColor;
+              ctx.lineWidth = 0.8;
+              drawRoundRect(ctx, fx, fy, fw, fh, 3);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.textBaseline = 'alphabetic';
+              ctx.fillText(flyTxt, fx + 4, fy + 8.6);
             }
 
             if (discoveryAgeSec >= 0.85) {

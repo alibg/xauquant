@@ -242,12 +242,12 @@ export const TrapCageOverlay = memo(function TrapCageOverlay({
             >
               {capturedSignal
                 ? capturedSignal.direction === 'BOTTOM_LONG'
-                  ? 'BUY▲'
-                  : 'SELL▼'
+                  ? 'BUY ▲'
+                  : 'SELL ▼'
                 : lockedSniper
                   ? lockedSniper.direction === 'BOTTOM_LONG'
-                    ? 'BOT↑'
-                    : 'TOP↓'
+                    ? 'BUY ▲'
+                    : 'SELL ▼'
                   : armedCount > 0
                     ? `T:${armedCount}`
                     : 'CAGE'}
@@ -433,10 +433,22 @@ export const TrapCageOverlay = memo(function TrapCageOverlay({
                 className="flex items-center justify-between gap-2 bg-[var(--agq-gold-soft)]/30 px-2.5 py-2 text-start hover:bg-[var(--agq-gold-soft)]/50 cursor-pointer"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 font-mono text-[9.5px] font-bold text-[var(--agq-gold)]">
-                    <Crosshair className="h-3 w-3 shrink-0" />
-                    <span className="truncate">
-                      {isAr ? 'هدف قنص مقفل بالقفص' : 'CAGED SNIPER LOCK'}
+                  <div className="flex items-center justify-between gap-1.5 font-mono text-[9.5px] font-bold">
+                    <span className="flex items-center gap-1 truncate text-[var(--agq-gold)]">
+                      <Crosshair className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        {isAr ? 'صفقة مقنوصة بالقفص' : 'CAGED SNIPER LOCK'}
+                      </span>
+                    </span>
+                    <span
+                      dir="ltr"
+                      className={`shrink-0 font-extrabold ${
+                        lockedSniper.direction === 'BOTTOM_LONG'
+                          ? 'text-[var(--agq-bull)]'
+                          : 'text-[var(--agq-bear)]'
+                      }`}
+                    >
+                      {lockedSniper.direction === 'BOTTOM_LONG' ? 'BUY ▲' : 'SELL ▼'}
                     </span>
                   </div>
                   <div className="truncate text-[9px] text-[var(--agq-ink)]">
