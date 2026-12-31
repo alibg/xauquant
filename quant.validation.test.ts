@@ -288,4 +288,23 @@ test('Future Traps engine: causal determinism and directional price bounds', () 
   }
 });
 
+// 9) Dual Timeframe Specialization: Small TFs target Macro Extremes vs Large TFs target Micro Precision
+test('Dual TF specialization: small TF (15m) vs large TF (1h) causal integrity', () => {
+  const longSeries = makeDeterministicTestCandles(240);
+  const res15m = runAnalysisAndBacktest('XAUUSD', '15m', longSeries, {
+    ...TEST_SETTINGS,
+    highPrecisionOnly: true,
+  });
+  const res1h = runAnalysisAndBacktest('XAUUSD', '1h', longSeries, {
+    ...TEST_SETTINGS,
+    highPrecisionOnly: true,
+  });
+  assert.ok(res15m.snapshot.sniper && res15m.snapshot.sniper.windowBars === 60);
+  assert.ok(res1h.snapshot.sniper && res1h.snapshot.sniper.windowBars === 30);
+  assert.ok(res15m.snapshot.futureTraps && res1h.snapshot.futureTraps);
+  for (const sig of [...res15m.snapshot.signals, ...res1h.snapshot.signals]) {
+    assert.ok(Number.isFinite(sig.entry) && Number.isFinite(sig.stopLoss) && sig.riskAmount > 0);
+  }
+});
+
 console.log(`\nALL ${passed} VALIDATION TESTS PASSED.`);

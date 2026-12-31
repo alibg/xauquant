@@ -329,9 +329,16 @@ export const TrapCageOverlay = memo(function TrapCageOverlay({
                 }`}
               />
               <span className="truncate font-mono text-[10px] font-bold tracking-wide text-[var(--agq-ink)]">
-                {isAr
-                  ? `القفص والفخاخ · ${zones.length}`
-                  : `TRAP CAGE · ${zones.length}`}
+                {(() => {
+                  const isSmall =
+                    activeInterval === '1m' ||
+                    activeInterval === '5m' ||
+                    activeInterval === '15m' ||
+                    activeInterval === '30m';
+                  return isAr
+                    ? `القفص · ${isSmall ? 'قمم/قيعان كبرى' : 'قنص موضعي'} (${zones.length})`
+                    : `CAGE · ${isSmall ? 'MACRO' : 'MICRO'} (${zones.length})`;
+                })()}
               </span>
             </div>
             <div className="flex items-center gap-0.5 shrink-0">

@@ -95,8 +95,12 @@ export function ChartHudBar({
             onClick={() => onToggleOverlay('sniper')}
             title={
               isAr
-                ? `إظهار/إخفاء أيقونة القنص المثبّتة على آخر شمعة مع شارة BUY/SELL (آخر ${sniperWindow} شمعة)`
-                : `Toggle Sniper reticle pinned to the latest candle with BUY/SELL badge (${sniperWindow}-bar window)`
+                ? sniperWindow === 60
+                  ? `فريم صغير (${snapshot.interval.toUpperCase()}) · تخصص القمم والقيعان الكبرى (نطاق ${sniperWindow} شمعة)`
+                  : `فريم كبير (${snapshot.interval.toUpperCase()}) · تخصص القنص الموضعي الدقيق (نطاق ${sniperWindow} شمعة)`
+                : sniperWindow === 60
+                  ? `Small TF (${snapshot.interval.toUpperCase()}) · Macro Peaks & Troughs mode (${sniperWindow}-bar)`
+                  : `Large TF (${snapshot.interval.toUpperCase()}) · Micro Local Precision mode (${sniperWindow}-bar)`
             }
             className={`inline-flex h-7 flex-1 sm:flex-initial items-center justify-center gap-1 px-2 sm:px-3 text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               overlays.sniper
@@ -106,7 +110,13 @@ export function ChartHudBar({
           >
             <Crosshair className="h-3 w-3 shrink-0" />
             <span>
-              {isAr ? 'قنص' : 'SNP'} {sniperWindow}
+              {isAr
+                ? sniperWindow === 60
+                  ? `كبرى ${sniperWindow}`
+                  : `دقيق ${sniperWindow}`
+                : sniperWindow === 60
+                  ? `MACRO ${sniperWindow}`
+                  : `MICRO ${sniperWindow}`}
             </span>
           </button>
         )}

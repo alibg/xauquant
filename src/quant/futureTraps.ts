@@ -11,6 +11,7 @@ import type {
   SignalDirection,
   StructureBreak,
   SwingPoint,
+  Timeframe,
 } from './types';
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -41,6 +42,7 @@ interface LiquidityCandidate {
  * where liquidity traps are primed to spring next.
  */
 export function computeFutureTraps(params: {
+  interval?: Timeframe;
   candles: Candle[];
   swings: SwingPoint[];
   fvgs: FVGZone[];
@@ -55,6 +57,7 @@ export function computeFutureTraps(params: {
   livePriceOverride?: number | null;
 }): FutureTrapReport {
   const {
+    interval,
     candles,
     swings,
     fvgs,
@@ -68,6 +71,10 @@ export function computeFutureTraps(params: {
     crossScaleLatest = null,
     livePriceOverride = null,
   } = params;
+  const isSmallTf =
+    interval === '1m' || interval === '5m' || interval === '15m' || interval === '30m';
+  const isLargeTf =
+    interval === '1h' || interval === '4h' || interval === '1d' || interval === '1w';
 
   const empty: FutureTrapReport = {
     zones: [],
@@ -364,6 +371,32 @@ export function computeFutureTraps(params: {
       score += 5;
       reasonsAr.push('ضغط كسر يجذب البائعين');
       reasonsEn.push('Breakdown Inducement Flow');
+    }
+
+    // Timeframe Dual-Specialization Calibration:
+    // - Small TFs (1m..30m): Anchor tightly onto Macro Key Levels & Dealing Range Extremes
+    // - Large TFs (1h..1w): Prioritize fast local Micro OB/FVG & internal sweep traps near price
+    const hasKeyOrEqualPool = cl.items.some((x) => x.kind === 'KEY_LEVEL_TRAP' || x.isEqualPool);
+    const hasObOrFvg = cl.items.some((x) => x.kind === 'OB_FVG_INDUCEMENT');
+    if (isSmallTf) {
+      const inMacroExtreme = isBullTrap
+        ? dealingRange.positionPct >= 66 || triggerLevel >= dealingRange.oteShortLow
+        : dealingRange.positionPct <= 34 || triggerLevel <= dealingRange.oteLongHigh;
+      if (hasKeyOrEqualPool || inMacroExtreme) {
+        score += 9;
+        reasonsAr.push('فخ قمة/قاع رئيسي للفريمات الصغيرة');
+        reasonsEn.push('Macro Peak/Trough Trap Anchor');
+      } else {
+        score -= 8;
+      }
+    } else if (isLargeTf) {
+      if (hasObOrFvg && distanceAtr <= 1.45) {
+        score += 8;
+        reasonsAr.push('فخ موضعي دقيق عند عرض/طلب');
+        reasonsEn.push('Local Micro OB/FVG Precision Trap');
+      } else if (distanceAtr <= 0.9) {
+        score += 5;
+      }
     }
 
     const readinessScore = Math.round(clamp(score, 22, 96));

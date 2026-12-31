@@ -306,25 +306,25 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
   switch (interval) {
     case '1m':
       return {
-        dealingLookback: 80,
+        dealingLookback: 110,
         majorLookback: 220,
         maxHoldBars: getMaxHoldBars('1m'),
-        cooldownBars: 6,
-        stopCooldownBars: 8,
+        cooldownBars: 7,
+        stopCooldownBars: 9,
         maxFrictionR: 0.26,
         minAdx: 11,
         atrPctMin: 12,
         minBodyAtr: 0.12,
-        atrMinMult: 1.6,
-        minStretchZ: 0.5,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 70,
-        strongBotMax: 30,
+        atrMinMult: 1.55,
+        minStretchZ: 0.55,
+        rangeTopMin: 66,
+        rangeBotMax: 34,
+        strongTopMin: 74,
+        strongBotMax: 26,
       };
     case '5m':
       return {
-        dealingLookback: 80,
+        dealingLookback: 110,
         majorLookback: 220,
         maxHoldBars: getMaxHoldBars('5m'),
         cooldownBars: 6,
@@ -333,17 +333,17 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         minAdx: 11,
         atrPctMin: 12,
         minBodyAtr: 0.12,
-        atrMinMult: 1.6,
+        atrMinMult: 1.55,
         minStretchZ: 0.55,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 70,
-        strongBotMax: 30,
+        rangeTopMin: 66,
+        rangeBotMax: 34,
+        strongTopMin: 74,
+        strongBotMax: 26,
       };
     case '15m':
       return {
-        dealingLookback: 80,
-        majorLookback: 220,
+        dealingLookback: 115,
+        majorLookback: 230,
         maxHoldBars: getMaxHoldBars('15m'),
         cooldownBars: 6,
         stopCooldownBars: 8,
@@ -351,17 +351,17 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         minAdx: 11,
         atrPctMin: 12,
         minBodyAtr: 0.12,
-        atrMinMult: 1.6,
+        atrMinMult: 1.55,
         minStretchZ: 0.55,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 68,
-        strongBotMax: 32,
+        rangeTopMin: 66,
+        rangeBotMax: 34,
+        strongTopMin: 72,
+        strongBotMax: 28,
       };
     case '30m':
       return {
-        dealingLookback: 80,
-        majorLookback: 230,
+        dealingLookback: 120,
+        majorLookback: 240,
         maxHoldBars: getMaxHoldBars('30m'),
         cooldownBars: 6,
         stopCooldownBars: 8,
@@ -369,71 +369,71 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         minAdx: 11,
         atrPctMin: 12,
         minBodyAtr: 0.12,
-        atrMinMult: 1.6,
+        atrMinMult: 1.55,
         minStretchZ: 0.52,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 68,
-        strongBotMax: 32,
+        rangeTopMin: 66,
+        rangeBotMax: 34,
+        strongTopMin: 72,
+        strongBotMax: 28,
       };
     case '1h':
       return {
-        dealingLookback: 80,
-        majorLookback: 240,
+        dealingLookback: 56,
+        majorLookback: 220,
         maxHoldBars: getMaxHoldBars('1h'),
-        cooldownBars: 6,
-        stopCooldownBars: 8,
+        cooldownBars: 5,
+        stopCooldownBars: 7,
         maxFrictionR: 0.2,
         minAdx: 11,
-        atrPctMin: 12,
-        minBodyAtr: 0.12,
-        atrMinMult: 1.6,
-        minStretchZ: 0.5,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 68,
-        strongBotMax: 32,
+        atrPctMin: 10,
+        minBodyAtr: 0.11,
+        atrMinMult: 1.45,
+        minStretchZ: 0.45,
+        rangeTopMin: 54,
+        rangeBotMax: 46,
+        strongTopMin: 64,
+        strongBotMax: 36,
       };
     case '4h':
       return {
-        dealingLookback: 80,
-        majorLookback: 240,
+        dealingLookback: 52,
+        majorLookback: 200,
         maxHoldBars: getMaxHoldBars('4h'),
-        cooldownBars: 6,
-        stopCooldownBars: 8,
+        cooldownBars: 5,
+        stopCooldownBars: 7,
         maxFrictionR: 0.18,
         minAdx: 11,
-        atrPctMin: 12,
-        minBodyAtr: 0.12,
-        atrMinMult: 1.6,
+        atrPctMin: 10,
+        minBodyAtr: 0.11,
+        atrMinMult: 1.42,
         minStretchZ: 0.4,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 68,
-        strongBotMax: 32,
+        rangeTopMin: 54,
+        rangeBotMax: 46,
+        strongTopMin: 64,
+        strongBotMax: 36,
       };
     case '1d':
       return {
-        dealingLookback: 80,
-        majorLookback: 240,
+        dealingLookback: 48,
+        majorLookback: 180,
         maxHoldBars: getMaxHoldBars('1d'),
-        cooldownBars: 5,
-        stopCooldownBars: 8,
+        cooldownBars: 4,
+        stopCooldownBars: 7,
         maxFrictionR: 0.16,
-        minAdx: 11,
+        minAdx: 10,
         atrPctMin: 6,
         minBodyAtr: 0.1,
-        atrMinMult: 1.5,
-        minStretchZ: 0.4,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 68,
-        strongBotMax: 32,
+        atrMinMult: 1.38,
+        minStretchZ: 0.38,
+        rangeTopMin: 54,
+        rangeBotMax: 46,
+        strongTopMin: 64,
+        strongBotMax: 36,
       };
     case '1w':
       return {
-        dealingLookback: 70,
-        majorLookback: 180,
+        dealingLookback: 44,
+        majorLookback: 160,
         maxHoldBars: getMaxHoldBars('1w'),
         cooldownBars: 4,
         stopCooldownBars: 6,
@@ -441,12 +441,12 @@ function getTimeframeProfile(interval: Timeframe): TimeframeProfile {
         minAdx: 10,
         atrPctMin: 5,
         minBodyAtr: 0.1,
-        atrMinMult: 1.45,
+        atrMinMult: 1.35,
         minStretchZ: 0.35,
-        rangeTopMin: 60,
-        rangeBotMax: 40,
-        strongTopMin: 68,
-        strongBotMax: 32,
+        rangeTopMin: 54,
+        rangeBotMax: 46,
+        strongTopMin: 64,
+        strongBotMax: 36,
       };
   }
 }
@@ -732,7 +732,11 @@ export function runAnalysisAndBacktest(
       recentBearChoch: hasRecentBearChoch,
       recentBullChoch: hasRecentBullChoch,
     });
+    const isSmallTf =
+      interval === '1m' || interval === '5m' || interval === '15m' || interval === '30m';
+    const isLargeTf = !isSmallTf;
     const dealingRange = computeDealingRange(candles, swings, i, profile.dealingLookback);
+    const macroDealingRange = computeDealingRange(candles, swings, i, profile.majorLookback);
 
     // Causal Peak/Trough Heikin-Ashi Shift detector: catches clean structural Tops & Bottoms at range extremes
     if (!trap && settings.highPrecisionOnly) {
@@ -740,8 +744,10 @@ export function runAnalysisAndBacktest(
         haDir[i] === -1 && haDir[i - 1] === 1 && c.close < c.open && c.close < candles[i - 1].low;
       const haBullFlip =
         haDir[i] === 1 && haDir[i - 1] === -1 && c.close > c.open && c.close > candles[i - 1].high;
+      const topFloor = isSmallTf ? 68 : 56;
+      const botCeil = isSmallTf ? 32 : 44;
 
-      if (haBearFlip && dealingRange.positionPct >= 62 && hasRecentBearChoch) {
+      if (haBearFlip && dealingRange.positionPct >= topFloor && hasRecentBearChoch) {
         let peak18 = -Infinity;
         let peakRecent = -Infinity;
         for (let k = Math.max(0, i - 18); k <= i; k++) {
@@ -752,15 +758,19 @@ export function runAnalysisAndBacktest(
           trap = {
             direction: 'TOP_SHORT',
             pattern: 'WYCKOFF_UTAD',
-            labelAr: 'قمة انعكاس مؤكدة',
-            labelEn: 'Confirmed Top Shift',
+            labelAr: isSmallTf ? 'قمة كبرى انعكاسية' : 'قمة موضعية دقيقة',
+            labelEn: isSmallTf ? 'Confirmed Macro Top Shift' : 'Confirmed Micro Top Shift',
             strength: 0.88,
-            summaryAr: 'انعكاس قمة مؤكد عند الطرف العلوي للنطاق مع تحوّل الزخم وكسر هيكل CHoCH.',
-            summaryEn: 'Confirmed peak reversal at upper range extreme with momentum flip and CHoCH break.',
+            summaryAr: isSmallTf
+              ? 'انعكاس قمة كبرى مؤكد عند الطرف العلوي للنطاق مع تحوّل الزخم وكسر هيكل CHoCH.'
+              : 'انعكاس قمة موضعية دقيقة مع تحوّل الزخم وكسر هيكل CHoCH.',
+            summaryEn: isSmallTf
+              ? 'Confirmed major peak reversal at upper macro range extreme with momentum flip and CHoCH break.'
+              : 'Confirmed local micro top shift with momentum flip and CHoCH break.',
             hasDivergence: localRsi >= 54,
           };
         }
-      } else if (haBullFlip && dealingRange.positionPct <= 38 && hasRecentBullChoch) {
+      } else if (haBullFlip && dealingRange.positionPct <= botCeil && hasRecentBullChoch) {
         let trough18 = Infinity;
         let troughRecent = Infinity;
         for (let k = Math.max(0, i - 18); k <= i; k++) {
@@ -771,19 +781,30 @@ export function runAnalysisAndBacktest(
           trap = {
             direction: 'BOTTOM_LONG',
             pattern: 'WYCKOFF_SPRING',
-            labelAr: 'قاع انعكاس مؤكد',
-            labelEn: 'Confirmed Bottom Shift',
+            labelAr: isSmallTf ? 'قاع كبير انعكاسي' : 'قاع موضعي دقيق',
+            labelEn: isSmallTf ? 'Confirmed Macro Bottom Shift' : 'Confirmed Micro Bottom Shift',
             strength: 0.88,
-            summaryAr: 'انعكاس قاع مؤكد عند الطرف السفلي للنطاق مع تحوّل الزخم وكسر هيكل CHoCH.',
-            summaryEn: 'Confirmed trough reversal at lower range extreme with momentum flip and CHoCH break.',
+            summaryAr: isSmallTf
+              ? 'انعكاس قاع كبير مؤكد عند الطرف السفلي للنطاق مع تحوّل الزخم وكسر هيكل CHoCH.'
+              : 'انعكاس قاع موضعي دقيق مع تحوّل الزخم وكسر هيكل CHoCH.',
+            summaryEn: isSmallTf
+              ? 'Confirmed major trough reversal at lower macro range extreme with momentum flip and CHoCH break.'
+              : 'Confirmed local micro bottom shift with momentum flip and CHoCH break.',
             hasDivergence: localRsi <= 46,
           };
         }
       }
     }
     if (!trap) continue;
+    // Small TFs filter out internal stop-hunts unless positioned at Macro Peak/Trough; Large TFs keep micro stop-hunts!
+    const macroDirPos =
+      trap.direction === 'TOP_SHORT'
+        ? macroDealingRange.positionPct
+        : 100 - macroDealingRange.positionPct;
     if (
       settings.highPrecisionOnly &&
+      isSmallTf &&
+      macroDirPos < 70 &&
       (trap.pattern === 'STOP_HUNT_LONG' || trap.pattern === 'STOP_HUNT_SHORT')
     ) {
       continue;
@@ -873,8 +894,15 @@ export function runAnalysisAndBacktest(
       localAtr,
     });
 
+    const macroPos = isShort
+      ? macroDealingRange.positionPct
+      : 100 - macroDealingRange.positionPct;
+    const zoneAlignedForTf = isSmallTf
+      ? inOptimalZone && (macroPos >= 60 || crossScale.macroExtremeMatch)
+      : inOptimalZone || inOte || crossScale.ltfMicroConfirm;
+
     const activeFactors: Record<FactorKey, boolean> = {
-      zoneAlignment: inOptimalZone,
+      zoneAlignment: zoneAlignedForTf,
       liquidityTrap: trap.strength >= 0.85,
       fvgObConfluence: nearFvg || nearOb,
       rsiDivergence: trap.hasDivergence,
@@ -888,12 +916,24 @@ export function runAnalysisAndBacktest(
 
     const details: Record<FactorKey, { ar: string; en: string }> = {
       zoneAlignment: {
-        ar: inOte
-          ? `داخل جيب OTE الذهبي (${dealingRange.positionPct.toFixed(0)}%)`
-          : `الموقع في النطاق ${dealingRange.positionPct.toFixed(0)}%`,
-        en: inOte
-          ? `Inside OTE pocket (${dealingRange.positionPct.toFixed(0)}%)`
-          : `Range position ${dealingRange.positionPct.toFixed(0)}%`,
+        ar: isSmallTf
+          ? crossScale.macroExtremeMatch
+            ? `ارتكاز قمة/قاع كبرى (${macroPos.toFixed(0)}%)`
+            : `نطاق كلي ${macroPos.toFixed(0)}% · محلي ${dealingRange.positionPct.toFixed(0)}%`
+          : crossScale.ltfMicroConfirm
+            ? `تأكيد موضعي دقيق LTF (${dealingRange.positionPct.toFixed(0)}%)`
+            : inOte
+              ? `جيب OTE محلي (${dealingRange.positionPct.toFixed(0)}%)`
+              : `النطاق المحلي ${dealingRange.positionPct.toFixed(0)}%`,
+        en: isSmallTf
+          ? crossScale.macroExtremeMatch
+            ? `Macro Peak/Trough anchor (${macroPos.toFixed(0)}%)`
+            : `Macro ${macroPos.toFixed(0)}% · Local ${dealingRange.positionPct.toFixed(0)}%`
+          : crossScale.ltfMicroConfirm
+            ? `LTF micro precision confirm (${dealingRange.positionPct.toFixed(0)}%)`
+            : inOte
+              ? `Local OTE pocket (${dealingRange.positionPct.toFixed(0)}%)`
+              : `Local range ${dealingRange.positionPct.toFixed(0)}%`,
       },
       liquidityTrap: {
         ar: trap.labelAr,
@@ -944,7 +984,19 @@ export function runAnalysisAndBacktest(
       trap.direction,
       markov.currentRegime,
     );
-    const crossPosteriorShift = Math.max(-4.5, Math.min(6.5, crossScale.crossScaleScore * 0.08));
+    const tfSpecShift = isSmallTf
+      ? crossScale.macroExtremeMatch || macroPos >= 74
+        ? 3.2
+        : macroPos >= 60
+          ? 1.0
+          : -4.5
+      : crossScale.ltfMicroConfirm
+        ? 3.2
+        : nearOb || nearFvg || recentChoch
+          ? 1.4
+          : 0;
+    const crossPosteriorShift =
+      Math.max(-4.5, Math.min(6.5, crossScale.crossScaleScore * 0.08)) + tfSpecShift;
     const scored = {
       ...scoredRaw,
       posterior: Number(Math.max(5, Math.min(95, scoredRaw.posterior + crossPosteriorShift)).toFixed(1)),
@@ -1024,23 +1076,29 @@ export function runAnalysisAndBacktest(
       if (closeStrength < (isMicroTf ? 0.54 : 0.52)) continue;
       if (confluenceCount < 3) continue;
 
-      // 2. Dual-Regime Precision Filter:
-      //    Path A: Trend-Aligned Pullback Sweep (EMA21/EMA50 aligned into range Discount/Premium)
-      //    Path B: Confirmed Exhaustion Extreme (stretched Z/Hawkes/Divergence/MTF at range outer edge)
+      // 2. Dual-Timeframe Specialized Precision Filter:
+      //    - Small TFs (1m..30m): Strictly demand Major/Macro Peak & Trough Anchors (blocks mid-range noise)
+      //    - Large TFs (1h..1w): Allow tactical Micro Precision reversals & local OB/FVG/LTF-confirmed entries
       const drPos = isShort ? dealingRange.positionPct : 100 - dealingRange.positionPct;
       const alignedZ = isShort ? localZ : -localZ;
       const e21Aligned = e21 !== null && e50 !== null ? (isShort ? e21 < e50 : e21 > e50) : false;
       const e200Aligned =
         e50 !== null && e200 !== null ? (isShort ? e50 < e200 : e50 > e200) : e21Aligned;
 
+      if (isSmallTf) {
+        const macroAnchored =
+          crossScale.macroExtremeMatch || macroPos >= 60 || drPos >= 72;
+        if (!macroAnchored) continue;
+      }
+
       const trendPullbackSetup =
-        ((e21Aligned && e200Aligned && drPos >= 44 && (!activeMtf || mtfScore >= -8)) ||
-          (e21Aligned && drPos >= 50 && (!activeMtf || mtfScore >= 2))) &&
+        ((e21Aligned && e200Aligned && drPos >= (isSmallTf ? 56 : 42) && (!activeMtf || mtfScore >= -8)) ||
+          (e21Aligned && drPos >= (isSmallTf ? 60 : 48) && (!activeMtf || mtfScore >= 2))) &&
         localAdx >= profile.minAdx;
 
       const exhaustionReversalSetup =
-        drPos >= (isMicroTf ? 70 : 68) &&
-        closeStrength >= (isMicroTf ? 0.56 : 0.54) &&
+        drPos >= (isSmallTf ? (isMicroTf ? 70 : 68) : 60) &&
+        closeStrength >= (isMicroTf ? 0.56 : 0.53) &&
         (localAdx < 33 || adxRollingOver || recentChoch) &&
         ((alignedZ >= 0.9 &&
           (trap.hasDivergence ||
@@ -1048,11 +1106,19 @@ export function runAnalysisAndBacktest(
             crossScale.hawkesExhaustion >= 0.25 ||
             closeStrength >= 0.6)) ||
           (crossScale.hawkesExhaustion >= 0.32 && alignedZ >= 0.5) ||
-          (trap.hasDivergence && drPos >= 72 && (!activeMtf || mtfScore >= -6)) ||
+          (trap.hasDivergence && drPos >= 70 && (!activeMtf || mtfScore >= -6)) ||
           (Boolean(activeMtf) && mtfScore >= 22 && drPos >= 65) ||
-          (recentChoch && drPos >= 70 && alignedZ >= 0.45));
+          (recentChoch && drPos >= 66 && alignedZ >= 0.45));
 
-      if (!trendPullbackSetup && !exhaustionReversalSetup) continue;
+      const microPrecisionSetup =
+        isLargeTf &&
+        drPos >= 50 &&
+        closeStrength >= 0.52 &&
+        (crossScale.ltfMicroConfirm ||
+          ((nearOb || nearFvg) && (recentChoch || trap.strength >= 0.85)) ||
+          (alignedZ >= 0.65 && (trap.hasDivergence || hasCvdDiv)));
+
+      if (!trendPullbackSetup && !exhaustionReversalSetup && !microPrecisionSetup) continue;
     } else if (confluenceCount < 3) {
       continue;
     }
@@ -1235,6 +1301,7 @@ export function runAnalysisAndBacktest(
   const futureTraps =
     candles.length > 0
       ? computeFutureTraps({
+          interval,
           candles,
           swings,
           fvgs,
