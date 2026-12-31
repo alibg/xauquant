@@ -15,6 +15,10 @@ import {
   stitchSpotWithHistoricalTail,
 } from './shared/marketCandleMath.ts';
 import { isTerminalJournalStatus } from './src/quant/journalStatus.ts';
+import {
+  computeCandleCountdownState,
+  formatCandleCountdown,
+} from './src/components/chart/countdownBadge.ts';
 
 let passed = 0;
 async function testAsync(name: string, fn: () => void | Promise<void>) {
@@ -167,6 +171,27 @@ await testAsync('Journal status helper marks terminal states accurately', () => 
   assert.equal(isTerminalJournalStatus('BREAKEVEN'), true);
   assert.equal(isTerminalJournalStatus('OPEN'), false);
   assert.equal(isTerminalJournalStatus('PLANNED'), false);
+});
+
+await testAsync('Candle countdown formats intraday/HTF durations and handles rollover/closed state', () => {
+  assert.equal(formatCandleCountdown(9), '00:09');
+  assert.equal(formatCandleCountdown(272), '04:32');
+  assert.equal(formatCandleCountdown(3661), '01:01:01');
+  assert.equal(formatCandleCountdown(90060), '1d 01:01');
+
+  const base = 1_704_067_200;
+  const open15m = computeCandleCountdownState('15m', base, base + 892);
+  assert.equal(open15m.text, '00:08');
+  assert.equal(open15m.isUrgent, true);
+  assert.equal(open15m.isClosed, false);
+
+  const rollover = computeCandleCountdownState('15m', base, base + 920);
+  assert.equal(rollover.text, '00:00');
+  assert.equal(rollover.isClosed, false);
+
+  const closed = computeCandleCountdownState('15m', base, base + 1200);
+  assert.equal(closed.text, 'CLOSED');
+  assert.equal(closed.isClosed, true);
 });
 
 console.log(`\nALL ${passed} MARKET API, WORKER & MATH TESTS PASSED.`);

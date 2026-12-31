@@ -56,6 +56,7 @@ import type {
   TradingChartProps,
 } from './chart/chartTypes';
 import { drawMarketPathAndManipulationLayer } from './chart/marketPathLayer';
+import { computeCandleCountdownState } from './chart/countdownBadge';
 
 export type { ChartOverlays };
 
@@ -100,6 +101,8 @@ export const TradingChart = memo(function TradingChart({
   const sniperCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const countdownBadgeRef = useRef<HTMLDivElement | null>(null);
+  const syncCountdownRef = useRef<() => void>(() => {});
   const ema21Ref = useRef<ISeriesApi<'Line'> | null>(null);
   const ema50Ref = useRef<ISeriesApi<'Line'> | null>(null);
   const ema200Ref = useRef<ISeriesApi<'Line'> | null>(null);
@@ -217,6 +220,57 @@ export const TradingChart = memo(function TradingChart({
   }, [baseClosedOutcomes, hasOpenSignal, snapshot?.signals, snapshot?.candles, trades, settings, livePrice]);
   outcomeBySignalIdRef.current = outcomeBySignalId;
 
+  const syncCountdownBadge = () => {
+    const el = countdownBadgeRef.current;
+    const chart = chartRef.current;
+    const series = candleSeriesRef.current;
+    const snap = snapshotRef.current;
+    const container = containerRef.current;
+    if (!el || !chart || !series || !snap || !container || snap.candles.length === 0) {
+      if (el) el.style.opacity = '0';
+      return;
+    }
+
+    const lastBar = snap.candles[snap.candles.length - 1];
+    const activeOpen = liveTickRef.current?.open ?? lastBar.open;
+    const anchorPrice = livePriceRef.current ?? liveTickRef.current?.close ?? lastBar.close;
+    const priceYRaw = series.priceToCoordinate(anchorPrice);
+    if (priceYRaw === null || !Number.isFinite(Number(priceYRaw))) {
+      el.style.opacity = '0';
+      return;
+    }
+
+    const cssHeight = container.clientHeight;
+    const timeScaleH = chart.timeScale().height() || 26;
+    const plotBottom = cssHeight - timeScaleH;
+    const priceY = Number(priceYRaw);
+    if (priceY < -8 || priceY > plotBottom + 8) {
+      el.style.opacity = '0';
+      return;
+    }
+
+    const state = computeCandleCountdownState(snap.interval, lastBar.time, Math.floor(Date.now() / 1000));
+    const scaleWidth = Math.max(68, Math.round(chart.priceScale('right').width() || 72));
+    const badgeH = 16;
+    const y = Math.max(2, Math.min(Math.max(2, plotBottom - badgeH), Math.round(priceY + 9)));
+
+    const isBull = anchorPrice >= activeOpen;
+    const bg = state.isClosed
+      ? themeRef.current === 'dark'
+        ? '#3A4150'
+        : '#5C564C'
+      : isBull
+        ? '#0D8A60'
+        : '#C52E2E';
+
+    if (el.textContent !== state.text) el.textContent = state.text;
+    el.style.width = `${scaleWidth}px`;
+    el.style.transform = `translate3d(0, ${y}px, 0)`;
+    el.style.backgroundColor = bg;
+    el.style.opacity = '1';
+  };
+  syncCountdownRef.current = syncCountdownBadge;
+
   const scheduleOverlayDraw = () => {
     if (rafRef.current !== null) return;
     rafRef.current = window.requestAnimationFrame(() => {
@@ -226,6 +280,7 @@ export const TradingChart = memo(function TradingChart({
   };
 
   const drawOverlay = () => {
+    syncCountdownBadge();
     const canvas = canvasRef.current;
     const chart = chartRef.current;
     const series = candleSeriesRef.current;
@@ -2669,8 +2724,12 @@ export const TradingChart = memo(function TradingChart({
       drawSniperLayerRef.current(performance.now());
     });
     ro.observe(container);
+    const countdownTimer = window.setInterval(() => {
+      syncCountdownRef.current();
+    }, 1000);
 
     return () => {
+      window.clearInterval(countdownTimer);
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
       if (sniperRafRef.current !== null) window.cancelAnimationFrame(sniperRafRef.current);
       ro.disconnect();
@@ -3236,6 +3295,12 @@ export const TradingChart = memo(function TradingChart({
         <canvas
           ref={sniperCanvasRef}
           className="pointer-events-none absolute inset-0 z-[11] h-full w-full will-change-transform transform-gpu"
+        />
+        <div
+          ref={countdownBadgeRef}
+          dir="ltr"
+          aria-label={lang === 'ar' ? 'الوقت المتبقي لإغلاق الشمعة' : 'Time remaining until candle close'}
+          className="pointer-events-none absolute top-0 right-0 z-[12] flex h-[16px] items-center justify-center rounded-b-[2px] border-t border-white/25 px-1 font-mono text-[9.5px] font-semibold leading-none tracking-[0.02em] text-white tabular-nums opacity-0 transition-opacity duration-150 will-change-transform"
         />
 
         {(!snapshot || snapshot.candles.length === 0) && (
