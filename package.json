@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit && eslint firestore.rules",
     "lint:rules": "eslint firestore.rules",
-    "test": "tsx quant.integrity.test.ts && tsx quant.v27.test.ts && tsx quant.validation.test.ts",
+    "test": "tsx quant.integrity.test.ts && tsx quant.v27.test.ts && tsx quant.validation.test.ts && tsx market.api.test.ts && tsx firestore.rules.test.ts",
     "verify": "npm run lint && npm test && npm run build"
   },
   "engines": {

@@ -7,7 +7,7 @@ import type {
   Language,
   QuantSignal,
 } from './types';
-import { isTerminalJournalStatus } from '../services/journalStore';
+import { isTerminalJournalStatus } from './journalStatus';
 
 const AUTO_PREFIX = 'auto-';
 const MAX_AUTO_PER_TF = 15;

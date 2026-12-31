@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
 function readEnvOverride(key: string): string | undefined {
@@ -27,10 +27,20 @@ export const firebaseProjectId = resolvedFirebaseConfig.projectId;
 export const firebaseAuthDomain = resolvedFirebaseConfig.authDomain;
 
 const app = initializeApp(resolvedFirebaseConfig);
-export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+let dbPromise: Promise<Firestore> | null = null;
+/** Lazily loads firebase/firestore on first cloud database interaction. */
+export function getFirestoreDb(): Promise<Firestore> {
+  if (!dbPromise) {
+    dbPromise = import('firebase/firestore').then(({ getFirestore }) =>
+      getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId),
+    );
+  }
+  return dbPromise;
+}
 
 export enum OperationType {
   CREATE = 'create',

@@ -18,7 +18,7 @@ import type { Translations } from '../i18n/translations';
 import { formatPrice, formatUsd } from '../quant/format';
 import { isAutoJournalId } from '../quant/autoJournal';
 import type { JournalEntry, Language, MarketSymbol, SignalDirection, Timeframe } from '../quant/types';
-import { isTerminalJournalStatus } from '../services/journalStore';
+import { isTerminalJournalStatus } from '../quant/journalStatus';
 import { recordNonFatal } from '../lib/safeError';
 
 interface CloudUserSummary {

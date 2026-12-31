@@ -11,7 +11,7 @@ import {
 } from 'react';
 import {
   auth,
-  db,
+  getFirestoreDb,
   googleProvider,
   handleFirestoreError,
   OperationType,
@@ -40,7 +40,10 @@ function sanitizeDisplayName(user: User): string {
 
 async function ensureUserProfile(user: User): Promise<void> {
   if (!user.emailVerified) return;
-  const { doc, getDoc, getDocFromServer, serverTimestamp, setDoc } = await import('firebase/firestore');
+  const [{ doc, getDoc, getDocFromServer, serverTimestamp, setDoc }, db] = await Promise.all([
+    import('firebase/firestore'),
+    getFirestoreDb(),
+  ]);
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   try {

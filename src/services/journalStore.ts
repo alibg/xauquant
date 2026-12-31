@@ -1,19 +1,23 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  type FieldValue,
-} from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import type { FieldValue } from 'firebase/firestore';
+import { getFirestoreDb, handleFirestoreError, OperationType } from '../lib/firebase';
+import { isTerminalJournalStatus } from '../quant/journalStatus';
 import type { JournalEntry, MarketSymbol, SignalDirection, Timeframe } from '../quant/types';
+
+export { isTerminalJournalStatus };
+
+let firestoreDepsPromise: Promise<{
+  fs: typeof import('firebase/firestore');
+  db: Awaited<ReturnType<typeof getFirestoreDb>>;
+}> | null = null;
+
+function loadFirestoreDeps() {
+  if (!firestoreDepsPromise) {
+    firestoreDepsPromise = Promise.all([import('firebase/firestore'), getFirestoreDb()]).then(
+      ([fs, db]) => ({ fs, db }),
+    );
+  }
+  return firestoreDepsPromise;
+}
 
 // Validation constants synchronized verbatim with firebase-blueprint.json & firestore.rules
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -24,11 +28,6 @@ const VALID_SYMBOLS = new Set<MarketSymbol>(['XAUUSD']);
 const VALID_INTERVALS = new Set<Timeframe>(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']);
 const VALID_DIRS = new Set<SignalDirection>(['TOP_SHORT', 'BOTTOM_LONG']);
 const VALID_STATUSES = new Set<JournalEntry['status']>(['PLANNED', 'OPEN', 'WIN', 'LOSS', 'BREAKEVEN']);
-const TERMINAL_STATUSES = new Set<JournalEntry['status']>(['WIN', 'LOSS', 'BREAKEVEN']);
-
-export function isTerminalJournalStatus(status: JournalEntry['status']): boolean {
-  return TERMINAL_STATUSES.has(status);
-}
 
 function clampFinite(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -62,7 +61,11 @@ interface FirestoreJournalCreatePayload {
   ifcaFingerprint?: number[];
 }
 
-function buildCreatePayload(uid: string, entry: JournalEntry): FirestoreJournalCreatePayload | null {
+function buildCreatePayload(
+  uid: string,
+  entry: JournalEntry,
+  serverTimeValue: FieldValue,
+): FirestoreJournalCreatePayload | null {
   if (!ID_PATTERN.test(uid)) return null;
   if (!VALID_SYMBOLS.has(entry.symbol)) return null;
   if (!VALID_INTERVALS.has(entry.interval)) return null;
@@ -86,8 +89,8 @@ function buildCreatePayload(uid: string, entry: JournalEntry): FirestoreJournalC
   const payload: FirestoreJournalCreatePayload = {
     ownerId: uid,
     clientCreatedAt: iso.slice(0, MAX_CLIENT_CREATED_AT),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    createdAt: serverTimeValue,
+    updatedAt: serverTimeValue,
     symbol: entry.symbol,
     interval: entry.interval,
     direction: entry.direction,
@@ -187,41 +190,59 @@ export function subscribeJournalEntries(
   onError: (err: Error) => void,
 ): () => void {
   const path = `users/${uid}/journal`;
-  const q = query(
-    collection(db, path),
-    where('ownerId', '==', uid),
-    limit(400),
-  );
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items: JournalEntry[] = [];
-      for (const d of snapshot.docs) {
-        const parsed = docToJournalEntry(d.id, d.data() as Record<string, unknown>);
-        if (parsed) items.push(parsed);
+  let disposed = false;
+  let unsubscribeSnapshot: (() => void) | null = null;
+
+  void loadFirestoreDeps()
+    .then(({ fs, db }) => {
+      if (disposed) return;
+      const q = fs.query(
+        fs.collection(db, path),
+        fs.where('ownerId', '==', uid),
+        fs.limit(400),
+      );
+      unsubscribeSnapshot = fs.onSnapshot(
+        q,
+        (snapshot) => {
+          const items: JournalEntry[] = [];
+          for (const d of snapshot.docs) {
+            const parsed = docToJournalEntry(d.id, d.data() as Record<string, unknown>);
+            if (parsed) items.push(parsed);
+          }
+          items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+          onEntries(items);
+        },
+        (error) => {
+          try {
+            handleFirestoreError(error, OperationType.LIST, path);
+          } catch (wrapped) {
+            onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+          }
+        },
+      );
+    })
+    .catch((err) => {
+      if (!disposed) {
+        onError(err instanceof Error ? err : new Error(String(err)));
       }
-      items.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-      onEntries(items);
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrapped) {
-        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    },
-  );
+    });
+
+  return () => {
+    disposed = true;
+    unsubscribeSnapshot?.();
+  };
 }
 
 export async function createCloudJournalEntry(uid: string, entry: JournalEntry): Promise<void> {
   const safeId = sanitizeJournalId(entry.id);
   const path = `users/${uid}/journal/${safeId}`;
-  const payload = buildCreatePayload(uid, { ...entry, id: safeId });
+  const { fs, db } = await loadFirestoreDeps();
+  const payload = buildCreatePayload(uid, { ...entry, id: safeId }, fs.serverTimestamp());
   if (!payload) {
     throw new Error('Invalid journal entry payload.');
   }
   try {
-    await setDoc(doc(db, 'users', uid, 'journal', safeId), payload);
+    await fs.setDoc(fs.doc(db, 'users', uid, 'journal', safeId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -235,8 +256,9 @@ export async function updateCloudJournalEntry(
 ): Promise<void> {
   const safeId = sanitizeJournalId(entryId);
   const path = `users/${uid}/journal/${safeId}`;
+  const { fs, db } = await loadFirestoreDeps();
   const updateBody: Record<string, unknown> = {
-    updatedAt: serverTimestamp(),
+    updatedAt: fs.serverTimestamp(),
   };
 
   if (patch.notes !== undefined) {
@@ -256,7 +278,7 @@ export async function updateCloudJournalEntry(
   }
 
   try {
-    await updateDoc(doc(db, 'users', uid, 'journal', safeId), updateBody);
+    await fs.updateDoc(fs.doc(db, 'users', uid, 'journal', safeId), updateBody);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -265,8 +287,9 @@ export async function updateCloudJournalEntry(
 export async function deleteCloudJournalEntry(uid: string, entryId: string): Promise<void> {
   const safeId = sanitizeJournalId(entryId);
   const path = `users/${uid}/journal/${safeId}`;
+  const { fs, db } = await loadFirestoreDeps();
   try {
-    await deleteDoc(doc(db, 'users', uid, 'journal', safeId));
+    await fs.deleteDoc(fs.doc(db, 'users', uid, 'journal', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -278,12 +301,14 @@ export async function importCloudJournalEntries(
   existingIds: Set<string>,
 ): Promise<number> {
   const path = `users/${uid}/journal`;
+  const { fs, db } = await loadFirestoreDeps();
+  const ts = fs.serverTimestamp();
   const validItems: Array<{ id: string; payload: FirestoreJournalCreatePayload }> = [];
 
   for (const entry of entries.slice(0, 200)) {
     const safeId = sanitizeJournalId(entry.id);
     if (existingIds.has(safeId)) continue;
-    const payload = buildCreatePayload(uid, { ...entry, id: safeId });
+    const payload = buildCreatePayload(uid, { ...entry, id: safeId }, ts);
     if (payload) validItems.push({ id: safeId, payload });
   }
 
@@ -295,9 +320,9 @@ export async function importCloudJournalEntries(
   try {
     for (let i = 0; i < validItems.length; i += BATCH_CHUNK_SIZE) {
       const chunk = validItems.slice(i, i + BATCH_CHUNK_SIZE);
-      const batch = writeBatch(db);
+      const batch = fs.writeBatch(db);
       for (const item of chunk) {
-        batch.set(doc(db, 'users', uid, 'journal', item.id), item.payload);
+        batch.set(fs.doc(db, 'users', uid, 'journal', item.id), item.payload);
       }
       await batch.commit();
       written += chunk.length;
