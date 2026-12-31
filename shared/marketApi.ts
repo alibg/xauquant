@@ -459,17 +459,102 @@ interface SpotQuoteResult {
   spotSpreadUsd: number;
 }
 
+interface RawSpotEntry {
+  price: number;
+  source: string;
+  bboSpreadUsd?: number;
+}
+
+async function fetchSwissquoteSpot(): Promise<RawSpotEntry> {
+  const json = (await fetchJsonWithTimeout(
+    'https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD',
+    1600,
+  )) as Array<{
+    spreadProfilePrices?: Array<{
+      spreadProfile?: string;
+      bid?: number;
+      ask?: number;
+    }>;
+  }>;
+  if (!Array.isArray(json)) throw new Error('Invalid Swissquote response');
+  let bestMid = NaN;
+  let bestSpread = Infinity;
+  for (const node of json) {
+    const profiles = node?.spreadProfilePrices;
+    if (!Array.isArray(profiles)) continue;
+    for (const p of profiles) {
+      const bid = Number(p?.bid);
+      const ask = Number(p?.ask);
+      if (Number.isFinite(bid) && Number.isFinite(ask) && bid > 1000 && ask >= bid) {
+        const sp = ask - bid;
+        if (sp < bestSpread) {
+          bestSpread = sp;
+          bestMid = (bid + ask) / 2;
+        }
+      }
+    }
+  }
+  if (!Number.isFinite(bestMid) || bestMid <= 1000) {
+    throw new Error('No valid Swissquote XAU/USD profile');
+  }
+  return {
+    price: bestMid,
+    source: 'Swissquote BBO (XAU/USD)',
+    bboSpreadUsd: Number(bestSpread.toFixed(2)),
+  };
+}
+
+async function fetchBiquoteSpot(): Promise<RawSpotEntry> {
+  const json = (await fetchJsonWithTimeout('https://biquote.io/api/XAUUSD', 1600)) as {
+    bid?: number;
+    ask?: number;
+    mid?: number;
+    spread?: number;
+    stale?: boolean;
+    quoteAgeSeconds?: number;
+  };
+  if (json?.stale === true) throw new Error('Stale Biquote quote');
+  if (typeof json?.quoteAgeSeconds === 'number' && json.quoteAgeSeconds > 300) {
+    throw new Error('Aged Biquote quote');
+  }
+  const bid = Number(json?.bid);
+  const ask = Number(json?.ask);
+  const midRaw = Number(json?.mid);
+  const price =
+    Number.isFinite(midRaw) && midRaw > 1000
+      ? midRaw
+      : Number.isFinite(bid) && Number.isFinite(ask) && bid > 1000 && ask >= bid
+        ? (bid + ask) / 2
+        : NaN;
+  if (!Number.isFinite(price) || price <= 1000) {
+    throw new Error('Invalid Biquote price');
+  }
+  const bboSpreadUsd =
+    Number.isFinite(bid) && Number.isFinite(ask) && ask >= bid
+      ? Number((ask - bid).toFixed(2))
+      : typeof json?.spread === 'number' && Number.isFinite(json.spread) && json.spread >= 0
+        ? Number(json.spread.toFixed(2))
+        : undefined;
+  return {
+    price,
+    source: 'Biquote OTC (XAUUSD)',
+    bboSpreadUsd,
+  };
+}
+
 async function fetchGoldSpotPrice(): Promise<SpotQuoteResult | null> {
-  const checks: Array<Promise<{ price: number; source: string }>> = [
+  const checks: Array<Promise<RawSpotEntry>> = [
+    fetchSwissquoteSpot(),
+    fetchBiquoteSpot(),
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://api.gold-api.com/price/XAU', 1300)) as { price?: number };
+      const json = (await fetchJsonWithTimeout('https://api.gold-api.com/price/XAU', 1400)) as { price?: number };
       if (typeof json?.price === 'number' && Number.isFinite(json.price) && json.price > 1000) {
         return { price: json.price, source: 'Gold-API Spot (XAU)' };
       }
       throw new Error('Invalid Gold-API price');
     })(),
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://api.metalcharts.org/v1/gold', 1300)) as {
+      const json = (await fetchJsonWithTimeout('https://api.metalcharts.org/v1/gold', 1400)) as {
         price?: number;
         stale?: boolean;
       };
@@ -479,7 +564,7 @@ async function fetchGoldSpotPrice(): Promise<SpotQuoteResult | null> {
       throw new Error('Invalid MetalCharts price');
     })(),
     (async () => {
-      const json = (await fetchJsonWithTimeout('https://xaus.com/api/v1/spot', 1300)) as { spot_usd_oz?: number };
+      const json = (await fetchJsonWithTimeout('https://xaus.com/api/v1/spot', 1400)) as { spot_usd_oz?: number };
       if (typeof json?.spot_usd_oz === 'number' && Number.isFinite(json.spot_usd_oz) && json.spot_usd_oz > 1000) {
         return { price: json.spot_usd_oz, source: 'XAUS Spot (XAU)' };
       }
@@ -488,17 +573,17 @@ async function fetchGoldSpotPrice(): Promise<SpotQuoteResult | null> {
   ];
 
   const settled = await Promise.allSettled(checks);
-  const quotes: Array<{ price: number; source: string }> = [];
+  const quotes: RawSpotEntry[] = [];
   for (const r of settled) {
     if (r.status === 'fulfilled') quotes.push(r.value);
   }
   if (quotes.length === 0) return null;
   if (quotes.length === 1) {
     return {
-      price: quotes[0].price,
+      price: Number(quotes[0].price.toFixed(2)),
       source: quotes[0].source,
       consensusCount: 1,
-      spotSpreadUsd: 0,
+      spotSpreadUsd: quotes[0].bboSpreadUsd ?? 0,
     };
   }
 
@@ -511,7 +596,14 @@ async function fetchGoldSpotPrice(): Promise<SpotQuoteResult | null> {
     pool.length % 2 === 1
       ? pool[midIdx].price
       : (pool[midIdx - 1].price + pool[midIdx].price) / 2;
-  const spotSpreadUsd = Number((pool[pool.length - 1].price - pool[0].price).toFixed(2));
+
+  const bboSpreads = pool
+    .map((q) => q.bboSpreadUsd)
+    .filter((sp): sp is number => typeof sp === 'number' && Number.isFinite(sp) && sp >= 0);
+  const spotSpreadUsd =
+    bboSpreads.length > 0
+      ? Number(Math.min(...bboSpreads).toFixed(2))
+      : Number((pool[pool.length - 1].price - pool[0].price).toFixed(2));
 
   return {
     price: Number(medianPrice.toFixed(2)),
@@ -581,6 +673,162 @@ async function fetchYahooFutures(
     throw new Error(`Insufficient ${yahooTicker} candles`);
   }
   return { candles: clean.slice(-limit), source: `COMEX Futures (${yahooTicker})` };
+}
+
+function aggregateWeeklyMondayUtc(daily: RawCandle[]): RawCandle[] {
+  const buckets = new Map<number, RawCandle>();
+  for (const c of daily) {
+    // Shift Thursday (Unix epoch day 0) to Monday 00:00 UTC buckets
+    const mondayKey = Math.floor((c.time + 3 * 86400) / 604800) * 604800 - 3 * 86400;
+    const existing = buckets.get(mondayKey);
+    if (!existing) {
+      buckets.set(mondayKey, {
+        time: mondayKey,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: c.volume,
+      });
+    } else {
+      existing.high = Math.max(existing.high, c.high);
+      existing.low = Math.min(existing.low, c.low);
+      existing.close = c.close;
+      existing.volume += c.volume;
+    }
+  }
+  return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
+}
+
+async function fetchBiquoteSpotCandles(
+  interval: IntervalKey,
+  limit: number,
+): Promise<{ candles: RawCandle[]; source: string }> {
+  const queryInterval = interval === '1w' ? '1d' : interval;
+  const reqLimit = interval === '1w' ? 1000 : Math.min(1500, Math.max(200, limit));
+  const url = `https://biquote.io/api/XAUUSD/ohlc?interval=${encodeURIComponent(queryInterval)}&limit=${reqLimit}`;
+  const json = (await fetchJsonWithTimeout(url, 4200)) as {
+    bars?: Array<{
+      openTime?: string;
+      open?: number;
+      high?: number;
+      low?: number;
+      close?: number;
+      volume?: number;
+      tickVolume?: number;
+    }>;
+  };
+  if (!Array.isArray(json?.bars) || json.bars.length < 20) {
+    throw new Error('Biquote XAUUSD OHLC empty');
+  }
+
+  const parsed: RawCandle[] = [];
+  for (const b of json.bars) {
+    const ms = b?.openTime ? Date.parse(b.openTime) : NaN;
+    const time = Number.isFinite(ms) ? Math.floor(ms / 1000) : NaN;
+    const open = Number(Number(b?.open).toFixed(2));
+    const high = Number(Number(b?.high).toFixed(2));
+    const low = Number(Number(b?.low).toFixed(2));
+    const close = Number(Number(b?.close).toFixed(2));
+    const tv = Number(b?.tickVolume);
+    const vol = Number(b?.volume);
+    const volume =
+      Number.isFinite(tv) && tv > 0
+        ? tv
+        : Number.isFinite(vol) && vol >= 0
+          ? vol
+          : 0;
+    parsed.push({ time, open, high, low, close, volume });
+  }
+
+  let clean = sanitizeCandles(parsed);
+  if (interval === '1w') {
+    clean = aggregateWeeklyMondayUtc(clean);
+  }
+  if (clean.length < 20) {
+    throw new Error('Insufficient Biquote XAUUSD candles');
+  }
+  return { candles: clean.slice(-limit), source: 'Biquote Spot (XAUUSD)' };
+}
+
+function medianNumber(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function stitchSpotWithHistoricalTail(
+  spotCandles: RawCandle[],
+  tailCandles: RawCandle[],
+  interval: IntervalKey,
+  limit: number,
+  decimals = 2,
+): { candles: RawCandle[]; stitched: boolean } {
+  if (spotCandles.length >= limit || tailCandles.length === 0) {
+    return { candles: spotCandles.slice(-limit), stitched: false };
+  }
+
+  const stepSec = INTERVAL_SECONDS[interval];
+  const firstSpotTime = spotCandles[0].time;
+  const maxMatchDelta = Math.max(60, Math.floor(stepSec * 0.55));
+
+  const priceRatios: number[] = [];
+  const volRatios: number[] = [];
+
+  for (const s of spotCandles.slice(0, 32)) {
+    let bestTail: RawCandle | null = null;
+    let bestDist = Infinity;
+    for (const t of tailCandles) {
+      const dist = Math.abs(t.time - s.time);
+      if (dist <= maxMatchDelta && dist < bestDist) {
+        bestDist = dist;
+        bestTail = t;
+      }
+    }
+    if (bestTail && bestTail.close > 0) {
+      const pr = s.close / bestTail.close;
+      if (pr >= 0.95 && pr <= 1.05) priceRatios.push(pr);
+      if (bestTail.volume > 0 && s.volume > 0) {
+        const vr = s.volume / bestTail.volume;
+        if (vr >= 0.01 && vr <= 1000) volRatios.push(vr);
+      }
+    }
+    if (priceRatios.length >= 10) break;
+  }
+
+  let priceFactor = 1;
+  if (priceRatios.length > 0) {
+    priceFactor = medianNumber(priceRatios);
+  } else {
+    const lastSpot = spotCandles[spotCandles.length - 1];
+    const lastTail = tailCandles[tailCandles.length - 1];
+    if (lastTail && lastTail.close > 0) {
+      const r = lastSpot.close / lastTail.close;
+      if (r >= 0.95 && r <= 1.05) priceFactor = r;
+    }
+  }
+  const volFactor = volRatios.length > 0 ? medianNumber(volRatios) : 1;
+
+  const cutoffTime = firstSpotTime - Math.floor(stepSec * 0.45);
+  const scaledTail: RawCandle[] = [];
+  for (const t of tailCandles) {
+    if (t.time >= cutoffTime) continue;
+    scaledTail.push({
+      time: t.time,
+      open: Number((t.open * priceFactor).toFixed(decimals)),
+      high: Number((t.high * priceFactor).toFixed(decimals)),
+      low: Number((t.low * priceFactor).toFixed(decimals)),
+      close: Number((t.close * priceFactor).toFixed(decimals)),
+      volume: Math.max(0, Math.round(t.volume * volFactor)),
+    });
+  }
+
+  if (scaledTail.length === 0) {
+    return { candles: spotCandles.slice(-limit), stitched: false };
+  }
+
+  const merged = sanitizeCandles([...scaledTail, ...spotCandles]).slice(-limit);
+  return { candles: merged, stitched: true };
 }
 
 function calibrateCandlesToSpot(
@@ -711,8 +959,9 @@ export async function handleCandlesRequest(
       }
 
       if (!payload) {
-        const [spotResult, candleResult] = await Promise.all([
+        const [spotResult, biquoteRes, historyRes] = await Promise.all([
           fetchGoldSpotPrice(),
+          fetchBiquoteSpotCandles(intervalRaw, fetchLimit).catch(() => null),
           (async () => {
             try {
               return await fetchYahooFutures('XAUUSD', intervalRaw, fetchLimit);
@@ -720,20 +969,44 @@ export async function handleCandlesRequest(
               void err; // Fallback from Yahoo Futures to Binance PAXGUSDT klines
               return await fetchBinanceKlines('PAXGUSDT', intervalRaw, fetchLimit);
             }
-          })(),
+          })().catch(() => null),
         ]);
 
-        let finalCandles = candleResult.candles;
+        let finalCandles: RawCandle[] = [];
         let basisCalibrated = false;
-        let sourceLabel = candleResult.source;
+        let sourceLabel = 'DATA UNAVAILABLE';
 
-        if (spotResult) {
-          const calibrated = calibrateCandlesToSpot(finalCandles, spotResult.price, priceDecimals);
-          if (calibrated.applied) {
-            finalCandles = calibrated.candles;
-            basisCalibrated = true;
-            sourceLabel = `${candleResult.source} → ${spotResult.source}`;
+        if (biquoteRes && biquoteRes.candles.length >= 20) {
+          if (biquoteRes.candles.length < fetchLimit && historyRes && historyRes.candles.length >= 20) {
+            const stitched = stitchSpotWithHistoricalTail(
+              biquoteRes.candles,
+              historyRes.candles,
+              intervalRaw,
+              fetchLimit,
+              priceDecimals,
+            );
+            finalCandles = stitched.candles;
+            basisCalibrated = stitched.stitched;
+            sourceLabel = stitched.stitched
+              ? `${biquoteRes.source} + ${historyRes.source}`
+              : biquoteRes.source;
+          } else {
+            finalCandles = biquoteRes.candles.slice(-fetchLimit);
+            sourceLabel = biquoteRes.source;
           }
+        } else if (historyRes && historyRes.candles.length >= 20) {
+          finalCandles = historyRes.candles;
+          sourceLabel = historyRes.source;
+          if (spotResult) {
+            const calibrated = calibrateCandlesToSpot(finalCandles, spotResult.price, priceDecimals);
+            if (calibrated.applied) {
+              finalCandles = calibrated.candles;
+              basisCalibrated = true;
+              sourceLabel = `${historyRes.source} → ${spotResult.source}`;
+            }
+          }
+        } else {
+          throw new Error('Both Spot XAUUSD and COMEX/Binance history feeds unavailable');
         }
 
         const lastBarTime = finalCandles[finalCandles.length - 1]?.time ?? 0;
@@ -881,10 +1154,10 @@ export async function handleQuoteRequest(
         }
       }
 
-      const ttlMs = usedTwelveData ? 4_000 : 2_500;
+      const ttlMs = usedTwelveData ? 4_000 : 1_500;
       pruneCache(quoteCache, 16);
       quoteCache.set(symbolRaw, { expiresAt: Date.now() + ttlMs, data: payload });
-      return { status: 200, body: payload, cacheSeconds: usedTwelveData ? 4 : 2 };
+      return { status: 200, body: payload, cacheSeconds: usedTwelveData ? 4 : 1 };
     } catch (err) {
       const detail = err instanceof Error ? err.message : 'Live quote temporarily unavailable';
       return {
