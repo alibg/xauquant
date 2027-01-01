@@ -19,8 +19,13 @@ interface UseLiveMarketFeedOptions {
   dataset: MarketDataset | null;
 }
 
+export type LiveFeedVenue = 'deriv' | 'binance' | 'okx' | 'bybit';
+
 interface UseLiveMarketFeedResult {
   wsConnected: boolean;
+  primaryVenue: LiveFeedVenue | null;
+  connectedVenues: LiveFeedVenue[];
+  lastTickAt: number | null;
   liveTick: Candle | null;
   livePriceOverride: number | null;
   depth: MarketDepthSnapshot | null;
@@ -30,7 +35,7 @@ interface UseLiveMarketFeedResult {
   setDatasetIsFallback: (value: boolean) => void;
 }
 
-type VenueId = 'deriv' | 'binance' | 'okx' | 'bybit';
+type VenueId = LiveFeedVenue;
 
 const DERIV_APP_ID = (() => {
   const raw = String((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_DERIV_APP_ID ?? '').trim();
@@ -273,10 +278,16 @@ export function useLiveMarketFeed({
   dataset,
 }: UseLiveMarketFeedOptions): UseLiveMarketFeedResult {
   const [wsLive, setWsLive] = useState(false);
+  const [connectedVenues, setConnectedVenues] = useState<LiveFeedVenue[]>([]);
+  const [primaryVenue, setPrimaryVenue] = useState<LiveFeedVenue | null>(null);
+  const [lastTickAt, setLastTickAt] = useState<number | null>(null);
   const [liveTick, setLiveTick] = useState<Candle | null>(null);
   const [livePriceOverride, setLivePriceOverride] = useState<number | null>(null);
   const [depth, setDepth] = useState<MarketDepthSnapshot | null>(null);
   const [tape, setTape] = useState<MarketTapeSnapshot | null>(null);
+  const primaryVenueRef = useRef<LiveFeedVenue | null>(null);
+  const lastTickAtRef = useRef<number | null>(null);
+  const lastTickUiSyncRef = useRef<number>(0);
 
   const lastCandleRef = useRef<{ symbol: MarketSymbol; interval: Timeframe; candle: Candle } | null>(null);
   const liveBarRef = useRef<Candle | null>(null);
@@ -406,6 +417,11 @@ export function useLiveMarketFeed({
           if (bar) {
             setLiveTick(bar);
           }
+          const nowSync = Date.now();
+          if (lastTickAtRef.current !== null && nowSync - lastTickUiSyncRef.current >= 1_000) {
+            lastTickUiSyncRef.current = nowSync;
+            setLastTickAt(lastTickAtRef.current);
+          }
         }, 260);
       }
     }, 16);
@@ -449,7 +465,13 @@ export function useLiveMarketFeed({
     };
 
     const syncWsStatus = () => {
-      if (active) setWsLive(activeSockets.size > 0);
+      if (!active) return;
+      setWsLive(activeSockets.size > 0);
+      setConnectedVenues(Array.from(activeSockets));
+      if (activeSockets.size === 0) {
+        primaryVenueRef.current = null;
+        setPrimaryVenue(null);
+      }
     };
 
     const venueLastTickAt: Record<VenueId, number> = {
@@ -486,6 +508,11 @@ export function useLiveMarketFeed({
             : 'bybit';
       const calibrated = venue === 'deriv' ? rawPrice : rawPrice + venueBasisRef.current[venue];
       if (venue === primaryVenue) {
+        lastTickAtRef.current = nowMs;
+        if (primaryVenueRef.current !== primaryVenue) {
+          primaryVenueRef.current = primaryVenue;
+          setPrimaryVenue(primaryVenue);
+        }
         commitPriceTick(calibrated, addVol);
       } else if (addVol > 0) {
         // Still accumulate real trade volume from secondary venues without jumping the spot readout
@@ -1032,6 +1059,9 @@ export function useLiveMarketFeed({
   return useMemo(
     () => ({
       wsConnected: Boolean(wsLive || depth?.isLive || tape?.isLive),
+      primaryVenue,
+      connectedVenues,
+      lastTickAt,
       liveTick,
       livePriceOverride,
       depth,
@@ -1040,6 +1070,18 @@ export function useLiveMarketFeed({
       resetLiveTick,
       setDatasetIsFallback,
     }),
-    [wsLive, depth, tape, liveTick, livePriceOverride, subscribeLiveTick, resetLiveTick, setDatasetIsFallback],
+    [
+      wsLive,
+      primaryVenue,
+      connectedVenues,
+      lastTickAt,
+      depth,
+      tape,
+      liveTick,
+      livePriceOverride,
+      subscribeLiveTick,
+      resetLiveTick,
+      setDatasetIsFallback,
+    ],
   );
 }

@@ -179,6 +179,10 @@ export default function App() {
   const autoSyncInFlightRef = useRef<boolean>(false);
 
   const {
+    wsConnected,
+    primaryVenue,
+    connectedVenues,
+    lastTickAt,
     liveTick,
     livePriceOverride,
     depth,
@@ -199,7 +203,7 @@ export default function App() {
   const t = TRANSLATIONS[lang];
   const currentSettings = settingsBySymbol[symbol];
   const newsShieldEnabled = currentSettings.newsShieldEnabled !== false;
-  const { lockout: newsLockout } = useEconomicCalendar(newsShieldEnabled);
+  const { lockout: newsLockout, available: calendarAvailable } = useEconomicCalendar(newsShieldEnabled);
   const macroIntel = useMacroIntel(true);
   const brokerOffset =
     typeof currentSettings.brokerPriceOffset === 'number' && Number.isFinite(currentSettings.brokerPriceOffset)
@@ -1667,6 +1671,22 @@ export default function App() {
       ifcaPersonalStats={ifcaPersonalStats}
       unifiedBrain={unifiedBrain}
       macro={macroIntel}
+      connectionInfo={{
+        wsConnected,
+        primaryVenue,
+        connectedVenues,
+        lastTickAt,
+        datasetSource: dataset?.source ?? null,
+        basisCalibrated: Boolean(dataset?.basisCalibrated),
+        isLive: Boolean(dataset?.isLive),
+        isFallback: Boolean(dataset?.isFallback),
+        candleCount: dataset?.candles.length ?? 0,
+        brokerOffset,
+        newsShieldEnabled,
+        calendarAvailable,
+        macro: macroIntel,
+        dataQuality,
+      }}
       isOverlayMode={isOverlayMode}
       requestedDeskTab={requestedDeskTab}
       t={t}

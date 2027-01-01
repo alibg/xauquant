@@ -60,6 +60,7 @@ import {
   SwitchKnob,
 } from './desk/DeskPrimitives';
 import { MacroIntelCard } from './desk/MacroIntelCard';
+import { FeedConnectionCard, type FeedConnectionInfo } from './desk/FeedConnectionCard';
 
 export type DeskTab = 'overview' | 'intel' | 'journal' | 'perf' | 'layers';
 
@@ -100,6 +101,7 @@ interface IntelligenceDeskProps {
   ifcaPersonalStats?: { scars: number; wins: number } | null;
   unifiedBrain?: UnifiedBrainSummary | null;
   macro?: MacroPayload | null;
+  connectionInfo?: FeedConnectionInfo | null;
   isOverlayMode?: boolean;
   requestedDeskTab?: { tab: DeskTab; nonce: number } | null;
   t: Translations;
@@ -143,6 +145,7 @@ export function IntelligenceDesk({
   ifcaPersonalStats = null,
   unifiedBrain = null,
   macro = null,
+  connectionInfo = null,
   isOverlayMode = false,
   requestedDeskTab = null,
   t,
@@ -1139,6 +1142,14 @@ export function IntelligenceDesk({
               </section>
 
               <MacroIntelCard macro={macro} lang={lang} />
+              {connectionInfo && (
+                <FeedConnectionCard
+                  info={connectionInfo}
+                  loading={loading}
+                  onRefresh={onRefresh}
+                  lang={lang}
+                />
+              )}
             </div>
           )}
 
