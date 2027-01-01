@@ -147,3 +147,24 @@ export async function upsertArchivedSeries(params: {
     }
   });
 }
+
+export async function listArchivedSeriesSummary(
+  symbol: MarketSymbol,
+  timeframes: Timeframe[],
+  deepThreshold = 3600,
+): Promise<Array<{ interval: Timeframe; barCount: number; updatedAt: string | null; source: string | null; isDeep: boolean }>> {
+  const results = await Promise.all(
+    timeframes.map(async (interval) => {
+      const rec = await readArchivedSeries(symbol, interval);
+      const barCount = rec?.candles.length ?? 0;
+      return {
+        interval,
+        barCount,
+        updatedAt: rec?.updatedAt ?? null,
+        source: rec?.source ?? null,
+        isDeep: barCount >= deepThreshold,
+      };
+    }),
+  );
+  return results;
+}

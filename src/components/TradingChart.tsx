@@ -2907,6 +2907,9 @@ export const TradingChart = memo(function TradingChart({
       }
     }
 
+    const prevLen = lastDataCandlesRef.current?.length ?? 0;
+    const prevFirstTime = lastDataCandlesRef.current?.[0]?.time ?? null;
+
     lastDataCandlesRef.current = snapshot.candles;
     lastDataCvdRef.current = overlays.cvd;
     lastDataEmaRef.current = overlays.ema;
@@ -2920,6 +2923,20 @@ export const TradingChart = memo(function TradingChart({
         chart.timeScale().setVisibleLogicalRange({ from: len - 115, to: len + 8 });
       } else {
         chart.timeScale().fitContent();
+      }
+    } else if (
+      prevLen > 0 &&
+      snapshot.candles.length - prevLen > 15 &&
+      prevFirstTime !== null &&
+      snapshot.candles[0].time < prevFirstTime
+    ) {
+      const delta = snapshot.candles.length - prevLen;
+      const currentRange = chart.timeScale().getVisibleLogicalRange();
+      if (currentRange) {
+        chart.timeScale().setVisibleLogicalRange({
+          from: currentRange.from + delta,
+          to: currentRange.to + delta,
+        });
       }
     }
 

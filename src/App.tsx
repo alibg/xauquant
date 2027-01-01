@@ -43,7 +43,15 @@ import {
 } from './quant/mtf';
 import { resolveSignalOutcome } from './quant/tradeMap';
 import { evaluateUnifiedBrain } from './quant/unifiedBrain';
-import { readArchivedSeries, upsertArchivedSeries } from './services/historicalArchive';
+import {
+  CORE_TRAINING_TIMEFRAMES,
+  DEEP_LOOKBACK_BARS,
+  DEEP_READY_THRESHOLD,
+  FAST_LOOKBACK_BARS,
+  formatTrainingSpan,
+  type ArchivedTimeframeSummary,
+} from './quant/trainingStatus';
+import { listArchivedSeriesSummary, readArchivedSeries, upsertArchivedSeries } from './services/historicalArchive';
 import type {
   ActiveTab,
   BacktestTrade,
@@ -123,7 +131,19 @@ export default function App() {
     ),
   );
   const [overlays, setOverlays] = useState<ChartOverlays>(DEFAULT_OVERLAYS);
-  const [lookbackBars, setLookbackBars] = useState<number>(800);
+  const lookbackBars = FAST_LOOKBACK_BARS;
+  const [autoDeepTrain, setAutoDeepTrain] = useState<boolean>(() =>
+    readJsonStorage<boolean>(STORAGE_KEYS.autoDeepTrain, true) !== false,
+  );
+  const [deepTrainStatus, setDeepTrainStatus] = useState<'idle' | 'training' | 'batch' | 'ready' | 'partial' | 'error'>('idle');
+  const [deepLastTrainedAt, setDeepLastTrainedAt] = useState<string | null>(null);
+  const [deepBatchProgress, setDeepBatchProgress] = useState<{
+    done: number;
+    total: number;
+    currentTf: Timeframe | null;
+  } | null>(null);
+  const [deepLastError, setDeepLastError] = useState<string | null>(null);
+  const [archiveSummaries, setArchiveSummaries] = useState<ArchivedTimeframeSummary[]>([]);
 
   const [mtfContext, setMtfContext] = useState<MTFContext | null>(null);
   const [htfCandles, setHtfCandles] = useState<Partial<Record<Timeframe, Candle[]>>>({});
@@ -177,6 +197,11 @@ export default function App() {
   const knownLocksRef = useRef<Set<string>>(new Set());
   const attemptedAutoIdsRef = useRef<Set<string>>(new Set());
   const autoSyncInFlightRef = useRef<boolean>(false);
+  const deepAttemptedAtRef = useRef<Map<string, number>>(new Map());
+  const deepAbortRef = useRef<AbortController | null>(null);
+  const deepBusyRef = useRef<boolean>(false);
+  const activeIntervalRef = useRef<Timeframe>(interval);
+  activeIntervalRef.current = interval;
 
   const {
     wsConnected,
@@ -399,6 +424,26 @@ export default function App() {
   useEffect(() => {
     writeJsonStorage(STORAGE_KEYS.settings, settingsBySymbol);
   }, [settingsBySymbol]);
+
+  useEffect(() => {
+    writeJsonStorage(STORAGE_KEYS.autoDeepTrain, autoDeepTrain);
+  }, [autoDeepTrain]);
+
+  const refreshArchiveSummaries = useCallback(async () => {
+    try {
+      const rows = await listArchivedSeriesSummary(symbol, CORE_TRAINING_TIMEFRAMES, DEEP_READY_THRESHOLD);
+      setArchiveSummaries(rows);
+    } catch (err) {
+      recordNonFatal('app:archiveSummary', err);
+    }
+  }, [symbol]);
+
+  useEffect(() => {
+    void refreshArchiveSummaries();
+    return () => {
+      deepAbortRef.current?.abort();
+    };
+  }, [refreshArchiveSummaries]);
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -628,6 +673,21 @@ export default function App() {
 
         livePrimaryArrived = true;
         if (!data.isFallback && data.candles.length >= 20) {
+          // Merge with IndexedDB archive so periodic 800-bar refreshes never shrink a deep 4000-bar training series
+          const mergedRec = await upsertArchivedSeries({
+            symbol: sym,
+            interval: iv,
+            incoming: data.candles,
+            source: data.source,
+            fetchedAt: data.fetchedAt,
+          });
+          if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
+          if (mergedRec && mergedRec.candles.length > data.candles.length) {
+            data = {
+              ...data,
+              candles: mergedRec.candles,
+            };
+          }
           clientMarketCacheRef.current.set(primaryKey, { dataset: data, cachedAt: Date.now() });
           if (clientMarketCacheRef.current.size > 24) {
             const oldest = clientMarketCacheRef.current.keys().next().value;
@@ -636,13 +696,7 @@ export default function App() {
           if (data.candles.length >= 120) {
             clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: data.candles, cachedAt: Date.now() });
           }
-          void upsertArchivedSeries({
-            symbol: sym,
-            interval: iv,
-            incoming: data.candles,
-            source: data.source,
-            fetchedAt: data.fetchedAt,
-          });
+          void refreshArchiveSummaries();
         }
 
         setDatasetIsFallback(Boolean(data.isFallback));
@@ -731,6 +785,184 @@ export default function App() {
       fetchAbortRef.current?.abort();
     };
   }, [symbol, interval, lookbackBars, fetchMarketData]);
+
+  const fetchAndArchiveDeepSeries = useCallback(
+    async (sym: MarketSymbol, iv: Timeframe, signal: AbortSignal) => {
+      let deepData: MarketDataset | null = null;
+      try {
+        const res = await fetch(
+          `/api/market/candles?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(iv)}&limit=${DEEP_LOOKBACK_BARS}`,
+          { signal },
+        );
+        const ct = res.headers.get('content-type') ?? '';
+        if (res.ok && ct.includes('application/json')) {
+          const json = (await res.json()) as MarketDataset;
+          if (!json.isFallback && json.candles?.length >= 20) {
+            deepData = json;
+          }
+        }
+      } catch (err) {
+        if (signal.aborted) return null;
+        recordNonFatal(`app:deepTrainProxy:${iv}`, err);
+      }
+
+      if (!deepData && !signal.aborted) {
+        deepData = await fetchBrowserLiveDataset(sym, iv, DEEP_LOOKBACK_BARS, signal);
+      }
+      if (!deepData || signal.aborted || deepData.candles.length < 20) return null;
+
+      const mergedRec = await upsertArchivedSeries({
+        symbol: sym,
+        interval: iv,
+        incoming: deepData.candles,
+        source: deepData.source,
+        fetchedAt: deepData.fetchedAt,
+      });
+      if (!mergedRec || signal.aborted) return null;
+
+      const enriched: MarketDataset = {
+        ...deepData,
+        candles: mergedRec.candles,
+      };
+      clientMarketCacheRef.current.set(`${sym}:${iv}:${FAST_LOOKBACK_BARS}`, {
+        dataset: enriched,
+        cachedAt: Date.now(),
+      });
+      if (enriched.candles.length >= 120) {
+        clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: enriched.candles, cachedAt: Date.now() });
+      }
+      return { enriched, barCount: mergedRec.candles.length, fetchedAt: mergedRec.updatedAt };
+    },
+    [],
+  );
+
+  const runDeepTrainForInterval = useCallback(
+    async (iv: Timeframe, force = false) => {
+      if (deepBusyRef.current) return;
+      const attemptKey = `${symbol}:${iv}`;
+      const lastAttempt = deepAttemptedAtRef.current.get(attemptKey) ?? 0;
+      if (!force && Date.now() - lastAttempt < 10 * 60_000) return;
+
+      deepAttemptedAtRef.current.set(attemptKey, Date.now());
+      deepBusyRef.current = true;
+      deepAbortRef.current?.abort();
+      const controller = new AbortController();
+      deepAbortRef.current = controller;
+
+      setDeepTrainStatus('training');
+      setDeepLastError(null);
+      try {
+        const result = await fetchAndArchiveDeepSeries(symbol, iv, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!result) {
+          setDeepTrainStatus('error');
+          setDeepLastError(
+            lang === 'ar'
+              ? 'تعذّر جلب تاريخ أعمق الآن — سيُحافَظ على الأرشيف الحالي ويعاد المحاولة لاحقاً.'
+              : 'Could not fetch deeper history right now — existing archive preserved.',
+          );
+          return;
+        }
+        if (activeIntervalRef.current === iv) {
+          setDataset((prev) => {
+            if (!prev || prev.symbol !== symbol || prev.interval !== iv) return prev;
+            if (result.enriched.candles.length < prev.candles.length && !prev.isFallback) return prev;
+            return {
+              ...prev,
+              ...result.enriched,
+              isFallback: false,
+            };
+          });
+          setDatasetIsFallback(false);
+        }
+        setDeepLastTrainedAt(result.fetchedAt);
+        setDeepTrainStatus(result.barCount >= DEEP_READY_THRESHOLD ? 'ready' : 'partial');
+        await refreshArchiveSummaries();
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          recordNonFatal(`app:deepTrain:${iv}`, err);
+          setDeepTrainStatus('error');
+        }
+      } finally {
+        deepBusyRef.current = false;
+      }
+    },
+    [symbol, lang, fetchAndArchiveDeepSeries, refreshArchiveSummaries, setDatasetIsFallback],
+  );
+
+  const handleTriggerDeepTrainAll = useCallback(async () => {
+    if (deepBusyRef.current) return;
+    deepBusyRef.current = true;
+    deepAbortRef.current?.abort();
+    const controller = new AbortController();
+    deepAbortRef.current = controller;
+
+    setDeepLastError(null);
+    setDeepTrainStatus('batch');
+    const total = CORE_TRAINING_TIMEFRAMES.length;
+    let succeeded = 0;
+    try {
+      for (let i = 0; i < total; i += 1) {
+        if (controller.signal.aborted) break;
+        const tf = CORE_TRAINING_TIMEFRAMES[i];
+        setDeepBatchProgress({ done: i, total, currentTf: tf });
+        deepAttemptedAtRef.current.set(`${symbol}:${tf}`, Date.now());
+        if (i > 0) {
+          await new Promise((r) => window.setTimeout(r, 450));
+          if (controller.signal.aborted) break;
+        }
+        const result = await fetchAndArchiveDeepSeries(symbol, tf, controller.signal);
+        if (result && !controller.signal.aborted) {
+          succeeded += 1;
+          setDeepLastTrainedAt(result.fetchedAt);
+          if (activeIntervalRef.current === tf) {
+            setDataset((prev) => {
+              if (!prev || prev.symbol !== symbol || prev.interval !== tf) return prev;
+              if (result.enriched.candles.length < prev.candles.length && !prev.isFallback) return prev;
+              return { ...prev, ...result.enriched, isFallback: false };
+            });
+            setDatasetIsFallback(false);
+          }
+          await refreshArchiveSummaries();
+        }
+        setDeepBatchProgress({ done: i + 1, total, currentTf: tf });
+      }
+      if (!controller.signal.aborted) {
+        if (succeeded === 0) {
+          setDeepTrainStatus('error');
+          setDeepLastError(
+            lang === 'ar'
+              ? 'تعذّر مزامنة الأرشيف الآن — تحقّق من الاتصال وأعد المحاولة.'
+              : 'Archive sync failed — check connectivity and retry.',
+          );
+        } else {
+          setDeepTrainStatus(succeeded === total ? 'ready' : 'partial');
+        }
+      }
+    } finally {
+      setDeepBatchProgress(null);
+      deepBusyRef.current = false;
+    }
+  }, [symbol, lang, fetchAndArchiveDeepSeries, refreshArchiveSummaries, setDatasetIsFallback]);
+
+  useEffect(() => {
+    setDeepLastError(null);
+    setDeepTrainStatus((prev) => (prev === 'batch' || prev === 'training' ? prev : 'idle'));
+  }, [interval]);
+
+  // Automatic silent deep training after fast 800-bar initial paint
+  useEffect(() => {
+    if (!autoDeepTrain || !dataset || dataset.isFallback) return;
+    if (dataset.symbol !== symbol || dataset.interval !== interval) return;
+    if (dataset.candles.length >= DEEP_READY_THRESHOLD) {
+      if (deepTrainStatus === 'idle') setDeepTrainStatus('ready');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runDeepTrainForInterval(interval, false);
+    }, 1_400);
+    return () => window.clearTimeout(timer);
+  }, [autoDeepTrain, dataset, symbol, interval, deepTrainStatus, runDeepTrainForInterval]);
 
   // Only closed WIN/LOSS/realizedR entries affect Bayesian/IFCA learning seeds; ignore PLANNED/OPEN mutations
   const closedJournalSigRef = useRef<string>('');
@@ -1687,6 +1919,30 @@ export default function App() {
         macro: macroIntel,
         dataQuality,
       }}
+      trainingInfo={(() => {
+        const span = formatTrainingSpan(dataset?.candles ?? []);
+        const currentSummary = archiveSummaries.find((s) => s.interval === interval);
+        return {
+          interval,
+          autoEnabled: autoDeepTrain,
+          onToggleAuto: () => setAutoDeepTrain((v) => !v),
+          status: deepTrainStatus,
+          activeBars: dataset?.candles.length ?? 0,
+          archivedBars: currentSummary?.barCount ?? dataset?.candles.length ?? 0,
+          resolvedTrades: snapshot?.bayesianState.totalResolved ?? 0,
+          priorWinRatePct: snapshot?.bayesianState.priorWinRate ?? 0,
+          personalClosed: (ifcaPersonalStats?.wins ?? 0) + (ifcaPersonalStats?.scars ?? 0),
+          spanStartDate: span.startDate,
+          spanEndDate: span.endDate,
+          spanDays: span.days,
+          lastTrainedAt: deepLastTrainedAt ?? currentSummary?.updatedAt ?? null,
+          batchProgress: deepBatchProgress,
+          lastError: deepLastError,
+          summaries: archiveSummaries,
+          onTrainCurrent: () => void runDeepTrainForInterval(interval, true),
+          onTrainAll: () => void handleTriggerDeepTrainAll(),
+        };
+      })()}
       isOverlayMode={isOverlayMode}
       requestedDeskTab={requestedDeskTab}
       t={t}

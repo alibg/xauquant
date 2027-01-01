@@ -61,6 +61,7 @@ import {
 } from './desk/DeskPrimitives';
 import { MacroIntelCard } from './desk/MacroIntelCard';
 import { FeedConnectionCard, type FeedConnectionInfo } from './desk/FeedConnectionCard';
+import { DeepTrainingCard, type DeepTrainingInfo } from './desk/DeepTrainingCard';
 
 export type DeskTab = 'overview' | 'intel' | 'journal' | 'perf' | 'layers';
 
@@ -102,6 +103,7 @@ interface IntelligenceDeskProps {
   unifiedBrain?: UnifiedBrainSummary | null;
   macro?: MacroPayload | null;
   connectionInfo?: FeedConnectionInfo | null;
+  trainingInfo?: DeepTrainingInfo | null;
   isOverlayMode?: boolean;
   requestedDeskTab?: { tab: DeskTab; nonce: number } | null;
   t: Translations;
@@ -146,6 +148,7 @@ export function IntelligenceDesk({
   unifiedBrain = null,
   macro = null,
   connectionInfo = null,
+  trainingInfo = null,
   isOverlayMode = false,
   requestedDeskTab = null,
   t,
@@ -1150,6 +1153,7 @@ export function IntelligenceDesk({
                   lang={lang}
                 />
               )}
+              {trainingInfo && <DeepTrainingCard info={trainingInfo} lang={lang} />}
             </div>
           )}
 

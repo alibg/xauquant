@@ -16,6 +16,12 @@ import {
   isGoldSpotWeekendClosed,
 } from './src/components/chart/countdownBadge.ts';
 import { hydrateSettingsMap } from './src/lib/storage.ts';
+import {
+  DEEP_LOOKBACK_BARS,
+  evaluateTrainingMaturity,
+  formatTrainingSpan,
+} from './src/quant/trainingStatus.ts';
+import { mergeArchiveCandles } from './src/services/historicalArchive.ts';
 
 let passed = 0;
 function check(name: string, fn: () => void): void {
@@ -200,6 +206,76 @@ check('7. Yahoo macro series parser and inverse gold bias score behave accuratel
     us10y: { symbol: 'US10Y', label: 'US10Y', value: 4.6, change1dPct: 2.0, change5dPct: 4.0, trend: 'UP' },
   });
   assert.ok(headwind.macroScore < -30, `Expected bearish gold headwind, got ${headwind.macroScore}`);
+});
+
+check('8. Deep training maturity tiers, span formatting, and non-shrinking archive merge', () => {
+  const seed = evaluateTrainingMaturity({
+    activeBars: 300,
+    archivedBars: 300,
+    resolvedTrades: 4,
+    personalClosed: 0,
+    interval: '15m',
+  });
+  assert.equal(seed.tier, 'SEED');
+
+  const building = evaluateTrainingMaturity({
+    activeBars: 800,
+    archivedBars: 800,
+    resolvedTrades: 18,
+    personalClosed: 2,
+    interval: '15m',
+  });
+  assert.equal(building.tier, 'BUILDING');
+
+  const maturing = evaluateTrainingMaturity({
+    activeBars: 800,
+    archivedBars: 2600,
+    resolvedTrades: 52,
+    personalClosed: 4,
+    interval: '15m',
+  });
+  assert.equal(maturing.tier, 'MATURING');
+  assert.equal(maturing.barProgressPct, Math.round((2600 / DEEP_LOOKBACK_BARS) * 100));
+
+  const deep = evaluateTrainingMaturity({
+    activeBars: 3900,
+    archivedBars: 4000,
+    resolvedTrades: 112,
+    personalClosed: 8,
+    interval: '15m',
+  });
+  assert.equal(deep.tier, 'DEEP');
+  assert.equal(deep.barProgressPct, 100);
+
+  // Higher timeframe uses adjusted trade maturity threshold (45)
+  const h4Deep = evaluateTrainingMaturity({
+    activeBars: 3800,
+    archivedBars: 3800,
+    resolvedTrades: 48,
+    personalClosed: 3,
+    interval: '4h',
+  });
+  assert.equal(h4Deep.tier, 'DEEP');
+
+  const makeBar = (t: number, close: number) => ({
+    time: t,
+    open: close - 1,
+    high: close + 2,
+    low: close - 2,
+    close,
+    volume: 10,
+  });
+  const baseStart = 1767225600; // 2026-01-01T00:00:00Z
+  const existing = Array.from({ length: 1200 }, (_, i) => makeBar(baseStart + i * 900, 2600 + i * 0.1));
+  const incomingFresh = Array.from({ length: 50 }, (_, i) => makeBar(baseStart + (1190 + i) * 900, 2720 + i * 0.2));
+  const merged = mergeArchiveCandles(existing, incomingFresh, DEEP_LOOKBACK_BARS);
+  assert.equal(merged.length, 1240);
+  assert.equal(merged[0].time, baseStart);
+  assert.equal(merged[merged.length - 1].time, baseStart + 1239 * 900);
+
+  const span = formatTrainingSpan(merged);
+  assert.equal(span.startDate, '2026-01-01');
+  assert.ok(span.days >= 12);
 });
 
 console.log(`ALL ${passed} UI logic & session checks passed.`);

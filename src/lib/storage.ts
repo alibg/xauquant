@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   engineMode: 'agq_engine_mode_v1',
   autoJournal: 'agq_auto_journal_v1',
   dismissedAutoIds: 'agq_auto_dismissed_v1',
+  autoDeepTrain: 'agq_auto_deep_train_v1',
 } as const;
 
 export function readJsonStorage<T>(key: string, fallback: T): T {

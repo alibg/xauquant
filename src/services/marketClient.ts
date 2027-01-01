@@ -73,32 +73,47 @@ export async function fetchBrowserLiveDataset(
   if (symbol !== 'XAUUSD') return null;
 
   const pair = 'PAXGUSDT';
-  const reqLimit = Math.min(1000, Math.max(120, limit));
+  const target = Math.min(4000, Math.max(120, limit));
+  const maxPages = target > 1000 ? Math.min(4, Math.ceil(target / 1000)) : 1;
 
   try {
-    const res = await fetch(
-      `https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${interval}&limit=${reqLimit}`,
-      { signal },
-    );
-    if (res.ok) {
+    const collectedRows: Array<(string | number)[]> = [];
+    let endTime: number | undefined;
+
+    for (let page = 0; page < maxPages && collectedRows.length < target; page += 1) {
+      if (signal.aborted) return null;
+      const batchSize = Math.min(1000, target - collectedRows.length);
+      const endParam = endTime !== undefined ? `&endTime=${endTime}` : '';
+      const res = await fetch(
+        `https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${interval}&limit=${batchSize}${endParam}`,
+        { signal },
+      );
+      if (!res.ok) break;
       const rows = (await res.json()) as Array<(string | number)[]>;
-      if (Array.isArray(rows) && rows.length >= 20) {
-        const candles = parseKlineRows(rows);
-        if (candles.length >= 20) {
-          return {
-            symbol,
-            interval,
-            candles,
-            source: `Binance Vision Direct (${pair})`,
-            spotPrice: candles[candles.length - 1].close,
-            basisCalibrated: false,
-            isLive: true,
-            isFallback: false,
-            change24hPct: computeClient24hChange(candles, interval),
-            fetchedAt: new Date().toISOString(),
-            connectionStatus: 'CONNECTED',
-          };
-        }
+      if (!Array.isArray(rows) || rows.length === 0) break;
+
+      collectedRows.push(...rows);
+      const oldestMs = Number(rows[0][0]);
+      if (!Number.isFinite(oldestMs) || rows.length < batchSize) break;
+      endTime = oldestMs - 1;
+    }
+
+    if (collectedRows.length >= 20) {
+      const candles = parseKlineRows(collectedRows).slice(-target);
+      if (candles.length >= 20) {
+        return {
+          symbol,
+          interval,
+          candles,
+          source: `Binance Vision Direct (${pair})`,
+          spotPrice: candles[candles.length - 1].close,
+          basisCalibrated: false,
+          isLive: true,
+          isFallback: false,
+          change24hPct: computeClient24hChange(candles, interval),
+          fetchedAt: new Date().toISOString(),
+          connectionStatus: 'CONNECTED',
+        };
       }
     }
   } catch (err) {
