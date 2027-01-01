@@ -131,7 +131,8 @@ export function AutoBacktestCard({ state, lang }: AutoBacktestCardProps) {
               {isAr ? 'فحص الدقيقة التلقائي' : 'Auto 1m Audit'}
             </div>
             <div className="mt-0.5 font-mono text-[10px] text-[var(--agq-muted)] tabular-nums" dir="ltr">
-              {state.subBarCount.toLocaleString()} bars · {state.subBarSource ?? '—'}
+              {state.subBarCount.toLocaleString()} bars
+              {state.subBarSpan.days > 0 ? ` (${state.subBarSpan.days}d)` : ''} · {state.subBarSource ?? '—'}
             </div>
           </div>
           <button
@@ -211,9 +212,13 @@ export function AutoBacktestCard({ state, lang }: AutoBacktestCardProps) {
           )}
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--agq-muted)]">
-          <span>{isAr ? 'اختياري لتدقيق السبريد الحقيقي' : 'Optional real-spread audit'}</span>
-          <span dir="ltr" className="font-mono font-semibold">
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[var(--agq-muted)]">
+          <span>
+            {isAr
+              ? 'استيراد محلي (Dukascopy يحظر السحب السحابي التلقائي)'
+              : 'Local file (Dukascopy blocks cloud auto-fetch)'}
+          </span>
+          <span dir="ltr" className="shrink-0 font-mono font-semibold">
             Dukascopy · CSV / JSON
           </span>
         </div>

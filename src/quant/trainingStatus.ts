@@ -1,8 +1,8 @@
 import type { Candle, Timeframe } from './types';
 
-export const FAST_LOOKBACK_BARS = 800;
-export const DEEP_LOOKBACK_BARS = 4000;
-export const DEEP_READY_THRESHOLD = 3600;
+export const FAST_LOOKBACK_BARS = 1200;
+export const DEEP_LOOKBACK_BARS = 10000;
+export const DEEP_READY_THRESHOLD = 9000;
 export const CORE_TRAINING_TIMEFRAMES: Timeframe[] = ['5m', '15m', '1h', '4h', '1d'];
 export const TARGET_RESOLVED_TRADES = 100;
 
@@ -63,7 +63,7 @@ export function evaluateTrainingMaturity(params: {
     Math.min(100, Math.round((params.resolvedTrades / TARGET_RESOLVED_TRADES) * 100)),
   );
 
-  // Higher timeframes naturally emit fewer trades per 4000 bars than intraday frames
+  // Higher timeframes naturally emit fewer trades per 10000 bars than intraday frames
   const highTf = params.interval === '4h' || params.interval === '1d' || params.interval === '1w';
   const targetTrades = highTf ? 45 : TARGET_RESOLVED_TRADES;
 

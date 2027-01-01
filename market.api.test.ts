@@ -5,6 +5,7 @@ import {
   handleDepthRequest,
   handleQuoteRequest,
   handleTradesRequest,
+  MAX_CANDLES_LIMIT,
 } from './shared/marketApi.ts';
 import {
   aggregateCandles,
@@ -82,10 +83,14 @@ await testAsync('Worker: static assets and missing ASSETS binding preserve secur
 });
 
 await testAsync('Market API: rejects invalid symbols and intervals with 400', async () => {
+  assert.equal(MAX_CANDLES_LIMIT, 10_000);
   const badCandlesSym = await handleCandlesRequest('BTCUSD', '1h', '100', {});
   assert.equal(badCandlesSym.status, 400);
   const badCandlesInt = await handleCandlesRequest('XAUUSD', '99m', '100', {});
   assert.equal(badCandlesInt.status, 400);
+  const badLimit = await handleCandlesRequest('XAUUSD', '15m', 'abc', {});
+  assert.equal(badLimit.status, 400);
+  assert.ok('error' in badLimit.body && badLimit.body.error.includes('10000'));
   const badQuote = await handleQuoteRequest('EURUSD', {});
   assert.equal(badQuote.status, 400);
   const badDepth = await handleDepthRequest('INVALID', {});

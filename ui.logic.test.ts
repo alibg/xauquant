@@ -18,6 +18,7 @@ import {
 import { hydrateSettingsMap } from './src/lib/storage.ts';
 import {
   DEEP_LOOKBACK_BARS,
+  DEEP_READY_THRESHOLD,
   evaluateTrainingMaturity,
   formatTrainingSpan,
 } from './src/quant/trainingStatus.ts';
@@ -29,8 +30,11 @@ import {
 import { isCandleStillForming } from './src/quant/engineMetrics.ts';
 import {
   getFeedFamily,
+  MAX_BARS_PER_SERIES,
+  MAX_SUBBAR_1M_SERIES,
   mergeArchiveCandles,
   resolveArchiveMerge,
+  upsertArchivedSeries,
 } from './src/services/historicalArchive.ts';
 import {
   computeAutoBacktestSuite,
@@ -256,8 +260,8 @@ check('8. Deep training maturity tiers, span formatting, and non-shrinking archi
   assert.equal(maturing.barProgressPct, Math.round((2600 / DEEP_LOOKBACK_BARS) * 100));
 
   const deep = evaluateTrainingMaturity({
-    activeBars: 3900,
-    archivedBars: 4000,
+    activeBars: DEEP_READY_THRESHOLD,
+    archivedBars: DEEP_LOOKBACK_BARS,
     resolvedTrades: 112,
     personalClosed: 8,
     interval: '15m',
@@ -267,8 +271,8 @@ check('8. Deep training maturity tiers, span formatting, and non-shrinking archi
 
   // Higher timeframe uses adjusted trade maturity threshold (45)
   const h4Deep = evaluateTrainingMaturity({
-    activeBars: 3800,
-    archivedBars: 3800,
+    activeBars: DEEP_READY_THRESHOLD + 200,
+    archivedBars: DEEP_READY_THRESHOLD + 200,
     resolvedTrades: 48,
     personalClosed: 3,
     interval: '4h',
@@ -294,6 +298,15 @@ check('8. Deep training maturity tiers, span formatting, and non-shrinking archi
   const span = formatTrainingSpan(merged);
   assert.equal(span.startDate, '2026-01-01');
   assert.ok(span.days >= 12);
+
+  // Expanded archive depth retains 10k primary bars and 24k 1m intrabar sub-bars
+  assert.equal(DEEP_LOOKBACK_BARS, 10000);
+  assert.equal(MAX_BARS_PER_SERIES, 10000);
+  assert.equal(MAX_SUBBAR_1M_SERIES, 24000);
+  const big1m = Array.from({ length: 12000 }, (_, i) => makeBar(baseStart + i * 60, 2650));
+  const merged1m = mergeArchiveCandles([], big1m, MAX_SUBBAR_1M_SERIES);
+  assert.equal(merged1m.length, 12000);
+  void upsertArchivedSeries;
 });
 
 check('9. Deriv candle parser validates OHLC, keeps honest zero volume, and aggregates weekly bars', () => {

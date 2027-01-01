@@ -5,7 +5,8 @@ import type { Candle, MarketSymbol, Timeframe } from '../quant/types';
 export const ARCHIVE_VERSION = '2.7.0';
 const DB_NAME = 'agq_historical_archive_v27';
 const STORE_NAME = 'candles_series';
-const MAX_BARS_PER_SERIES = 4000;
+export const MAX_BARS_PER_SERIES = 10000;
+export const MAX_SUBBAR_1M_SERIES = 24000;
 
 export interface ArchiveSeriesRecord {
   key: string;
@@ -182,12 +183,13 @@ export async function upsertArchivedSeries(params: {
 
   const key = makeKey(symbol, interval);
   const prev = await readArchivedSeries(symbol, interval);
+  const maxBarsForInterval = interval === '1m' ? MAX_SUBBAR_1M_SERIES : MAX_BARS_PER_SERIES;
   const decision = resolveArchiveMerge({
     existingCandles: prev?.candles ?? [],
     existingSource: prev?.source ?? null,
     incomingCandles: incoming,
     incomingSource: source,
-    maxBars: MAX_BARS_PER_SERIES,
+    maxBars: maxBarsForInterval,
   });
 
   if (decision.action === 'SKIP') {
@@ -245,7 +247,7 @@ export async function upsertArchivedSeries(params: {
 export async function listArchivedSeriesSummary(
   symbol: MarketSymbol,
   timeframes: Timeframe[],
-  deepThreshold = 3600,
+  deepThreshold = 9000,
 ): Promise<Array<{ interval: Timeframe; barCount: number; updatedAt: string | null; source: string | null; isDeep: boolean }>> {
   const results = await Promise.all(
     timeframes.map(async (interval) => {

@@ -66,7 +66,7 @@ export interface AutoBacktestSuiteReport {
   decayPct: number | null;
 }
 
-const MAX_IMPORT_TICKS = 250_000;
+const MAX_IMPORT_TICKS = 500_000;
 
 const TF_SECONDS: Record<Timeframe, number> = {
   '1m': 60,

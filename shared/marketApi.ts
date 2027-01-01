@@ -75,15 +75,17 @@ function pruneCache<T>(cache: Map<string, CacheEntry<T>>, maxEntries = 60): void
   }
 }
 
+export const MAX_CANDLES_LIMIT = 10_000;
+
 const YAHOO_CONFIG: Record<IntervalKey, { interval: string; range: string; aggregate4h?: boolean }> = {
   '1m': { interval: '1m', range: '7d' },
-  '5m': { interval: '5m', range: '1mo' },
+  '5m': { interval: '5m', range: '60d' },
   '15m': { interval: '15m', range: '60d' },
   '30m': { interval: '30m', range: '60d' },
-  '1h': { interval: '60m', range: '6mo' },
-  '4h': { interval: '60m', range: '1y', aggregate4h: true },
-  '1d': { interval: '1d', range: '5y' },
-  '1w': { interval: '1wk', range: '10y' },
+  '1h': { interval: '60m', range: '2y' },
+  '4h': { interval: '60m', range: '2y', aggregate4h: true },
+  '1d': { interval: '1d', range: '20y' },
+  '1w': { interval: '1wk', range: '20y' },
 };
 
 const TWELVEDATA_INTERVAL: Record<IntervalKey, string> = {
@@ -119,7 +121,7 @@ async function fetchTwelveDataCandles(
 ): Promise<{ candles: RawCandle[]; source: string }> {
   const tdSymbol = 'XAU/USD';
   const tdInterval = TWELVEDATA_INTERVAL[interval];
-  const outputSize = Math.min(4000, Math.max(120, limit));
+  const outputSize = Math.min(5000, Math.max(120, limit));
   const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(tdSymbol)}&interval=${encodeURIComponent(tdInterval)}&outputsize=${outputSize}&timezone=UTC`;
 
   const json = (await fetchJsonWithTimeout(url, 7000, {
@@ -226,7 +228,8 @@ async function fetchBinanceKlines(
     { base: 'https://api.binance.com/api/v3/klines', label: `Binance Spot (${pair})` },
   ];
 
-  const target = Math.min(4000, Math.max(120, limit));
+  const target = Math.min(MAX_CANDLES_LIMIT, Math.max(120, limit));
+  const maxPages = Math.min(10, Math.max(1, Math.ceil(target / 1000)));
   let lastErr: unknown = null;
 
   for (const host of hostBases) {
@@ -235,7 +238,7 @@ async function fetchBinanceKlines(
       let endTime: number | undefined;
       let pages = 0;
 
-      while (collected.length < target && pages < 4) {
+      while (collected.length < target && pages < maxPages) {
         const batchSize = Math.min(1000, target - collected.length);
         const endParam = endTime !== undefined ? `&endTime=${endTime}` : '';
         const url = `${host.base}?symbol=${pair}&interval=${interval}&limit=${batchSize}${endParam}`;
@@ -443,7 +446,8 @@ async function fetchYahooFutures(
   const cfg = YAHOO_CONFIG[interval];
   const yahooTicker = 'GC=F';
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooTicker}?interval=${cfg.interval}&range=${cfg.range}&includePrePost=false`;
-  const json = (await fetchJsonWithTimeout(url, 4200, {
+  const timeoutMs = limit > 2000 ? 6000 : 4500;
+  const json = (await fetchJsonWithTimeout(url, timeoutMs, {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
   })) as {
     chart?: {
@@ -578,15 +582,15 @@ export async function handleCandlesRequest(
   if (limitTrimmed !== '' && !/^\d{1,5}$/.test(limitTrimmed)) {
     return {
       status: 400,
-      body: { error: 'Invalid limit parameter. Use an integer between 120 and 4000.' },
+      body: { error: `Invalid limit parameter. Use an integer between 120 and ${MAX_CANDLES_LIMIT}.` },
       cacheSeconds: 0,
     };
   }
 
   const limitRaw = limitTrimmed === '' ? 420 : Number.parseInt(limitTrimmed, 10);
-  const limit = Math.min(Math.max(limitRaw, 120), 4000);
+  const limit = Math.min(Math.max(limitRaw, 120), MAX_CANDLES_LIMIT);
   // Bucket upstream fetch/cache limits into multiples of 100 so arbitrary ?limit= values cannot bypass cache.
-  const fetchLimit = Math.min(4000, Math.ceil(limit / 100) * 100);
+  const fetchLimit = Math.min(MAX_CANDLES_LIMIT, Math.ceil(limit / 100) * 100);
   const cacheKey = `${symbolRaw}:${intervalRaw}:${fetchLimit}`;
 
   const slicePayload = (data: CandlesPayload): CandlesPayload => {
@@ -659,7 +663,7 @@ export async function handleCandlesRequest(
             interval: intervalRaw,
             limit: fetchLimit,
             appId: derivAppId,
-            timeoutMs: fetchLimit > 1000 ? 8500 : 4800,
+            timeoutMs: fetchLimit > 4000 ? 11500 : fetchLimit > 1000 ? 8500 : 4800,
           });
           if (derivData.candles.length >= Math.min(20, fetchLimit)) {
             const last = derivData.candles[derivData.candles.length - 1];

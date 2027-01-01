@@ -22,6 +22,7 @@ const DERIV_GRANULARITY_SEC: Record<DerivIntervalKey, number> = {
 
 const DERIV_SYMBOL = 'frxXAUUSD';
 const DERIV_WS_BASE = 'wss://ws.derivws.com/websockets/v3';
+const MAX_DERIV_CANDLES = 10_000;
 
 export function normalizeDerivAppId(raw: unknown): string {
   const s = String(raw ?? '').trim();
@@ -106,13 +107,13 @@ export async function fetchDerivCandles(params: {
   }
 
   const appId = normalizeDerivAppId(params.appId);
-  const timeoutMs = Math.max(2000, Math.min(12000, params.timeoutMs ?? 6000));
+  const timeoutMs = Math.max(2000, Math.min(15000, params.timeoutMs ?? 6000));
   const isWeekly = interval === '1w';
   const granularity = DERIV_GRANULARITY_SEC[interval];
   const rawTarget = isWeekly
-    ? Math.min(4000, Math.max(200, Math.ceil(limit * 7)))
-    : Math.min(4000, Math.max(120, limit));
-  const maxPages = Math.min(4, Math.max(1, Math.ceil(rawTarget / 1000)));
+    ? Math.min(MAX_DERIV_CANDLES, Math.max(200, Math.ceil(limit * 7)))
+    : Math.min(MAX_DERIV_CANDLES, Math.max(120, limit));
+  const maxPages = Math.min(10, Math.max(1, Math.ceil(rawTarget / 1000)));
   const wsUrl = `${DERIV_WS_BASE}?app_id=${appId}`;
 
   return await new Promise((resolve, reject) => {
@@ -270,5 +271,5 @@ function dedupeAndFinalize(
   }
   const sorted = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
   const series = isWeekly ? aggregateWeeklyBars(sorted) : sorted;
-  return series.slice(-Math.min(4000, Math.max(120, limit)));
+  return series.slice(-Math.min(MAX_DERIV_CANDLES, Math.max(120, limit)));
 }

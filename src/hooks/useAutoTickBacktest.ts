@@ -9,6 +9,7 @@ import {
   type TickPoint,
 } from '../quant/precisionBacktest';
 import { recordNonFatal } from '../lib/safeError';
+import { formatTrainingSpan, type TrainingSpan } from '../quant/trainingStatus';
 import { getFeedFamily, readArchivedSeries, upsertArchivedSeries } from '../services/historicalArchive';
 import type { BacktestResult, Candle, EngineSettings, MarketDataset, MarketSymbol, Timeframe } from '../quant/types';
 
@@ -24,6 +25,7 @@ export interface AutoTickBacktestState {
   subBarLoading: boolean;
   subBarSource: string | null;
   subBarCount: number;
+  subBarSpan: TrainingSpan;
   lastSyncedAt: string | null;
   suite: AutoBacktestSuiteReport;
   intrabarReport: IntrabarVerificationReport | null;
@@ -79,7 +81,7 @@ export function useAutoTickBacktest({
         }
 
         const res = await fetch(
-          `/api/market/candles?symbol=${encodeURIComponent(symbol)}&interval=1m&limit=4000`,
+          `/api/market/candles?symbol=${encodeURIComponent(symbol)}&interval=1m&limit=10000`,
           { signal: controller.signal },
         );
         const ct = res.headers.get('content-type') ?? '';
@@ -185,10 +187,13 @@ export function useAutoTickBacktest({
     });
   }, [backtest, importedTicks, settings]);
 
+  const subBarSpan = useMemo(() => formatTrainingSpan(subBars), [subBars]);
+
   return {
     subBarLoading,
     subBarSource,
     subBarCount: subBars.length,
+    subBarSpan,
     lastSyncedAt,
     suite,
     intrabarReport,

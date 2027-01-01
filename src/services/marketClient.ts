@@ -78,7 +78,7 @@ export async function fetchBrowserLiveDataset(
 ): Promise<MarketDataset | null> {
   if (symbol !== 'XAUUSD') return null;
 
-  const target = Math.min(4000, Math.max(120, limit));
+  const target = Math.min(10_000, Math.max(120, limit));
 
   // 1) Primary unified spot feed: Deriv frxXAUUSD (matches live WebSocket tick feed)
   try {
@@ -86,7 +86,7 @@ export async function fetchBrowserLiveDataset(
       interval,
       limit: target,
       appId: CLIENT_DERIV_APP_ID,
-      timeoutMs: target > 1000 ? 8500 : 5000,
+      timeoutMs: target > 4000 ? 11500 : target > 1000 ? 8500 : 5000,
       signal,
     });
     if (deriv.candles.length >= 20) {
@@ -111,7 +111,7 @@ export async function fetchBrowserLiveDataset(
 
   // 2) Graceful fallback: Binance Vision PAXGUSDT
   const pair = 'PAXGUSDT';
-  const maxPages = target > 1000 ? Math.min(4, Math.ceil(target / 1000)) : 1;
+  const maxPages = target > 1000 ? Math.min(10, Math.ceil(target / 1000)) : 1;
 
   try {
     const collectedRows: Array<(string | number)[]> = [];
