@@ -1,4 +1,4 @@
-import { Database, Layers, RefreshCw } from 'lucide-react';
+import { Database, RefreshCw } from 'lucide-react';
 import {
   CORE_TRAINING_TIMEFRAMES,
   DEEP_LOOKBACK_BARS,
@@ -6,7 +6,7 @@ import {
   type ArchivedTimeframeSummary,
 } from '../../quant/trainingStatus';
 import type { Language, Timeframe } from '../../quant/types';
-import { SectionLabel, SwitchKnob } from './DeskPrimitives';
+import { SwitchKnob } from './DeskPrimitives';
 
 export interface DeepTrainingInfo {
   interval: Timeframe;
@@ -46,7 +46,8 @@ export function DeepTrainingCard({ info, lang }: DeepTrainingCardProps) {
     interval: info.interval,
   });
 
-  const deepTfCount = info.summaries.filter((s) => s.isDeep).length;
+  const effectiveBars = Math.max(info.activeBars, info.archivedBars);
+  const summaryMap = new Map(info.summaries.map((s) => [s.interval, s]));
 
   const statusTone =
     info.status === 'error'
@@ -55,20 +56,7 @@ export function DeepTrainingCard({ info, lang }: DeepTrainingCardProps) {
         ? 'text-[var(--agq-gold)]'
         : maturity.tier === 'DEEP'
           ? 'text-[var(--agq-bull)]'
-          : maturity.tier === 'MATURING'
-            ? 'text-[var(--agq-gold)]'
-            : 'text-[var(--agq-muted)]';
-
-  const dotBg =
-    info.status === 'error'
-      ? 'bg-[var(--agq-bear)]'
-      : busy
-        ? 'bg-[var(--agq-gold)] animate-pulse'
-        : maturity.tier === 'DEEP'
-          ? 'bg-[var(--agq-bull)]'
-          : maturity.tier === 'MATURING'
-            ? 'bg-[var(--agq-gold)]'
-            : 'bg-[var(--agq-muted)]';
+          : 'text-[var(--agq-ink)]';
 
   const badgeText =
     info.status === 'batch' && info.batchProgress
@@ -87,159 +75,137 @@ export function DeepTrainingCard({ info, lang }: DeepTrainingCardProps) {
             ? maturity.labelAr
             : maturity.labelEn;
 
-  const barFillTone =
-    maturity.tier === 'DEEP'
-      ? 'bg-[var(--agq-bull)]'
-      : maturity.tier === 'MATURING'
-        ? 'bg-[var(--agq-gold)]'
-        : 'bg-[var(--agq-gold)]/75';
-
-  const effectiveBars = Math.max(info.activeBars, info.archivedBars);
-  const summaryMap = new Map(info.summaries.map((s) => [s.interval, s]));
-
   return (
-    <section className="flex flex-col gap-2 border-t border-[var(--agq-border)] pt-3.5">
-      <div className="flex items-center justify-between gap-2">
-        <SectionLabel>{isAr ? 'التدريب التاريخي العميق' : 'Deep Historical Training'}</SectionLabel>
-        <span className={`inline-flex items-center gap-1.5 text-[10.5px] font-bold ${statusTone}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${dotBg}`} />
-          <span>{badgeText}</span>
-        </span>
+    <section className="overflow-hidden rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] shadow-sm">
+      {/* Bold Hero Depth Readout */}
+      <div className="border-b border-[var(--agq-border)] px-4 py-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] font-bold text-[var(--agq-ink)]">
+            {isAr ? `الأرشيف التاريخي (${info.interval.toUpperCase()})` : `Archive Depth (${info.interval.toUpperCase()})`}
+          </span>
+          <span className={`text-[11px] font-extrabold ${statusTone}`}>{badgeText}</span>
+        </div>
+
+        <div className="mt-2 flex items-baseline justify-between gap-2" dir="ltr">
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-mono text-[24px] font-extrabold leading-none tracking-tight text-[var(--agq-ink)] tabular-nums">
+              {effectiveBars.toLocaleString()}
+            </span>
+            <span className="font-mono text-[12px] font-semibold text-[var(--agq-muted)] tabular-nums">
+              / {DEEP_LOOKBACK_BARS.toLocaleString()}
+            </span>
+          </div>
+          <span className="font-mono text-[14px] font-extrabold text-[var(--agq-gold)] tabular-nums">
+            {maturity.barProgressPct}%
+          </span>
+        </div>
+
+        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--agq-surface)]" dir="ltr">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              maturity.tier === 'DEEP' ? 'bg-[var(--agq-bull)]' : 'bg-[var(--agq-gold)]'
+            }`}
+            style={{ width: `${Math.max(4, maturity.barProgressPct)}%` }}
+          />
+        </div>
+
+        {info.spanStartDate && info.spanEndDate && (
+          <div className="mt-2 flex items-center justify-between text-[10.5px] font-medium text-[var(--agq-muted)]">
+            <span className="font-mono tabular-nums" dir="ltr">
+              {info.spanStartDate} → {info.spanEndDate}
+            </span>
+            <span className="font-mono font-semibold tabular-nums">
+              {isAr ? `${info.spanDays} يوم` : `${info.spanDays}d`}
+            </span>
+          </div>
+        )}
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/25 divide-y divide-[var(--agq-border)] text-[10.5px]">
-        {/* Auto-training switch */}
+      {/* Auto-Training Switch Row */}
+      <button
+        type="button"
+        onClick={info.onToggleAuto}
+        className="flex min-h-[46px] w-full items-center justify-between gap-2 border-b border-[var(--agq-border)] px-4 py-2.5 text-start transition-colors hover:bg-[var(--agq-surface)]/60 cursor-pointer"
+      >
+        <span className="inline-flex items-center gap-2 text-[12px] font-bold text-[var(--agq-ink)]">
+          <Database className="h-4 w-4 text-[var(--agq-gold)]" />
+          <span>{isAr ? 'تحديث تلقائي بالخلفية' : 'Auto Background Sync'}</span>
+        </span>
+        <SwitchKnob on={info.autoEnabled} />
+      </button>
+
+      {/* Bold 3-KPI Learning Strip */}
+      <div className="grid grid-cols-3 divide-x divide-[var(--agq-border)] border-b border-[var(--agq-border)]" dir="ltr">
+        <div className="px-2 py-3 text-center">
+          <div className="text-[10px] font-semibold text-[var(--agq-muted)]">{isAr ? 'صفقات التعلّم' : 'Learned'}</div>
+          <div className="mt-1 font-mono text-[16px] font-extrabold leading-none tabular-nums text-[var(--agq-ink)]">
+            {info.resolvedTrades}
+          </div>
+        </div>
+        <div className="px-2 py-3 text-center">
+          <div className="text-[10px] font-semibold text-[var(--agq-muted)]">{isAr ? 'الاحتمال' : 'Prior'}</div>
+          <div className="mt-1 font-mono text-[16px] font-extrabold leading-none tabular-nums text-[var(--agq-ink)]">
+            {info.resolvedTrades > 0 ? `${info.priorWinRatePct.toFixed(0)}%` : '—'}
+          </div>
+        </div>
+        <div className="px-2 py-3 text-center">
+          <div className="text-[10px] font-semibold text-[var(--agq-muted)]">{isAr ? 'الذاكرة' : 'Vault C'}</div>
+          <div className="mt-1 font-mono text-[16px] font-extrabold leading-none tabular-nums text-[var(--agq-ink)]">
+            {info.personalClosed}
+          </div>
+        </div>
+      </div>
+
+      {/* 5-TF Matrix */}
+      <div className="border-b border-[var(--agq-border)] px-4 py-3">
+        <div className="grid grid-cols-5 gap-1.5" dir="ltr">
+          {CORE_TRAINING_TIMEFRAMES.map((tf) => {
+            const s = summaryMap.get(tf);
+            const count = s?.barCount ?? 0;
+            const isActiveTf = tf === info.interval;
+            const isSyncingTf = info.batchProgress?.currentTf === tf;
+            const tone = s?.isDeep
+              ? 'bg-[var(--agq-bull-soft)] text-[var(--agq-bull)] border-[var(--agq-bull-border)]'
+              : count >= 800
+                ? 'bg-[var(--agq-gold-soft)] text-[var(--agq-gold)] border-[var(--agq-gold-border)]'
+                : 'bg-[var(--agq-surface)] text-[var(--agq-muted)] border-[var(--agq-border)]';
+            return (
+              <div
+                key={tf}
+                className={`flex flex-col items-center rounded-xl border px-1 py-2 font-mono ${tone} ${
+                  isActiveTf ? 'ring-2 ring-[var(--agq-ink)]' : ''
+                } ${isSyncingTf ? 'animate-pulse' : ''}`}
+              >
+                <span className="text-[10px] font-extrabold uppercase">{tf}</span>
+                <span className="mt-0.5 text-[10px] font-bold tabular-nums">
+                  {count > 0 ? (count >= 1000 ? `${(count / 1000).toFixed(1)}k` : count) : '—'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* High-Contrast Action Buttons */}
+      <div className="grid grid-cols-2 gap-2 p-3.5">
         <button
           type="button"
-          onClick={info.onToggleAuto}
-          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-start transition-colors hover:bg-[var(--agq-surface)]/50 cursor-pointer"
+          disabled={busy}
+          onClick={info.onTrainCurrent}
+          className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[var(--agq-ink)] px-3 text-[11.5px] font-bold text-[var(--agq-card)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
         >
-          <span className="inline-flex items-center gap-1.5 text-[var(--agq-ink)] font-semibold">
-            <Database className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
-            <span>{isAr ? 'تدريب تلقائي بالخلفية' : 'Auto Background Training'}</span>
-          </span>
-          <SwitchKnob on={info.autoEnabled} />
+          <RefreshCw className={`h-3.5 w-3.5 ${info.status === 'training' ? 'animate-spin' : ''}`} />
+          <span>{isAr ? `تعميق ${info.interval.toUpperCase()}` : `Deepen ${info.interval.toUpperCase()}`}</span>
         </button>
-
-        {/* Progress bar for active timeframe archive depth */}
-        <div className="flex flex-col gap-1.5 px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2 text-[10px]">
-            <span className="text-[var(--agq-muted)]">
-              {isAr ? `عمق الأرشيف (${info.interval.toUpperCase()})` : `Archive Depth (${info.interval.toUpperCase()})`}
-            </span>
-            <span className="font-mono font-bold tabular-nums text-[var(--agq-ink)]" dir="ltr">
-              {effectiveBars.toLocaleString()} / {DEEP_LOOKBACK_BARS.toLocaleString()} ({maturity.barProgressPct}%)
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--agq-surface)]" dir="ltr">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${barFillTone}`}
-              style={{ width: `${Math.max(4, maturity.barProgressPct)}%` }}
-            />
-          </div>
-          {info.spanStartDate && info.spanEndDate && (
-            <div className="flex items-center justify-between text-[9.5px] text-[var(--agq-subtle)]">
-              <span className="font-mono tabular-nums" dir="ltr">
-                {info.spanStartDate} → {info.spanEndDate}
-              </span>
-              <span className="font-mono tabular-nums">
-                {isAr ? `${info.spanDays} يوم` : `${info.spanDays}d span`}
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Real learning metrics */}
-        <div className="grid grid-cols-3 divide-x divide-[var(--agq-border)]" dir="ltr">
-          <div className="px-2 py-2 text-center">
-            <div className="text-[9px] text-[var(--agq-muted)]">{isAr ? 'صفقات التعلّم' : 'Learned Trades'}</div>
-            <div className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-[var(--agq-ink)]">
-              {info.resolvedTrades}
-            </div>
-          </div>
-          <div className="px-2 py-2 text-center">
-            <div className="text-[9px] text-[var(--agq-muted)]">{isAr ? 'احتمال الأساس' : 'Base Prior'}</div>
-            <div className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-[var(--agq-ink)]">
-              {info.resolvedTrades > 0 ? `${info.priorWinRatePct.toFixed(0)}%` : '—'}
-            </div>
-          </div>
-          <div className="px-2 py-2 text-center">
-            <div className="text-[9px] text-[var(--agq-muted)]">{isAr ? 'ذاكرة شخصية' : 'Vault C'}</div>
-            <div className="mt-0.5 font-mono text-[11px] font-bold tabular-nums text-[var(--agq-ink)]">
-              {info.personalClosed}
-            </div>
-          </div>
-        </div>
-
-        {/* Core timeframes matrix */}
-        <div className="flex flex-col gap-1.5 px-3 py-2">
-          <div className="flex items-center justify-between text-[9.5px] text-[var(--agq-muted)]">
-            <span className="inline-flex items-center gap-1">
-              <Layers className="h-3 w-3" />
-              <span>{isAr ? 'أرشيف الفريمات الأساسية' : 'Core Timeframes Archive'}</span>
-            </span>
-            <span className="font-mono tabular-nums" dir="ltr">
-              {deepTfCount}/{CORE_TRAINING_TIMEFRAMES.length}
-            </span>
-          </div>
-          <div className="grid grid-cols-5 gap-1" dir="ltr">
-            {CORE_TRAINING_TIMEFRAMES.map((tf) => {
-              const s = summaryMap.get(tf);
-              const count = s?.barCount ?? 0;
-              const isActiveTf = tf === info.interval;
-              const isSyncingTf = info.batchProgress?.currentTf === tf;
-              const tone = s?.isDeep
-                ? 'border-[var(--agq-bull)]/40 bg-[var(--agq-bull-soft)] text-[var(--agq-bull)]'
-                : count >= 800
-                  ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] text-[var(--agq-gold)]'
-                  : 'border-[var(--agq-border)] bg-[var(--agq-surface)]/40 text-[var(--agq-muted)]';
-              return (
-                <div
-                  key={tf}
-                  className={`flex flex-col items-center rounded-md border px-1 py-1 font-mono ${tone} ${
-                    isActiveTf ? 'ring-1 ring-[var(--agq-gold)]/60' : ''
-                  } ${isSyncingTf ? 'animate-pulse' : ''}`}
-                >
-                  <span className="text-[9px] font-bold uppercase">{tf}</span>
-                  <span className="text-[8.5px] tabular-nums opacity-90">
-                    {count > 0 ? (count >= 1000 ? `${(count / 1000).toFixed(1)}k` : count) : '—'}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Action buttons */}
-        <div className="grid grid-cols-2 gap-1.5 px-2.5 py-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={info.onTrainCurrent}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-2 py-1.5 text-[10px] font-bold text-[var(--agq-gold)] transition-colors hover:border-[var(--agq-gold)] disabled:opacity-50 cursor-pointer"
-          >
-            <RefreshCw className={`h-3 w-3 ${info.status === 'training' ? 'animate-spin' : ''}`} />
-            <span>{isAr ? `تعميق ${info.interval.toUpperCase()}` : `Deepen ${info.interval.toUpperCase()}`}</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={info.onTrainAll}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/60 px-2 py-1.5 text-[10px] font-bold text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold)] disabled:opacity-50 cursor-pointer"
-          >
-            <Database className={`h-3 w-3 ${info.status === 'batch' ? 'animate-pulse text-[var(--agq-gold)]' : ''}`} />
-            <span>{isAr ? 'مزامنة الكل (5)' : 'Sync All (5)'}</span>
-          </button>
-        </div>
-
-        {/* Honest maturity footnote */}
-        <p className="px-3 py-2 text-[9.5px] leading-relaxed text-[var(--agq-subtle)]">
-          {info.lastError
-            ? info.lastError
-            : isAr
-              ? maturity.noteAr
-              : maturity.noteEn}
-        </p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={info.onTrainAll}
+          className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-surface)] px-3 text-[11.5px] font-bold text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-card)] disabled:opacity-50 cursor-pointer"
+        >
+          <Database className={`h-3.5 w-3.5 ${info.status === 'batch' ? 'animate-pulse' : ''}`} />
+          <span>{isAr ? 'مزامنة الكل (5)' : 'Sync All (5)'}</span>
+        </button>
       </div>
     </section>
   );

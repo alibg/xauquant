@@ -258,7 +258,15 @@ async function startServer(): Promise<void> {
         },
       }),
     );
-    app.get('*', (_req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
+      if (
+        req.path.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|png|svg|ico|woff2?|webmanifest)$/i.test(req.path)
+      ) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(404).send('Asset not found');
+        return;
+      }
       if (distIndex.startsWith(distDir + path.sep) && fs.existsSync(distIndex)) {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(distIndex);

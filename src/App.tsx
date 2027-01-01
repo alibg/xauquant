@@ -1,5 +1,5 @@
 import { Minimize2 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from './components/AppHeader';
 import { ChartRadarOverlay } from './components/ChartRadarOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -74,12 +74,10 @@ import type {
   Timeframe,
 } from './quant/types';
 import { fetchBrowserLiveDataset, isPriceCompatible, RADAR_PAIRS, TIMEFRAMES } from './services/marketClient';
-import type { DeskTab } from './components/IntelligenceDesk';
+import { IntelligenceDesk, type DeskTab } from './components/IntelligenceDesk';
+import { lazyWithRetry } from './lib/lazyRetry';
 
-const IntelligenceDesk = lazy(() =>
-  import('./components/IntelligenceDesk').then((m) => ({ default: m.IntelligenceDesk })),
-);
-const JournalView = lazy(() =>
+const JournalView = lazyWithRetry(() =>
   import('./components/JournalView').then((m) => ({ default: m.JournalView })),
 );
 

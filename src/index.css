@@ -136,6 +136,49 @@
   animation: agq-panel-in 0.18s var(--agq-ease) both;
 }
 
+@keyframes agq-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes agq-drawer-in-start {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes agq-drawer-in-end {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.agq-scrim-in {
+  animation: agq-scrim-in 0.18s var(--agq-ease) both;
+}
+
+.agq-drawer-in-rtl {
+  animation: agq-drawer-in-start 0.22s var(--agq-ease) both;
+}
+
+.agq-drawer-in-ltr {
+  animation: agq-drawer-in-end 0.22s var(--agq-ease) both;
+}
+
 /* Subtle custom scrollbars for trading terminal panels */
 ::-webkit-scrollbar {
   width: 5px;

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { isChunkLoadError, trySingleChunkRecovery } from '../lib/lazyRetry';
 import { recordNonFatal } from '../lib/safeError';
 
 interface ErrorBoundaryProps {
@@ -26,9 +27,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('UI ErrorBoundary caught:', error, info.componentStack);
+    if (isChunkLoadError(error)) {
+      trySingleChunkRecovery();
+    }
   }
 
   private handleReload = () => {
+    if (this.state.message.includes('dynamically imported module')) {
+      this.handleHardReload();
+      return;
+    }
     this.setState({ hasError: false, message: '' });
   };
 
