@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest, handleTradesRequest } from './shared/marketApi.ts';
+import { handleCalendarRequest } from './shared/newsCalendar.ts';
 
 dotenv.config();
 
@@ -151,6 +152,21 @@ app.get('/api/market/trades', async (req: Request, res: Response) => {
   } catch (err) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(503).json({ error: err instanceof Error ? err.message : 'Trades endpoint error', isLive: false });
+  }
+});
+
+app.get('/api/calendar', marketRateLimiter, async (_req: Request, res: Response) => {
+  try {
+    const result = await handleCalendarRequest();
+    sendMarketResult(res, result);
+  } catch {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      events: [],
+      fetchedAt: new Date().toISOString(),
+      source: 'Calendar Unavailable',
+      available: false,
+    });
   }
 });
 

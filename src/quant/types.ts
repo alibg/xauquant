@@ -299,6 +299,8 @@ export interface EngineSettings {
   useBreakeven: boolean;
   usePartialTp: boolean;
   highPrecisionOnly: boolean;
+  brokerPriceOffset?: number; // price units added to shift feed toward broker quote
+  newsShieldEnabled?: boolean; // lock live signal entries around high-impact USD/XAU events
 }
 
 export interface SniperTarget {

@@ -15,6 +15,8 @@ export function getDefaultSettings(_symbol: MarketSymbol = 'XAUUSD'): EngineSett
     useBreakeven: true,
     usePartialTp: true,
     highPrecisionOnly: true,
+    brokerPriceOffset: 0,
+    newsShieldEnabled: true,
   };
 }
 

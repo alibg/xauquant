@@ -2438,6 +2438,71 @@ export function IntelligenceDesk({
                         </div>
                         <SwitchKnob on={settings.usePartialTp} />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            newsShieldEnabled: settings.newsShieldEnabled === false,
+                          })
+                        }
+                        className="flex w-full items-center justify-between gap-3 px-3.5 py-3 text-start transition-colors hover:bg-[var(--agq-surface)]/60 cursor-pointer"
+                      >
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-[11.5px] font-semibold text-[var(--agq-ink)]">
+                            {isAr ? 'درع الأخبار الاقتصادية' : 'Economic News Shield'}
+                          </span>
+                          <span className="text-[10px] text-[var(--agq-muted)]">
+                            {settings.newsShieldEnabled !== false
+                              ? isAr
+                                ? 'حظر التنبيهات 20 د قبل / 10 د بعد الأخبار القوية'
+                                : 'Blocks alerts 20m before / 10m after high-impact news'
+                              : isAr
+                                ? 'متوقف'
+                                : 'Disabled'}
+                          </span>
+                        </div>
+                        <SwitchKnob on={settings.newsShieldEnabled !== false} />
+                      </button>
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                        <div className="flex flex-col min-w-0">
+                          <span className="text-[11.5px] font-semibold text-[var(--agq-ink)]">
+                            {isAr ? 'معايرة فرق الوسيط ($)' : 'Broker Price Offset ($)'}
+                          </span>
+                          <span className="text-[10px] text-[var(--agq-muted)]">
+                            {isAr
+                              ? 'إزاحة السعر لمطابقة منصة وسيطك'
+                              : 'Shift feed price to match your broker quote'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0" dir="ltr">
+                          <input
+                            type="number"
+                            step="0.10"
+                            min="-25"
+                            max="25"
+                            value={settings.brokerPriceOffset ?? 0}
+                            onChange={(e) => {
+                              const parsed = Number.parseFloat(e.target.value);
+                              const clamped = Number.isFinite(parsed)
+                                ? Math.max(-25, Math.min(25, Number(parsed.toFixed(2))))
+                                : 0;
+                              onUpdateSettings({ brokerPriceOffset: clamped });
+                            }}
+                            aria-label={isAr ? 'معايرة فرق الوسيط' : 'Broker price offset'}
+                            className="h-7 w-16 rounded-md border border-[var(--agq-border-strong)] bg-[var(--agq-bg)] px-2 text-center font-mono text-[11px] tabular-nums text-[var(--agq-ink)] focus:border-[var(--agq-gold)] focus:outline-none"
+                          />
+                          {(settings.brokerPriceOffset ?? 0) !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateSettings({ brokerPriceOffset: 0 })}
+                              title={isAr ? 'إعادة ضبط إلى 0' : 'Reset to 0'}
+                              className="h-7 rounded-md border border-[var(--agq-border)] px-1.5 font-mono text-[10px] text-[var(--agq-muted)] hover:text-[var(--agq-ink)] cursor-pointer"
+                            >
+                              0
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </section>
                 </>

@@ -1,4 +1,5 @@
 import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest, handleTradesRequest } from './shared/marketApi.ts';
+import { handleCalendarRequest } from './shared/newsCalendar.ts';
 
 interface WorkerEnv {
   TWELVEDATA_API_KEY?: string;
@@ -68,6 +69,11 @@ export default {
           const result = await handleTradesRequest(url.searchParams.get('symbol'), {
             twelveDataApiKey: env.TWELVEDATA_API_KEY,
           });
+          return jsonResponse(result.body, result.status, result.cacheSeconds);
+        }
+
+        if (url.pathname === '/api/calendar') {
+          const result = await handleCalendarRequest();
           return jsonResponse(result.body, result.status, result.cacheSeconds);
         }
 

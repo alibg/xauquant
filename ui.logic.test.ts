@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import {
+  evaluateNewsLockout,
+  parseEconomicCalendarFeed,
+} from './shared/newsCalendar.ts';
+import {
+  computeCandleCountdownState,
+  getNewYorkUtcOffsetHours,
+  getNextGoldDailyRolloverSec,
+  getNextGoldWeeklyCloseSec,
+  isGoldSpotWeekendClosed,
+} from './src/components/chart/countdownBadge.ts';
+import { hydrateSettingsMap } from './src/lib/storage.ts';
+
+let passed = 0;
+function check(name: string, fn: () => void): void {
+  fn();
+  passed += 1;
+  console.log(`PASS [ui.logic]: ${name}`);
+}
+
+check('1. New York DST offset switches accurately between EST (-5) and EDT (-4)', () => {
+  const janUtc = Math.floor(Date.UTC(2026, 0, 15, 12, 0, 0) / 1000);
+  const julUtc = Math.floor(Date.UTC(2026, 6, 15, 12, 0, 0) / 1000);
+  assert.equal(getNewYorkUtcOffsetHours(janUtc), -5);
+  assert.equal(getNewYorkUtcOffsetHours(julUtc), -4);
+});
+
+check('2. Daily/weekly XAUUSD countdown aligns to 17:00 ET rollover and flags weekend CLOSED', () => {
+  // Winter Wednesday 20:00 UTC = 15:00 EST -> rollover is 22:00 UTC (2h remaining)
+  const wedWinter = Math.floor(Date.UTC(2026, 0, 14, 20, 0, 0) / 1000);
+  const dailyWinter = getNextGoldDailyRolloverSec(wedWinter);
+  assert.equal(dailyWinter, Math.floor(Date.UTC(2026, 0, 14, 22, 0, 0) / 1000));
+  const dailyStateWinter = computeCandleCountdownState('1d', wedWinter - 3600, wedWinter);
+  assert.equal(dailyStateWinter.text, '02:00:00');
+  assert.equal(dailyStateWinter.isClosed, false);
+
+  // Summer Wednesday 20:00 UTC = 16:00 EDT -> rollover is 21:00 UTC (1h remaining)
+  const wedSummer = Math.floor(Date.UTC(2026, 6, 15, 20, 0, 0) / 1000);
+  const dailySummer = getNextGoldDailyRolloverSec(wedSummer);
+  assert.equal(dailySummer, Math.floor(Date.UTC(2026, 6, 15, 21, 0, 0) / 1000));
+
+  // Weekly close from Winter Wednesday -> Friday 22:00 UTC (2d 02:00)
+  const weeklyWinter = getNextGoldWeeklyCloseSec(wedWinter);
+  assert.equal(weeklyWinter, Math.floor(Date.UTC(2026, 0, 16, 22, 0, 0) / 1000));
+  assert.equal(computeCandleCountdownState('1w', wedWinter - 3600, wedWinter).text, '2d 02:00');
+
+  // Saturday -> CLOSED; Sunday 23:01 UTC in winter (18:01 EST) -> OPEN
+  const satUtc = Math.floor(Date.UTC(2026, 0, 17, 12, 0, 0) / 1000);
+  const sunClosedUtc = Math.floor(Date.UTC(2026, 0, 18, 22, 30, 0) / 1000);
+  const sunOpenUtc = Math.floor(Date.UTC(2026, 0, 18, 23, 1, 0) / 1000);
+  assert.equal(isGoldSpotWeekendClosed(satUtc), true);
+  assert.equal(isGoldSpotWeekendClosed(sunClosedUtc), true);
+  assert.equal(isGoldSpotWeekendClosed(sunOpenUtc), false);
+  assert.equal(computeCandleCountdownState('15m', satUtc - 300, satUtc).text, 'CLOSED');
+});
+
+check('3. Economic calendar parser sanitizes USD/XAU High/Medium events strictly', () => {
+  const events = parseEconomicCalendarFeed([
+    { country: 'USD', impact: 'High', title: '  Non-Farm\u0000 Employment Change  ', date: '2026-12-31T13:30:00Z', forecast: '180K', previous: '150K' },
+    { country: 'USD', impact: 'High', title: 'Non-Farm Employment Change', date: '2026-12-31T13:30:00Z' }, // duplicate
+    { country: 'EUR', impact: 'High', title: 'ECB Rate Decision', date: '2026-12-31T12:00:00Z' }, // non-USD/XAU
+    { country: 'USD', impact: 'Low', title: 'Minor Bill Auction', date: '2026-12-31T15:00:00Z' }, // Low
+    { country: 'XAU', impact: 'Medium', title: 'Gold Demand Report', date: '2026-12-31T10:00:00Z' },
+    { country: 'USD', impact: 'High', title: 'Invalid Date', date: 'not-a-date' },
+    null,
+  ]);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].currency, 'XAU');
+  assert.equal(events[1].currency, 'USD');
+  assert.equal(events[1].title, 'Non-Farm Employment Change');
+  assert.equal(events[1].forecast, '180K');
+});
+
+check('4. News lockout activates 20m before / 10m after high-impact USD/XAU events', () => {
+  const cpiMs = Date.parse('2026-12-31T13:30:00Z');
+  const events = parseEconomicCalendarFeed([
+    { country: 'USD', impact: 'High', title: 'CPI m/m', date: '2026-12-31T13:30:00Z' },
+    { country: 'USD', impact: 'Medium', title: 'Consumer Sentiment', date: '2026-12-31T15:00:00Z' },
+  ]);
+
+  // 45m before: unlocked, nextHighEvent points to CPI
+  const before = evaluateNewsLockout(events, cpiMs - 45 * 60_000, 20, 10);
+  assert.equal(before.isLocked, false);
+  assert.equal(before.minutesUntilNext, 45);
+  assert.equal(before.nextHighEvent?.title, 'CPI m/m');
+
+  // 15m before: locked
+  const pre = evaluateNewsLockout(events, cpiMs - 15 * 60_000, 20, 10);
+  assert.equal(pre.isLocked, true);
+  assert.ok(pre.reasonAr?.includes('CPI m/m'));
+  assert.ok(pre.reasonEn?.includes('15m'));
+
+  // 8m after: still locked
+  const post = evaluateNewsLockout(events, cpiMs + 8 * 60_000, 20, 10);
+  assert.equal(post.isLocked, true);
+
+  // 12m after: unlocked
+  const clear = evaluateNewsLockout(events, cpiMs + 12 * 60_000, 20, 10);
+  assert.equal(clear.isLocked, false);
+});
+
+check('5. hydrateSettingsMap clamps brokerPriceOffset and defaults newsShieldEnabled to true', () => {
+  const clampedHigh = hydrateSettingsMap({ XAUUSD: { brokerPriceOffset: 999 } });
+  assert.equal(clampedHigh.XAUUSD.brokerPriceOffset, 25);
+  assert.equal(clampedHigh.XAUUSD.newsShieldEnabled, true);
+
+  const clampedLow = hydrateSettingsMap({ XAUUSD: { brokerPriceOffset: -999, newsShieldEnabled: false } });
+  assert.equal(clampedLow.XAUUSD.brokerPriceOffset, -25);
+  assert.equal(clampedLow.XAUUSD.newsShieldEnabled, false);
+
+  const invalid = hydrateSettingsMap({ XAUUSD: { brokerPriceOffset: Number.NaN } });
+  assert.equal(invalid.XAUUSD.brokerPriceOffset, 0);
+});
+
+console.log(`ALL ${passed} UI logic & session checks passed.`);

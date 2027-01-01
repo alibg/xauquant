@@ -35,7 +35,12 @@ export function writeJsonStorage<T>(key: string, value: T): void {
 export function hydrateSettingsMap(
   raw: Partial<Record<MarketSymbol, Partial<EngineSettings>>> | null | undefined,
 ): Record<MarketSymbol, EngineSettings> {
-  return {
-    XAUUSD: { ...getDefaultSettings('XAUUSD'), ...(raw?.XAUUSD ?? {}) },
-  };
+  const merged = { ...getDefaultSettings('XAUUSD'), ...(raw?.XAUUSD ?? {}) };
+  const rawOffset = merged.brokerPriceOffset;
+  merged.brokerPriceOffset =
+    typeof rawOffset === 'number' && Number.isFinite(rawOffset)
+      ? Math.max(-25, Math.min(25, Number(rawOffset.toFixed(2))))
+      : 0;
+  merged.newsShieldEnabled = merged.newsShieldEnabled !== false;
+  return { XAUUSD: merged };
 }

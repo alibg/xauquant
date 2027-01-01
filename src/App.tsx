@@ -7,6 +7,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { TradingChart, type ChartOverlays } from './components/TradingChart';
 import { TrapCageOverlay } from './components/TrapCageOverlay';
 import { useFirebaseAuth } from './contexts/FirebaseContext';
+import { useEconomicCalendar } from './hooks/useEconomicCalendar';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
 import { useThrottledValue } from './hooks/useThrottledValue';
 import { TRANSLATIONS } from './i18n/translations';
@@ -20,6 +21,7 @@ import {
   updateCloudJournalEntry,
 } from './services/journalStore';
 import { runAnalysisAndBacktest } from './quant/engine';
+import { applyBrokerPriceOffset, roundPrice } from './quant/engineMetrics';
 import { evaluateDataQuality, type DataQualityReport } from './quant/dataQuality';
 import {
   buildAutoJournalCandidates,
@@ -195,6 +197,65 @@ export default function App() {
 
   const t = TRANSLATIONS[lang];
   const currentSettings = settingsBySymbol[symbol];
+  const newsShieldEnabled = currentSettings.newsShieldEnabled !== false;
+  const { lockout: newsLockout } = useEconomicCalendar(newsShieldEnabled);
+  const brokerOffset =
+    typeof currentSettings.brokerPriceOffset === 'number' && Number.isFinite(currentSettings.brokerPriceOffset)
+      ? currentSettings.brokerPriceOffset
+      : 0;
+
+  const calibratedDataset = useMemo<MarketDataset | null>(() => {
+    if (!dataset) return null;
+    if (Math.abs(brokerOffset) < 1e-6) return dataset;
+    return {
+      ...dataset,
+      candles: applyBrokerPriceOffset(dataset.candles, brokerOffset),
+      spotPrice: dataset.spotPrice !== null ? roundPrice(dataset.spotPrice + brokerOffset) : null,
+    };
+  }, [dataset, brokerOffset]);
+
+  const calibratedHtfCandles = useMemo<Partial<Record<Timeframe, Candle[]>>>(() => {
+    if (Math.abs(brokerOffset) < 1e-6) return htfCandles;
+    const shifted: Partial<Record<Timeframe, Candle[]>> = {};
+    for (const [k, bars] of Object.entries(htfCandles)) {
+      if (bars && bars.length > 0) {
+        shifted[k as Timeframe] = applyBrokerPriceOffset(bars, brokerOffset);
+      }
+    }
+    return shifted;
+  }, [htfCandles, brokerOffset]);
+
+  const calibratedLiveOverride =
+    livePriceOverride !== null ? roundPrice(livePriceOverride + brokerOffset) : null;
+  const calibratedSlowLiveOverride =
+    slowLiveOverride !== null ? roundPrice(slowLiveOverride + brokerOffset) : null;
+
+  const calibratedLiveTick = useMemo(() => {
+    if (!liveTick || Math.abs(brokerOffset) < 1e-6) return liveTick;
+    return {
+      ...liveTick,
+      open: roundPrice(liveTick.open + brokerOffset),
+      high: roundPrice(liveTick.high + brokerOffset),
+      low: roundPrice(liveTick.low + brokerOffset),
+      close: roundPrice(liveTick.close + brokerOffset),
+    };
+  }, [liveTick, brokerOffset]);
+
+  const subscribeCalibratedLiveTick = useCallback(
+    (listener: (tick: Candle) => void) => {
+      if (Math.abs(brokerOffset) < 1e-6) return subscribeLiveTick(listener);
+      return subscribeLiveTick((tick) => {
+        listener({
+          ...tick,
+          open: roundPrice(tick.open + brokerOffset),
+          high: roundPrice(tick.high + brokerOffset),
+          low: roundPrice(tick.low + brokerOffset),
+          close: roundPrice(tick.close + brokerOffset),
+        });
+      });
+    },
+    [subscribeLiveTick, brokerOffset],
+  );
 
   useEffect(() => {
     const onFsChange = () => {
@@ -681,19 +742,19 @@ export default function App() {
   }, [journal]);
 
   const computed = useMemo(() => {
-    if (!dataset || dataset.symbol !== symbol || dataset.interval !== interval || dataset.candles.length < 30) {
+    if (!calibratedDataset || calibratedDataset.symbol !== symbol || calibratedDataset.interval !== interval || calibratedDataset.candles.length < 30) {
       return null;
     }
     return runAnalysisAndBacktest(
       symbol,
       interval,
-      dataset.candles,
+      calibratedDataset.candles,
       currentSettings,
       mtfContext,
-      htfCandles,
+      calibratedHtfCandles,
       seedJournalEntries,
     );
-  }, [dataset, symbol, interval, currentSettings, mtfContext, htfCandles, seedJournalEntries]);
+  }, [calibratedDataset, symbol, interval, currentSettings, mtfContext, calibratedHtfCandles, seedJournalEntries]);
 
   const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
@@ -747,11 +808,11 @@ export default function App() {
     const windowBars = getSniperWindowBars(interval);
     const lastIdx = candles.length - 1;
     const liveSpot =
-      slowLiveOverride !== null &&
-      !dataset?.isFallback &&
-      isPriceCompatible(slowLiveOverride, candles[lastIdx].close)
-        ? slowLiveOverride
-        : dataset?.spotPrice ?? candles[lastIdx].close;
+      calibratedSlowLiveOverride !== null &&
+      !calibratedDataset?.isFallback &&
+      isPriceCompatible(calibratedSlowLiveOverride, candles[lastIdx].close)
+        ? calibratedSlowLiveOverride
+        : calibratedDataset?.spotPrice ?? candles[lastIdx].close;
 
     const next = displaySnapshot.signals.filter((sig) => {
       const barsAgo = lastIdx - sig.barIndex;
@@ -768,7 +829,7 @@ export default function App() {
     prevFreshKeyRef.current = nextKey;
     prevFreshArrRef.current = next;
     return next;
-  }, [displaySnapshot, symbol, interval, dataset, slowLiveOverride, tradeBySignalId, currentSettings]);
+  }, [displaySnapshot, symbol, interval, calibratedDataset, calibratedSlowLiveOverride, tradeBySignalId, currentSettings]);
 
   const chartDisplaySnapshot = useMemo(() => {
     if (!displaySnapshot) return null;
@@ -812,11 +873,11 @@ export default function App() {
     const lastAtr =
       chartDisplaySnapshot.atr[chartDisplaySnapshot.atr.length - 1] ?? Math.max(0.01, lastBar.high - lastBar.low);
     const liveSpot =
-      slowLiveOverride !== null &&
-      !dataset?.isFallback &&
-      isPriceCompatible(slowLiveOverride, lastBar.close)
-        ? slowLiveOverride
-        : dataset?.spotPrice ?? lastBar.close;
+      calibratedSlowLiveOverride !== null &&
+      !calibratedDataset?.isFallback &&
+      isPriceCompatible(calibratedSlowLiveOverride, lastBar.close)
+        ? calibratedSlowLiveOverride
+        : calibratedDataset?.spotPrice ?? lastBar.close;
 
     const latestFresh = [...freshSignals].sort((a, b) => b.time - a.time);
 
@@ -1230,7 +1291,7 @@ export default function App() {
       opps.sort((a, b) => priority(a.status) - priority(b.status) || b.posterior - a.posterior);
 
       const newLocks = opps.filter((o) => o.status === 'ACTIVE_LOCK' && !knownLocksRef.current.has(o.id));
-      if (newLocks.length > 0 && soundAlerts) playSniperTone();
+      if (newLocks.length > 0 && soundAlerts && !newsLockout.isLocked) playSniperTone();
       for (const o of opps) {
         if (o.status === 'ACTIVE_LOCK') knownLocksRef.current.add(o.id);
       }
@@ -1238,7 +1299,7 @@ export default function App() {
     } finally {
       setRadarScanning(false);
     }
-  }, [symbol, settingsBySymbol, soundAlerts, engineMode]);
+  }, [symbol, settingsBySymbol, soundAlerts, engineMode, newsLockout.isLocked]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1454,17 +1515,19 @@ export default function App() {
     }
   }, []);
 
-  const datasetLastClose = dataset?.candles.length ? dataset.candles[dataset.candles.length - 1].close : null;
+  const datasetLastClose = calibratedDataset?.candles.length
+    ? calibratedDataset.candles[calibratedDataset.candles.length - 1].close
+    : null;
   const safeLiveOverride =
-    livePriceOverride !== null &&
-    !dataset?.isFallback &&
+    calibratedLiveOverride !== null &&
+    !calibratedDataset?.isFallback &&
     datasetLastClose !== null &&
-    isPriceCompatible(livePriceOverride, datasetLastClose)
-      ? livePriceOverride
+    isPriceCompatible(calibratedLiveOverride, datasetLastClose)
+      ? calibratedLiveOverride
       : null;
-  const livePrice = safeLiveOverride ?? dataset?.spotPrice ?? datasetLastClose;
+  const livePrice = safeLiveOverride ?? calibratedDataset?.spotPrice ?? datasetLastClose;
   const slowLivePrice = useThrottledValue(livePrice, 600);
-  const baseChangePct = dataset?.change24hPct ?? 0;
+  const baseChangePct = calibratedDataset?.change24hPct ?? 0;
   const changePct = (() => {
     if (
       livePrice !== null &&
@@ -1660,6 +1723,30 @@ export default function App() {
                 {dataset.warning}
               </div>
             )}
+            {newsShieldEnabled && newsLockout.isLocked && (
+              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] px-4 py-1 text-[11px] font-semibold text-[var(--agq-bear)]">
+                <span>{lang === 'ar' ? newsLockout.reasonAr : newsLockout.reasonEn}</span>
+                <span className="font-mono text-[10px] opacity-85" dir="ltr">
+                  {newsLockout.activeEvent?.currency} · HIGH
+                </span>
+              </div>
+            )}
+            {newsShieldEnabled &&
+              !newsLockout.isLocked &&
+              newsLockout.nextHighEvent &&
+              newsLockout.minutesUntilNext !== null &&
+              newsLockout.minutesUntilNext <= 60 && (
+                <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-4 py-1 text-[11px] text-[var(--agq-gold)]">
+                  <span>
+                    {lang === 'ar'
+                      ? `خبر عالي التأثير قادم: ${newsLockout.nextHighEvent.title} (بعد ${newsLockout.minutesUntilNext} د)`
+                      : `Upcoming high-impact news: ${newsLockout.nextHighEvent.title} (in ${newsLockout.minutesUntilNext}m)`}
+                  </span>
+                  <span className="font-mono text-[10px] opacity-85" dir="ltr">
+                    {newsLockout.nextHighEvent.currency} · HIGH
+                  </span>
+                </div>
+              )}
             {errorMsg && (
               <div className="shrink-0 border-b border-[var(--agq-bear-border)] bg-[var(--agq-bear-soft)] px-4 py-1.5 text-xs text-[var(--agq-bear)]">
                 {errorMsg}
@@ -1677,8 +1764,8 @@ export default function App() {
                     <ErrorBoundary fallbackTitle={lang === 'ar' ? 'تعذّر عرض الشارت' : 'Chart rendering error'}>
                       <TradingChart
                         snapshot={chartDisplaySnapshot}
-                        liveTick={liveTick}
-                        subscribeLiveTick={subscribeLiveTick}
+                        liveTick={calibratedLiveTick}
+                        subscribeLiveTick={subscribeCalibratedLiveTick}
                         selectedSignal={selectedSignal}
                         trades={backtestTrades}
                         isExplicitSelection={selectedSignalId !== null}
