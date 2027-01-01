@@ -1,11 +1,11 @@
 import {
-  ArrowUpRight,
   BarChart3,
   BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Crosshair,
   Database,
   Globe,
@@ -17,6 +17,7 @@ import {
   PanelRightOpen,
   RefreshCw,
   Scale,
+  Settings,
   SkipForward,
   Sparkles,
   Sun,
@@ -33,6 +34,7 @@ import type { ResolvedTradeOutcome } from '../quant/tradeMap';
 import type {
   ActiveTab,
   EngineMode,
+  EngineSettings,
   Language,
   MarketSymbol,
   QuantSignal,
@@ -40,8 +42,8 @@ import type {
 } from '../quant/types';
 import { BrandMark } from './BrandMark';
 import { ForexSessionBadge } from './ForexSessionBadge';
-import { SwitchKnob } from './desk/DeskPrimitives';
 import type { DeskTab } from './IntelligenceDesk';
+import { MenuSettingsPanel } from './MenuSettingsPanel';
 
 interface AppHeaderProps {
   tab: ActiveTab;
@@ -73,6 +75,10 @@ interface AppHeaderProps {
   onRefresh: () => void;
   loading: boolean;
   journalCount: number;
+  settings: EngineSettings;
+  onUpdateSettings: (patch: Partial<EngineSettings>) => void;
+  autoSyncEnabled: boolean;
+  onToggleAutoSync: () => void;
   t: Translations;
   lang: Language;
 }
@@ -118,10 +124,15 @@ export const AppHeader = memo(function AppHeader({
   onRefresh,
   loading,
   journalCount,
+  settings,
+  onUpdateSettings,
+  autoSyncEnabled,
+  onToggleAutoSync,
   lang,
 }: AppHeaderProps) {
   const [tfMenuOpen, setTfMenuOpen] = useState(false);
   const [mainMenuOpen, setMainMenuOpen] = useState(false);
+  const [menuTab, setMenuTab] = useState<'nav' | 'settings'>('nav');
   const tfMenuRef = useRef<HTMLDivElement | null>(null);
   const mainMenuRef = useRef<HTMLDivElement | null>(null);
   const drawerPanelRef = useRef<HTMLDivElement | null>(null);
@@ -444,13 +455,13 @@ export const AppHeader = memo(function AppHeader({
                   {/* Architectural Slide-Over Command Drawer */}
                   <div
                     ref={drawerPanelRef}
-                    className={`${isAr ? 'agq-drawer-in-rtl' : 'agq-drawer-in-ltr'} relative z-10 flex h-full w-full max-w-[360px] flex-col border-s border-[var(--agq-border-strong)] bg-[var(--agq-card)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl`}
+                    className={`${isAr ? 'agq-drawer-in-rtl' : 'agq-drawer-in-ltr'} relative z-10 flex h-full w-full max-w-[376px] flex-col border-s border-[var(--agq-border-strong)] bg-[var(--agq-card)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl`}
                   >
-                    {/* Header: Brand + Close */}
-                    <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--agq-border)] px-5 py-4">
-                      <div className="flex items-center gap-2.5 min-w-0" dir="ltr">
+                    {/* 1) Clean Drawer Brand & Close Header */}
+                    <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-3.5 pb-3">
+                      <div className="flex min-w-0 items-center gap-2.5" dir="ltr">
                         <BrandMark size={24} framed={false} />
-                        <div className="flex flex-col min-w-0">
+                        <div className="flex min-w-0 flex-col">
                           <span className="flex items-center gap-1 font-latin text-[11px] font-bold uppercase tracking-[0.18em] leading-none">
                             <span className="text-[var(--agq-ink)]">ALI</span>
                             <span className="h-[3px] w-[3px] rotate-45 bg-[var(--agq-gold)] shrink-0" aria-hidden="true" />
@@ -459,10 +470,10 @@ export const AppHeader = memo(function AppHeader({
                           <span className="mt-1 flex items-center gap-1.5 font-mono text-[10.5px] leading-none text-[var(--agq-muted)] tabular-nums">
                             <span>XAU/USD</span>
                             <span aria-hidden="true">·</span>
-                            <span className="font-semibold text-[var(--agq-ink)]">{formatPrice(livePrice, symbol)}</span>
+                            <span className="font-bold text-[var(--agq-ink)]">{formatPrice(livePrice, symbol)}</span>
                             {livePrice !== null && (
                               <span
-                                className={`font-semibold ${
+                                className={`font-bold ${
                                   changePct >= 0 ? 'text-[var(--agq-bull)]' : 'text-[var(--agq-bear)]'
                                 }`}
                               >
@@ -478,309 +489,315 @@ export const AppHeader = memo(function AppHeader({
                         type="button"
                         onClick={() => setMainMenuOpen(false)}
                         aria-label={isAr ? 'إغلاق القائمة' : 'Close menu'}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-border)] bg-[var(--agq-surface)]/60 text-[var(--agq-muted)] transition-colors hover:border-[var(--agq-gold-border)] hover:text-[var(--agq-ink)] cursor-pointer"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)] hover:text-[var(--agq-ink)] cursor-pointer"
                       >
-                        <X className="h-4 w-4" />
+                        <X className="h-4.5 w-4.5" />
                       </button>
                     </div>
 
-                    {/* Scrollable Command Body */}
-                    <div className="flex flex-1 flex-col gap-6 overflow-y-auto overscroll-contain px-5 py-5">
-                      {/* Zone 1: 2x2 Primary Workspace Grid */}
-                      <section className="flex flex-col gap-2.5">
-                        <h2 className="px-0.5 text-[11px] font-semibold text-[var(--agq-subtle)]">
-                          {isAr ? 'مساحات العمل' : 'Workspaces'}
-                        </h2>
+                    {/* 2) Crisp 2-Tab Rail (Navigation | Settings) */}
+                    <div
+                      role="tablist"
+                      aria-label={isAr ? 'أقسام القائمة' : 'Menu Sections'}
+                      className="grid shrink-0 grid-cols-2 border-y border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-2"
+                    >
+                      {(
+                        [
+                          { id: 'nav', label: isAr ? 'التنقل' : 'Navigate', icon: Compass },
+                          { id: 'settings', label: isAr ? 'الإعدادات' : 'Settings', icon: Settings },
+                        ] as const
+                      ).map((tItem) => {
+                        const Icon = tItem.icon;
+                        const active = menuTab === tItem.id;
+                        return (
+                          <button
+                            key={tItem.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setMenuTab(tItem.id)}
+                            className={`relative flex h-11 items-center justify-center gap-2 text-[12px] transition-colors whitespace-nowrap cursor-pointer ${
+                              active
+                                ? 'font-extrabold text-[var(--agq-gold)]'
+                                : 'font-semibold text-[var(--agq-muted)] hover:text-[var(--agq-ink)]'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" />
+                            <span>{tItem.label}</span>
+                            {active && (
+                              <span className="absolute inset-x-4 bottom-0 h-[2.5px] rounded-t-full bg-[var(--agq-gold)]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                        <div className="grid grid-cols-2 gap-2.5">
-                          {[
-                            {
-                              id: 'data',
-                              title: isAr ? 'مركز البيانات' : 'Data Center',
-                              sub: isAr ? 'السيولة والعمق' : 'Liquidity & Depth',
-                              icon: Database,
-                              featured: true,
-                              onClick: () =>
-                                runMenuAction(() => {
-                                  if (tab !== 'terminal') onChangeTab('terminal');
-                                  onOpenDesk('overview');
-                                }),
-                            },
-                            {
-                              id: 'intel',
-                              title: isAr ? 'الذكاء والصفقة' : 'Intelligence',
-                              sub: isAr ? 'قرار IFCA والمخاطر' : 'IFCA & Risk',
-                              icon: Sparkles,
-                              featured: false,
-                              onClick: () =>
-                                runMenuAction(() => {
-                                  if (tab !== 'terminal') onChangeTab('terminal');
-                                  onOpenDesk('intel');
-                                }),
-                            },
-                            {
-                              id: 'perf',
-                              title: isAr ? 'الباكتيست' : 'Backtest',
-                              sub: isAr ? 'تحقق 1m والسبريد' : '1m Audit & Stress',
-                              icon: BarChart3,
-                              featured: false,
-                              onClick: () =>
-                                runMenuAction(() => {
-                                  if (tab !== 'terminal') onChangeTab('terminal');
-                                  onOpenDesk('perf');
-                                }),
-                            },
-                            {
-                              id: 'layers',
-                              title: isAr ? 'الطبقات' : 'Layers',
-                              sub: isAr ? 'OB / FVG / CVD' : 'OB / FVG / CVD',
-                              icon: Layers,
-                              featured: false,
-                              onClick: () =>
-                                runMenuAction(() => {
-                                  if (tab !== 'terminal') onChangeTab('terminal');
-                                  onOpenDesk('layers');
-                                }),
-                            },
-                          ].map((tile) => {
-                            const Icon = tile.icon;
-                            return (
+                    {/* 3) Scrollable Body on Quiet Neutral Canvas */}
+                    <div className="flex-1 overflow-y-auto overscroll-contain bg-[var(--agq-bg)] px-4 py-4">
+                      {menuTab === 'nav' ? (
+                        <div className="flex flex-col gap-4">
+                          {/* Primary Destinations + Desk Switchboard Card */}
+                          <section className="overflow-hidden rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] shadow-sm">
+                            {/* Top 2 Primary App Views */}
+                            <div className="grid grid-cols-2 divide-x divide-[var(--agq-border)] border-b border-[var(--agq-border)]">
                               <button
-                                key={tile.id}
                                 type="button"
-                                onClick={tile.onClick}
-                                className={`group flex min-h-[86px] flex-col justify-between rounded-xl border p-3.5 text-start transition-colors duration-150 cursor-pointer ${
-                                  tile.featured
-                                    ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)]/55 hover:bg-[var(--agq-gold-soft)]'
-                                    : 'border-[var(--agq-border)] bg-[var(--agq-surface)]/45 hover:border-[var(--agq-gold-border)] hover:bg-[var(--agq-surface)]'
+                                onClick={() => runMenuAction(() => onChangeTab('terminal'))}
+                                className={`flex h-12 items-center justify-center gap-2 px-3 text-[12px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                  tab === 'terminal'
+                                    ? 'bg-[var(--agq-ink)] text-[var(--agq-card)]'
+                                    : 'text-[var(--agq-ink)] hover:bg-[var(--agq-surface)]/55'
                                 }`}
                               >
-                                <div className="flex w-full items-center justify-between gap-2">
-                                  <Icon
-                                    className={`h-4 w-4 shrink-0 ${
-                                      tile.featured
-                                        ? 'text-[var(--agq-gold)]'
-                                        : 'text-[var(--agq-muted)] group-hover:text-[var(--agq-gold)]'
-                                    }`}
-                                  />
-                                  <ArrowUpRight
-                                    className={`h-3.5 w-3.5 shrink-0 opacity-45 transition-transform duration-150 group-hover:opacity-100 ${
-                                      tile.featured ? 'text-[var(--agq-gold)]' : 'text-[var(--agq-muted)]'
-                                    }`}
-                                  />
-                                </div>
-                                <div className="mt-2.5">
-                                  <div className="truncate text-[13px] font-bold leading-snug text-[var(--agq-ink)]">
-                                    {tile.title}
-                                  </div>
-                                  <div className="mt-0.5 truncate text-[10.5px] leading-snug text-[var(--agq-muted)]">
-                                    {tile.sub}
-                                  </div>
-                                </div>
+                                <TrendingUp className="h-4 w-4 shrink-0" />
+                                <span>{isAr ? 'الشارت الحي' : 'Live Chart'}</span>
                               </button>
-                            );
-                          })}
-                        </div>
 
-                        {/* Secondary View Switcher: Live Chart & Journal */}
-                        <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => runMenuAction(() => onChangeTab('terminal'))}
-                            className={`flex h-11 items-center justify-between gap-2 rounded-xl border px-3 text-[12px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                              tab === 'terminal'
-                                ? 'border-[var(--agq-gold-border)] bg-[var(--agq-surface)] text-[var(--agq-gold)]'
-                                : 'border-[var(--agq-border)] bg-transparent text-[var(--agq-ink)] hover:bg-[var(--agq-surface)]/70'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <TrendingUp className="h-3.5 w-3.5 shrink-0" />
-                              <span className="truncate">{isAr ? 'الشارت الحي' : 'Live Chart'}</span>
-                            </span>
-                            <NavArrow className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => runMenuAction(() => onChangeTab('journal'))}
+                                className={`flex h-12 items-center justify-center gap-2 px-3 text-[12px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                                  tab === 'journal'
+                                    ? 'bg-[var(--agq-ink)] text-[var(--agq-card)]'
+                                    : 'text-[var(--agq-ink)] hover:bg-[var(--agq-surface)]/55'
+                                }`}
+                              >
+                                <BookOpen className="h-4 w-4 shrink-0" />
+                                <span>{isAr ? 'السجل' : 'Journal'}</span>
+                                <span className="font-mono text-[11px] font-extrabold opacity-75 tabular-nums">
+                                  ({journalCount})
+                                </span>
+                              </button>
+                            </div>
 
-                          <button
-                            type="button"
-                            onClick={() => runMenuAction(() => onChangeTab('journal'))}
-                            className={`flex h-11 items-center justify-between gap-2 rounded-xl border px-3 text-[12px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                              tab === 'journal'
-                                ? 'border-[var(--agq-gold-border)] bg-[var(--agq-surface)] text-[var(--agq-gold)]'
-                                : 'border-[var(--agq-border)] bg-transparent text-[var(--agq-ink)] hover:bg-[var(--agq-surface)]/70'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                              <span className="truncate">{isAr ? 'السجل' : 'Journal'}</span>
-                            </span>
-                            <span className="font-mono text-[10.5px] font-semibold text-[var(--agq-muted)] tabular-nums shrink-0">
-                              {journalCount}
-                            </span>
-                          </button>
-                        </div>
-                      </section>
+                            {/* Unified Desk Workspaces List */}
+                            <div className="divide-y divide-[var(--agq-border)]">
+                              {[
+                                {
+                                  id: 'overview' as DeskTab,
+                                  title: isAr ? 'مركز البيانات والسوق' : 'Market & Data Center',
+                                  sub: isAr ? 'السيولة، العمق الحي، والأخبار' : 'Liquidity, L2 depth & macro',
+                                  icon: Database,
+                                  accent: true,
+                                },
+                                {
+                                  id: 'intel' as DeskTab,
+                                  title: isAr ? 'الذكاء والصفقة النشطة' : 'Intelligence & Setup',
+                                  sub: isAr ? 'حكم محكمة IFCA وحارس المخاطر' : 'IFCA Court & risk guard',
+                                  icon: Sparkles,
+                                  accent: false,
+                                },
+                                {
+                                  id: 'perf' as DeskTab,
+                                  title: isAr ? 'الباكتيست والمعايرة' : 'Backtest & Calibration',
+                                  sub: isAr ? 'تحقق 1m، DSR، واختبار السبريد' : '1m audit, DSR & spread stress',
+                                  icon: BarChart3,
+                                  accent: false,
+                                },
+                                {
+                                  id: 'layers' as DeskTab,
+                                  title: isAr ? 'طبقات ومؤشرات الشارت' : 'Chart Overlays & Layers',
+                                  sub: isAr ? 'OB / FVG / OTE / الجلسات / CVD' : 'OB / FVG / OTE / Sessions / CVD',
+                                  icon: Layers,
+                                  accent: false,
+                                },
+                              ].map((row) => {
+                                const Icon = row.icon;
+                                return (
+                                  <button
+                                    key={row.id}
+                                    type="button"
+                                    onClick={() =>
+                                      runMenuAction(() => {
+                                        if (tab !== 'terminal') onChangeTab('terminal');
+                                        onOpenDesk(row.id);
+                                      })
+                                    }
+                                    className="group flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-3 text-start transition-colors hover:bg-[var(--agq-surface)]/50 cursor-pointer"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-3">
+                                      <Icon
+                                        className={`h-4 w-4 shrink-0 ${
+                                          row.accent
+                                            ? 'text-[var(--agq-gold)]'
+                                            : 'text-[var(--agq-muted)] group-hover:text-[var(--agq-gold)]'
+                                        }`}
+                                      />
+                                      <div className="flex min-w-0 flex-col">
+                                        <span className="truncate text-[12px] font-bold text-[var(--agq-ink)]">
+                                          {row.title}
+                                        </span>
+                                        <span className="mt-0.5 truncate text-[10.5px] text-[var(--agq-muted)]">
+                                          {row.sub}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <NavArrow className="h-4 w-4 shrink-0 text-[var(--agq-subtle)] transition-colors group-hover:text-[var(--agq-ink)]" />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </section>
 
-                      {/* Zone 2: Quick Timeframe Pad (4x2) */}
-                      {tab === 'terminal' && (
-                        <section className="flex flex-col gap-2.5">
-                          <div className="flex items-center justify-between px-0.5">
-                            <h2 className="text-[11px] font-semibold text-[var(--agq-subtle)]">
-                              {isAr ? 'الإطار الزمني' : 'Timeframe'}
-                            </h2>
-                            <span dir="ltr" className="font-mono text-[11px] font-bold text-[var(--agq-gold)] tabular-nums">
-                              {interval.toUpperCase()}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-4 gap-1.5" dir="ltr">
-                            {allTimeframes.map((iv) => {
-                              const active = interval === iv;
-                              return (
-                                <button
-                                  key={iv}
-                                  type="button"
-                                  onClick={() => runMenuAction(() => onChangeInterval(iv))}
-                                  className={`flex h-10 items-center justify-center rounded-lg border font-mono text-[11.5px] transition-colors whitespace-nowrap cursor-pointer ${
-                                    active
-                                      ? 'border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] font-bold text-[var(--agq-gold)]'
-                                      : 'border-[var(--agq-border)] bg-[var(--agq-surface)]/35 font-medium text-[var(--agq-muted)] hover:border-[var(--agq-border-strong)] hover:text-[var(--agq-ink)]'
-                                  }`}
+                          {/* Quick Timeframe Pad (4x2) */}
+                          {tab === 'terminal' && (
+                            <section className="overflow-hidden rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] shadow-sm">
+                              <div className="flex items-center justify-between border-b border-[var(--agq-border)] px-4 py-2.5">
+                                <h3 className="text-[12px] font-extrabold text-[var(--agq-ink)]">
+                                  {isAr ? 'الإطار الزمني' : 'Timeframe'}
+                                </h3>
+                                <span
+                                  dir="ltr"
+                                  className="font-mono text-[11px] font-extrabold text-[var(--agq-gold)] tabular-nums"
                                 >
-                                  {iv.toUpperCase()}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </section>
-                      )}
+                                  {interval.toUpperCase()}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-4 divide-x divide-y divide-[var(--agq-border)]" dir="ltr">
+                                {allTimeframes.map((iv) => {
+                                  const active = interval === iv;
+                                  return (
+                                    <button
+                                      key={iv}
+                                      type="button"
+                                      onClick={() => runMenuAction(() => onChangeInterval(iv))}
+                                      className={`flex h-11 items-center justify-center font-mono text-[11.5px] transition-colors whitespace-nowrap cursor-pointer ${
+                                        active
+                                          ? 'bg-[var(--agq-ink)] font-extrabold text-[var(--agq-card)]'
+                                          : 'font-bold text-[var(--agq-muted)] hover:bg-[var(--agq-surface)]/55 hover:text-[var(--agq-ink)]'
+                                      }`}
+                                    >
+                                      {iv.toUpperCase()}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </section>
+                          )}
 
-                      {/* Zone 3: Chart Quick Controls */}
-                      {tab === 'terminal' && (
-                        <section className="flex flex-col gap-2.5">
-                          <h2 className="px-0.5 text-[11px] font-semibold text-[var(--agq-subtle)]">
-                            {isAr ? 'أدوات الشارت' : 'Chart Controls'}
-                          </h2>
-                          <div className="grid grid-cols-4 gap-1.5">
-                            {[
-                              { label: isAr ? 'ملاءمة' : 'Fit', icon: Crosshair, onClick: onAutoFit, spin: false },
-                              { label: isAr ? 'الأحدث' : 'Latest', icon: SkipForward, onClick: onJumpLatest, spin: false },
-                              { label: isAr ? 'تحديث' : 'Sync', icon: RefreshCw, onClick: onRefresh, spin: loading },
-                              { label: isAr ? 'تكبير' : 'Full', icon: Maximize2, onClick: onToggleFullscreen, spin: false },
-                            ].map((act) => {
-                              const Icon = act.icon;
-                              return (
-                                <button
-                                  key={act.label}
-                                  type="button"
-                                  onClick={() => runMenuAction(act.onClick)}
-                                  className="flex h-[54px] flex-col items-center justify-center gap-1 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/35 text-[10.5px] font-medium text-[var(--agq-muted)] transition-colors hover:border-[var(--agq-gold-border)] hover:text-[var(--agq-ink)] whitespace-nowrap cursor-pointer"
-                                >
-                                  <Icon className={`h-4 w-4 shrink-0 ${act.spin ? 'animate-spin text-[var(--agq-gold)]' : ''}`} />
-                                  <span>{act.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                          {/* Chart Hardware Controls & Side Panel */}
+                          {tab === 'terminal' && (
+                            <section className="overflow-hidden rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] shadow-sm">
+                              <div className="grid grid-cols-4 divide-x divide-[var(--agq-border)] border-b border-[var(--agq-border)]">
+                                {[
+                                  { label: isAr ? 'ملاءمة' : 'Fit', icon: Crosshair, onClick: onAutoFit, spin: false },
+                                  { label: isAr ? 'الأحدث' : 'Latest', icon: SkipForward, onClick: onJumpLatest, spin: false },
+                                  { label: isAr ? 'تحديث' : 'Sync', icon: RefreshCw, onClick: onRefresh, spin: loading },
+                                  { label: isAr ? 'تكبير' : 'Full', icon: Maximize2, onClick: onToggleFullscreen, spin: false },
+                                ].map((act) => {
+                                  const Icon = act.icon;
+                                  return (
+                                    <button
+                                      key={act.label}
+                                      type="button"
+                                      onClick={() => runMenuAction(act.onClick)}
+                                      className="flex h-13 flex-col items-center justify-center gap-1 text-[10.5px] font-bold text-[var(--agq-muted)] transition-colors hover:bg-[var(--agq-surface)]/55 hover:text-[var(--agq-ink)] whitespace-nowrap cursor-pointer"
+                                    >
+                                      <Icon className={`h-4 w-4 shrink-0 ${act.spin ? 'animate-spin text-[var(--agq-gold)]' : ''}`} />
+                                      <span>{act.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
 
-                          <button
-                            type="button"
-                            onClick={() => runMenuAction(onToggleDesk)}
-                            className="flex h-11 w-full items-center justify-between rounded-xl border border-[var(--agq-border)] bg-transparent px-3.5 text-[12px] font-medium text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-surface)]/70 cursor-pointer"
-                          >
-                            <span className="flex items-center gap-2.5 min-w-0">
-                              {deskOpen ? (
-                                <PanelRightClose className="h-4 w-4 shrink-0 text-[var(--agq-gold)]" />
-                              ) : (
-                                <PanelRightOpen className="h-4 w-4 shrink-0 text-[var(--agq-muted)]" />
-                              )}
-                              <span className="truncate">
-                                {deskOpen
-                                  ? isAr
-                                    ? 'إخفاء اللوحة الجانبية'
-                                    : 'Hide Side Panel'
-                                  : isAr
-                                    ? 'إظهار اللوحة الجانبية'
-                                    : 'Show Side Panel'}
-                              </span>
-                            </span>
-                            <span className="font-mono text-[10.5px] text-[var(--agq-subtle)]">
-                              {deskOpen ? (isAr ? 'مفتوحة' : 'Open') : isAr ? 'مخفية' : 'Hidden'}
-                            </span>
-                          </button>
-                        </section>
+                              <button
+                                type="button"
+                                onClick={() => runMenuAction(onToggleDesk)}
+                                className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-[12px] font-bold text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-surface)]/50 cursor-pointer"
+                              >
+                                <span className="flex min-w-0 items-center gap-2.5">
+                                  {deskOpen ? (
+                                    <PanelRightClose className="h-4 w-4 shrink-0 text-[var(--agq-gold)]" />
+                                  ) : (
+                                    <PanelRightOpen className="h-4 w-4 shrink-0 text-[var(--agq-muted)]" />
+                                  )}
+                                  <span className="truncate">
+                                    {deskOpen
+                                      ? isAr
+                                        ? 'إخفاء مكتب الذكاء'
+                                        : 'Hide Intelligence Desk'
+                                      : isAr
+                                        ? 'إظهار مكتب الذكاء'
+                                        : 'Show Intelligence Desk'}
+                                  </span>
+                                </span>
+                                <span className="font-mono text-[10.5px] font-bold text-[var(--agq-muted)]">
+                                  {deskOpen ? (isAr ? 'مفتوح' : 'Open') : isAr ? 'مخفي' : 'Hidden'}
+                                </span>
+                              </button>
+                            </section>
+                          )}
+                        </div>
+                      ) : (
+                        <MenuSettingsPanel
+                          settings={settings}
+                          onUpdateSettings={onUpdateSettings}
+                          engineMode={engineMode}
+                          onToggleEngineMode={onToggleEngineMode}
+                          soundAlerts={soundAlerts}
+                          onToggleSound={onToggleSound}
+                          theme={theme}
+                          onToggleTheme={onToggleTheme}
+                          lang={lang}
+                          onToggleLang={onToggleLang}
+                          autoSyncEnabled={autoSyncEnabled}
+                          onToggleAutoSync={onToggleAutoSync}
+                        />
                       )}
                     </div>
 
-                    {/* Zone 4: Pinned Symmetric 2x2 Control Center Footer */}
-                    <div className="shrink-0 border-t border-[var(--agq-border)] bg-[var(--agq-surface)]/35 px-5 py-4">
-                      <div className="grid grid-cols-2 gap-2">
-                        {/* Engine Mode Toggle */}
-                        <button
-                          type="button"
-                          onClick={onToggleEngineMode}
-                          className="flex h-12 items-center justify-between gap-2 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-3 text-start transition-colors hover:border-[var(--agq-gold-border)] cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <Scale className="h-4 w-4 shrink-0 text-[var(--agq-gold)]" />
-                            <span className="flex flex-col min-w-0">
-                              <span className="text-[10px] leading-tight text-[var(--agq-subtle)]">
-                                {isAr ? 'المحرك' : 'Engine'}
-                              </span>
-                              <span className="truncate font-mono text-[11.5px] font-bold leading-tight text-[var(--agq-ink)]">
-                                {engineMode === 'IFCA' ? 'IFCA' : isAr ? 'أساسي' : 'Base'}
-                                {ifcaCounts ? ` · ${engineMode === 'IFCA' ? `${ifcaCounts.approved}/${ifcaCounts.total}` : ifcaCounts.total}` : ''}
-                              </span>
-                            </span>
-                          </span>
-                        </button>
+                    {/* 4) Compact Single-Row Quick Controls Footer */}
+                    <div className="grid shrink-0 grid-cols-4 divide-x divide-[var(--agq-border)] border-t border-[var(--agq-border-strong)] bg-[var(--agq-card)]">
+                      <button
+                        type="button"
+                        onClick={onToggleEngineMode}
+                        className="flex h-12 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-bold text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-surface)]/55 whitespace-nowrap cursor-pointer"
+                        title={isAr ? 'تبديل وضع المحرك' : 'Toggle Engine Mode'}
+                      >
+                        <Scale className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+                        <span className="font-mono text-[9.5px]">
+                          {engineMode === 'IFCA' ? 'IFCA' : isAr ? 'أساسي' : 'Base'}
+                          {ifcaCounts ? ` ${ifcaCounts.approved}/${ifcaCounts.total}` : ''}
+                        </span>
+                      </button>
 
-                        {/* Sound Alerts Toggle */}
-                        <button
-                          type="button"
-                          onClick={onToggleSound}
-                          className="flex h-12 items-center justify-between gap-2 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-3 text-start transition-colors hover:border-[var(--agq-gold-border)] cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2 min-w-0">
-                            {soundAlerts ? (
-                              <Volume2 className="h-4 w-4 shrink-0 text-[var(--agq-bull)]" />
-                            ) : (
-                              <VolumeX className="h-4 w-4 shrink-0 text-[var(--agq-muted)]" />
-                            )}
-                            <span className="flex flex-col min-w-0">
-                              <span className="text-[10px] leading-tight text-[var(--agq-subtle)]">
-                                {isAr ? 'الصوت' : 'Sound'}
-                              </span>
-                              <span className="truncate text-[11.5px] font-bold leading-tight text-[var(--agq-ink)]">
-                                {soundAlerts ? (isAr ? 'مفعّل' : 'On') : isAr ? 'صامت' : 'Off'}
-                              </span>
-                            </span>
-                          </span>
-                          <SwitchKnob on={soundAlerts} />
-                        </button>
+                      <button
+                        type="button"
+                        onClick={onToggleSound}
+                        className="flex h-12 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-bold text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-surface)]/55 whitespace-nowrap cursor-pointer"
+                        title={isAr ? 'تبديل الصوت' : 'Toggle Sound'}
+                      >
+                        {soundAlerts ? (
+                          <Volume2 className="h-3.5 w-3.5 text-[var(--agq-bull)]" />
+                        ) : (
+                          <VolumeX className="h-3.5 w-3.5 text-[var(--agq-muted)]" />
+                        )}
+                        <span>{soundAlerts ? (isAr ? 'مفعّل' : 'Sound') : isAr ? 'صامت' : 'Muted'}</span>
+                      </button>
 
-                        {/* Theme Toggle */}
-                        <button
-                          type="button"
-                          onClick={onToggleTheme}
-                          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-3 text-[11.5px] font-semibold text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold-border)] whitespace-nowrap cursor-pointer"
-                        >
-                          {theme === 'light' ? (
-                            <Moon className="h-3.5 w-3.5 shrink-0 text-[var(--agq-gold)]" />
-                          ) : (
-                            <Sun className="h-3.5 w-3.5 shrink-0 text-[var(--agq-gold)]" />
-                          )}
-                          <span>{theme === 'light' ? (isAr ? 'الوضع الليلي' : 'Dark Mode') : isAr ? 'الوضع النهاري' : 'Light Mode'}</span>
-                        </button>
+                      <button
+                        type="button"
+                        onClick={onToggleTheme}
+                        className="flex h-12 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-bold text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-surface)]/55 whitespace-nowrap cursor-pointer"
+                        title={isAr ? 'تبديل المظهر' : 'Toggle Theme'}
+                      >
+                        {theme === 'light' ? (
+                          <Moon className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+                        ) : (
+                          <Sun className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+                        )}
+                        <span>{theme === 'light' ? (isAr ? 'ليلي' : 'Dark') : isAr ? 'نهاري' : 'Light'}</span>
+                      </button>
 
-                        {/* Language Toggle */}
-                        <button
-                          type="button"
-                          onClick={onToggleLang}
-                          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-card)] px-3 text-[11.5px] font-semibold text-[var(--agq-ink)] transition-colors hover:border-[var(--agq-gold-border)] whitespace-nowrap cursor-pointer"
-                        >
-                          <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--agq-gold)]" />
-                          <span>{isAr ? 'English' : 'العربية'}</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={onToggleLang}
+                        className="flex h-12 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-bold text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-surface)]/55 whitespace-nowrap cursor-pointer"
+                        title={isAr ? 'تغيير اللغة' : 'Switch Language'}
+                      >
+                        <Globe className="h-3.5 w-3.5 text-[var(--agq-gold)]" />
+                        <span>{isAr ? 'English' : 'العربية'}</span>
+                      </button>
                     </div>
                   </div>
                 </div>,

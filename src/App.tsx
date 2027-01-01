@@ -2010,6 +2010,10 @@ export default function App() {
           onRefresh={handleRefresh}
           loading={loading}
           journalCount={journal.length}
+          settings={currentSettings}
+          onUpdateSettings={updateSettings}
+          autoSyncEnabled={autoJournalEnabled}
+          onToggleAutoSync={() => setAutoJournalEnabled((v) => !v)}
           t={t}
           lang={lang}
         />
