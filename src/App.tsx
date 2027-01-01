@@ -9,6 +9,7 @@ import { TrapCageOverlay } from './components/TrapCageOverlay';
 import { useFirebaseAuth } from './contexts/FirebaseContext';
 import { useEconomicCalendar } from './hooks/useEconomicCalendar';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
+import { useAutoTickBacktest } from './hooks/useAutoTickBacktest';
 import { useMacroIntel } from './hooks/useMacroIntel';
 import { useThrottledValue } from './hooks/useThrottledValue';
 import { TRANSLATIONS } from './i18n/translations';
@@ -1010,6 +1011,14 @@ export default function App() {
   const rawSnapshot = computed?.snapshot ?? null;
   const backtest = computed?.backtest ?? null;
 
+  const autoBacktest = useAutoTickBacktest({
+    symbol,
+    interval,
+    backtest,
+    settings: currentSettings,
+    enabled: true,
+  });
+
   const ifcaBundle = useMemo(() => {
     if (!rawSnapshot) return null;
     return evaluateIfcaBundle(rawSnapshot, backtest, seedJournalEntries);
@@ -1956,6 +1965,7 @@ export default function App() {
           onTrainAll: () => void handleTriggerDeepTrainAll(),
         };
       })()}
+      autoBacktest={autoBacktest}
       isOverlayMode={isOverlayMode}
       requestedDeskTab={requestedDeskTab}
       t={t}

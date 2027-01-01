@@ -62,6 +62,8 @@ import {
 import { MacroIntelCard } from './desk/MacroIntelCard';
 import { FeedConnectionCard, type FeedConnectionInfo } from './desk/FeedConnectionCard';
 import { DeepTrainingCard, type DeepTrainingInfo } from './desk/DeepTrainingCard';
+import { AutoBacktestCard } from './desk/AutoBacktestCard';
+import type { AutoTickBacktestState } from '../hooks/useAutoTickBacktest';
 
 export type DeskTab = 'overview' | 'intel' | 'journal' | 'perf' | 'layers';
 
@@ -104,6 +106,7 @@ interface IntelligenceDeskProps {
   macro?: MacroPayload | null;
   connectionInfo?: FeedConnectionInfo | null;
   trainingInfo?: DeepTrainingInfo | null;
+  autoBacktest?: AutoTickBacktestState | null;
   isOverlayMode?: boolean;
   requestedDeskTab?: { tab: DeskTab; nonce: number } | null;
   t: Translations;
@@ -149,6 +152,7 @@ export function IntelligenceDesk({
   macro = null,
   connectionInfo = null,
   trainingInfo = null,
+  autoBacktest = null,
   isOverlayMode = false,
   requestedDeskTab = null,
   t,
@@ -1154,6 +1158,7 @@ export function IntelligenceDesk({
                 />
               )}
               {trainingInfo && <DeepTrainingCard info={trainingInfo} lang={lang} />}
+              {autoBacktest && <AutoBacktestCard state={autoBacktest} lang={lang} />}
             </div>
           )}
 

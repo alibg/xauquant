@@ -32,6 +32,14 @@ import {
   mergeArchiveCandles,
   resolveArchiveMerge,
 } from './src/services/historicalArchive.ts';
+import {
+  computeAutoBacktestSuite,
+  parseDukascopyTickFile,
+  verifyTradesWithSubBars,
+  verifyTradesWithTicks,
+} from './src/quant/precisionBacktest.ts';
+import { createInitialBayesianState } from './src/quant/bayesianMarkov.ts';
+import type { BacktestMetrics, BacktestResult, BacktestTrade } from './src/quant/types.ts';
 
 let passed = 0;
 function check(name: string, fn: () => void): void {
@@ -349,6 +357,152 @@ check('10. Source-isolated archive merge and forming-candle detection prevent co
   assert.equal(isCandleStillForming(openSec, '15m', openSec + 900), false);
   assert.equal(isCandleStillForming(openSec, '1h', openSec + 3599), true);
   assert.equal(isCandleStillForming(openSec, '1h', openSec + 3600), false);
+});
+
+check('11. Dukascopy tick parser handles CSV/JSON safely and rejects wide/invalid rows', () => {
+  const csv = [
+    'Gmt time,Ask,Bid,AskVolume,BidVolume',
+    '02.01.2026 14:30:05.123,2650.50,2650.20,1.5,2.0',
+    '02.01.2026 14:30:06.500,2650.80,2650.50,1.0,1.2',
+    '02.01.2026 14:30:07.000,2900.00,2600.00,1.0,1.0', // wide spread > 50 rejected
+    'bad-line,abc,def',
+  ].join('\n');
+  const fromCsv = parseDukascopyTickFile(csv);
+  assert.equal(fromCsv.length, 2);
+  assert.equal(fromCsv[0].ask, 2650.5);
+  assert.equal(fromCsv[0].bid, 2650.2);
+  assert.equal(fromCsv[0].askVol, 1.5);
+  assert.equal(fromCsv[0].bidVol, 2.0);
+
+  const fromJson = parseDukascopyTickFile(
+    JSON.stringify([
+      { timestamp: 1767364205123, askPrice: 2650.6, bidPrice: 2650.3, askVolume: 2, bidVolume: 3 },
+      { timestamp: 1767364206123, askPrice: 2651.0, bidPrice: 2650.7, askVolume: 1, bidVolume: 1 },
+      { timestamp: 1767364207123, askPrice: 2800.0, bidPrice: 2650.0 }, // wide spread rejected
+    ]),
+  );
+  assert.equal(fromJson.length, 2);
+  assert.ok(fromJson[0].timeSec > 1_700_000_000 && fromJson[0].timeSec < 2_000_000_000);
+});
+
+check('12. Intrabar 1m audit, Bid/Ask tick replay, and spread stress suite work conservatively', () => {
+  const settings = {
+    ...hydrateSettingsMap({}).XAUUSD,
+    spreadCost: 0.3,
+    commissionPct: 0.002,
+    useBreakeven: false,
+    usePartialTp: false,
+    targetTp: 'TP2' as const,
+  };
+
+  const t0 = 1767364200; // 2026-01-02T14:30:00Z
+  const trade: BacktestTrade = {
+    id: 'tr-1',
+    signalId: 'sig-1',
+    direction: 'BOTTOM_LONG',
+    pattern: 'STOP_HUNT_LONG',
+    patternLabelAr: 'كنس سيولة',
+    patternLabelEn: 'Liquidity Sweep',
+    entryTime: t0,
+    exitTime: t0 + 900,
+    entryPrice: 2650,
+    exitPrice: 2660,
+    stopLoss: 2645,
+    targetPrice: 2660,
+    exitReason: 'TP',
+    grossR: 2,
+    netR: 1.9,
+    pnlUsd: 190,
+    equityAfter: 10190,
+    posterior: 0.62,
+    sampleSegment: 'OUT_OF_SAMPLE',
+    barsHeld: 1,
+  };
+
+  // Hidden intrabar SL before TP inside a 1m candle sequence
+  const subBars = [
+    { time: t0, open: 2650, high: 2651, low: 2644.5, close: 2645.5, volume: 10 }, // hits SL first!
+    { time: t0 + 60, open: 2646, high: 2661, low: 2646, close: 2660, volume: 12 }, // hits TP later
+  ];
+  const subReport = verifyTradesWithSubBars({ trades: [trade], subBars, interval: '15m', settings });
+  assert.equal(subReport.coveredTrades, 1);
+  assert.equal(subReport.flippedToSlCount, 1);
+  assert.equal(subReport.rows[0].verifiedReason, 'SL');
+  assert.ok(subReport.verifiedNetR < 0);
+
+  // Tick-by-tick Bid/Ask replay with exact Ask entry / Bid exit
+  const ticks = [
+    { timeSec: t0, ask: 2650.4, bid: 2650.0, askVol: 1, bidVol: 1 }, // spread 0.40
+    { timeSec: t0 + 30, ask: 2655.6, bid: 2655.0, askVol: 1, bidVol: 1 }, // spread 0.60
+    { timeSec: t0 + 60, ask: 2660.5, bid: 2660.1, askVol: 1, bidVol: 1 }, // spread 0.40, Bid hits TP 2660
+  ];
+  const tickReport = verifyTradesWithTicks({ trades: [trade], ticks, settings });
+  assert.equal(tickReport.coveredTrades, 1);
+  assert.equal(tickReport.confirmedCount, 1);
+  assert.equal(tickReport.meanSpread, 0.467);
+  assert.equal(tickReport.maxSpread, 0.6);
+  assert.ok(tickReport.verifiedNetR > 1.8 && tickReport.verifiedNetR < 2.0);
+
+  // Spread stress suite: LOW_SAMPLE (<15) vs ROBUST (>=15) vs SENSITIVE
+  const mkMetrics = (expectancyR: number): BacktestMetrics => ({
+    totalTrades: 20,
+    wins: 12,
+    losses: 8,
+    winRatePct: 60,
+    avgR: expectancyR,
+    expectancyR,
+    profitFactor: 1.8,
+    sharpeRatio: 1.4,
+    maxDrawdownR: 2,
+    maxDrawdownPct: 2,
+    totalReturnPct: 12,
+    netPnlUsd: 1200,
+    avgBarsHeld: 5,
+  });
+
+  const makeBt = (trades: BacktestTrade[], isExp: number, oosExp: number): BacktestResult => ({
+    id: 'bt-1',
+    createdAt: '2026-01-02T15:00:00Z',
+    symbol: 'XAUUSD',
+    interval: '15m',
+    candleCount: 1000,
+    settings,
+    metrics: mkMetrics(oosExp),
+    inSample: mkMetrics(isExp),
+    outOfSample: mkMetrics(oosExp),
+    trades,
+    equityCurve: [],
+    monteCarlo: {
+      iterations: 0,
+      tradeCount: trades.length,
+      p5Equity: 9500,
+      p50Equity: 10000,
+      p95Equity: 10500,
+      p95MaxDdPct: 5,
+      drawdown20ProbPct: 0,
+      p5Curve: [],
+      p50Curve: [],
+      p95Curve: [],
+      samplePaths: [],
+    },
+    patternStats: [],
+    bayesianFinal: createInitialBayesianState(),
+  });
+
+  assert.equal(computeAutoBacktestSuite(makeBt([trade], 0.5, 0.5), settings).verdict, 'LOW_SAMPLE');
+
+  const robustTrades = Array.from({ length: 20 }, (_, i) => ({
+    ...trade,
+    id: `r-${i}`,
+    netR: i % 3 === 0 ? -0.9 : 1.4,
+  }));
+  const robustSuite = computeAutoBacktestSuite(makeBt(robustTrades, 0.6, 0.55), settings);
+  assert.equal(robustSuite.verdict, 'ROBUST');
+  assert.ok(robustSuite.scenarios[0].netR > robustSuite.scenarios[1].netR);
+  assert.ok(robustSuite.scenarios[1].netR > robustSuite.scenarios[2].netR);
+
+  const sensitiveSuite = computeAutoBacktestSuite(makeBt(robustTrades, 0.6, -0.1), settings);
+  assert.equal(sensitiveSuite.verdict, 'SENSITIVE');
 });
 
 console.log(`ALL ${passed} UI logic & session checks passed.`);
