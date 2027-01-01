@@ -52,12 +52,14 @@ import { isTerminalJournalStatus } from '../quant/journalStatus';
 import { BrandMark } from './BrandMark';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { ChartOverlays } from './TradingChart';
+import type { MacroPayload } from '../../shared/macroData';
 import {
   computeRealSessionMetrics,
   REGIME_KEYS,
   SectionLabel,
   SwitchKnob,
 } from './desk/DeskPrimitives';
+import { MacroIntelCard } from './desk/MacroIntelCard';
 
 export type DeskTab = 'overview' | 'intel' | 'journal' | 'perf' | 'layers';
 
@@ -97,6 +99,7 @@ interface IntelligenceDeskProps {
   ifcaCounts?: { approved: number; total: number } | null;
   ifcaPersonalStats?: { scars: number; wins: number } | null;
   unifiedBrain?: UnifiedBrainSummary | null;
+  macro?: MacroPayload | null;
   isOverlayMode?: boolean;
   requestedDeskTab?: { tab: DeskTab; nonce: number } | null;
   t: Translations;
@@ -139,6 +142,7 @@ export function IntelligenceDesk({
   ifcaCounts = null,
   ifcaPersonalStats = null,
   unifiedBrain = null,
+  macro = null,
   isOverlayMode = false,
   requestedDeskTab = null,
   t,
@@ -1133,6 +1137,8 @@ export function IntelligenceDesk({
                   <p className="py-2 text-[11px] text-[var(--agq-muted)]">—</p>
                 )}
               </section>
+
+              <MacroIntelCard macro={macro} lang={lang} />
             </div>
           )}
 

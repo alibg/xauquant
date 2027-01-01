@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest, handleTradesRequest } from './shared/marketApi.ts';
 import { handleCalendarRequest } from './shared/newsCalendar.ts';
+import { handleMacroRequest } from './shared/macroData.ts';
 
 dotenv.config();
 
@@ -165,6 +166,26 @@ app.get('/api/calendar', marketRateLimiter, async (_req: Request, res: Response)
       events: [],
       fetchedAt: new Date().toISOString(),
       source: 'Calendar Unavailable',
+      available: false,
+    });
+  }
+});
+
+app.get('/api/macro', marketRateLimiter, async (_req: Request, res: Response) => {
+  try {
+    const result = await handleMacroRequest();
+    sendMarketResult(res, result);
+  } catch {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      cot: null,
+      dxy: null,
+      us10y: null,
+      macroScore: 0,
+      bias: 'NEUTRAL',
+      summaryAr: 'بيانات الماكرو غير متاحة مؤقتاً.',
+      summaryEn: 'Macro feeds temporarily unavailable.',
+      fetchedAt: new Date().toISOString(),
       available: false,
     });
   }

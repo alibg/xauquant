@@ -30,7 +30,12 @@ interface UseLiveMarketFeedResult {
   setDatasetIsFallback: (value: boolean) => void;
 }
 
-type VenueId = 'binance' | 'okx' | 'bybit';
+type VenueId = 'deriv' | 'binance' | 'okx' | 'bybit';
+
+const DERIV_APP_ID = (() => {
+  const raw = String((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_DERIV_APP_ID ?? '').trim();
+  return /^\d{1,12}$/.test(raw) ? raw : '1089';
+})();
 
 async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
@@ -279,8 +284,8 @@ export function useLiveMarketFeed({
 
   // Real-time Spot Basis Calibration (spotAnchor - rawVenuePrice) so sub-100ms WS ticks track true XAU/USD
   const spotAnchorRef = useRef<{ price: number; updatedAt: number } | null>(null);
-  const venueRawMidRef = useRef<Record<VenueId, number>>({ binance: 0, okx: 0, bybit: 0 });
-  const venueBasisRef = useRef<Record<VenueId, number>>({ binance: 0, okx: 0, bybit: 0 });
+  const venueRawMidRef = useRef<Record<VenueId, number>>({ deriv: 0, binance: 0, okx: 0, bybit: 0 });
+  const venueBasisRef = useRef<Record<VenueId, number>>({ deriv: 0, binance: 0, okx: 0, bybit: 0 });
   const pendingPriceRef = useRef<{ price: number; addVol: number } | null>(null);
   const flushTimerRef = useRef<number | null>(null);
   const uiFlushTimerRef = useRef<number | null>(null);
@@ -416,11 +421,13 @@ export function useLiveMarketFeed({
 
     const activeSockets = new Set<VenueId>();
     const venueSockets: Record<VenueId, WebSocket | null> = {
+      deriv: null,
       binance: null,
       okx: null,
       bybit: null,
     };
     const pingIds: Record<VenueId, number | null> = {
+      deriv: null,
       binance: null,
       okx: null,
       bybit: null,
@@ -446,6 +453,7 @@ export function useLiveMarketFeed({
     };
 
     const venueLastTickAt: Record<VenueId, number> = {
+      deriv: 0,
       binance: 0,
       okx: 0,
       bybit: 0,
@@ -457,14 +465,26 @@ export function useLiveMarketFeed({
       venueRawMidRef.current[venue] = rawPrice;
       venueLastTickAt[venue] = nowMs;
       const anchor = spotAnchorRef.current;
-      if (anchor && venueBasisRef.current[venue] === 0 && Math.abs(anchor.price - rawPrice) / rawPrice <= 0.035) {
+      if (
+        venue !== 'deriv' &&
+        anchor &&
+        venueBasisRef.current[venue] === 0 &&
+        Math.abs(anchor.price - rawPrice) / rawPrice <= 0.035
+      ) {
         venueBasisRef.current[venue] = anchor.price - rawPrice;
       }
-      // Prevent cross-exchange micro-spread ping-pong: prefer one fresh primary venue with auto-failover.
+      // Prefer real OTC spot stream (Deriv frxXAUUSD) when fresh; auto-failover to calibrated venues.
+      const derivFresh = nowMs - venueLastTickAt.deriv < 8_000;
       const binanceFresh = nowMs - venueLastTickAt.binance < 8_000;
       const okxFresh = nowMs - venueLastTickAt.okx < 8_000;
-      const primaryVenue: VenueId = binanceFresh ? 'binance' : okxFresh ? 'okx' : 'bybit';
-      const calibrated = rawPrice + venueBasisRef.current[venue];
+      const primaryVenue: VenueId = derivFresh
+        ? 'deriv'
+        : binanceFresh
+          ? 'binance'
+          : okxFresh
+            ? 'okx'
+            : 'bybit';
+      const calibrated = venue === 'deriv' ? rawPrice : rawPrice + venueBasisRef.current[venue];
       if (venue === primaryVenue) {
         commitPriceTick(calibrated, addVol);
       } else if (addVol > 0) {
@@ -508,6 +528,62 @@ export function useLiveMarketFeed({
         fn();
       }, delayMs);
       reconnectTimers.add(id);
+    };
+
+    // 0. Deriv Read-Only Spot Gold Live Stream (frxXAUUSD — zero login, zero trading credentials)
+    const connectDeriv = (attempt = 0) => {
+      if (!active || hasLiveOrConnectingSocket('deriv')) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const ws = new WebSocket(`wss://ws.derivws.com/websockets/v3?app_id=${DERIV_APP_ID}`);
+        venueSockets.deriv = ws;
+        ws.onopen = () => {
+          activeSockets.add('deriv');
+          syncWsStatus();
+          ws.send(JSON.stringify({ ticks: 'frxXAUUSD', subscribe: 1 }));
+          clearVenuePing('deriv');
+          pingIds.deriv = window.setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ ping: 1 }));
+            }
+          }, 25_000);
+        };
+        ws.onmessage = (ev) => {
+          if (!active) return;
+          try {
+            const msg = JSON.parse(String(ev.data)) as {
+              error?: { message?: string };
+              tick?: { quote?: number; bid?: number; ask?: number };
+            };
+            if (msg.error || !msg.tick) return;
+            const bid = Number(msg.tick.bid);
+            const ask = Number(msg.tick.ask);
+            const quote = Number(msg.tick.quote);
+            const spot =
+              Number.isFinite(bid) && Number.isFinite(ask) && bid > 500 && ask >= bid
+                ? (bid + ask) / 2
+                : quote;
+            if (!Number.isFinite(spot) || spot <= 500) return;
+            const anchorPrice = spotAnchorRef.current?.price;
+            if (anchorPrice && !isPriceCompatible(spot, anchorPrice)) return;
+            recalibrateVenueBases(spot);
+            pushCalibratedVenueTick('deriv', spot, 0);
+          } catch (err) {
+            recordNonFatal('liveFeed:ws:deriv:frame', err);
+          }
+        };
+        ws.onclose = () => {
+          clearVenuePing('deriv');
+          if (venueSockets.deriv === ws) venueSockets.deriv = null;
+          activeSockets.delete('deriv');
+          syncWsStatus();
+          scheduleReconnect(() => connectDeriv(attempt + 1), Math.min(12_000, 1_500 * Math.pow(1.5, attempt)));
+        };
+        ws.onerror = () => ws.close();
+      } catch (err) {
+        recordNonFatal('liveFeed:ws:deriv:connect', err);
+        venueSockets.deriv = null;
+      }
     };
 
     // 1. Binance Combined Live Stream (bookTicker + aggTrade)
@@ -873,12 +949,14 @@ export function useLiveMarketFeed({
           void pollDepth(false);
           void pollTape(false);
         }
+        if (!hasLiveOrConnectingSocket('deriv')) connectDeriv(0);
         if (!hasLiveOrConnectingSocket('binance')) connectBinance(0);
         if (!hasLiveOrConnectingSocket('okx')) connectOkx(0);
         if (!hasLiveOrConnectingSocket('bybit')) connectBybit(0);
       }
     };
 
+    connectDeriv(0);
     connectBinance(0);
     connectOkx(0);
     connectBybit(0);
@@ -914,7 +992,7 @@ export function useLiveMarketFeed({
       }
       reconnectTimers.forEach((id) => window.clearTimeout(id));
       reconnectTimers.clear();
-      (['binance', 'okx', 'bybit'] as VenueId[]).forEach((venue) => {
+      (['deriv', 'binance', 'okx', 'bybit'] as VenueId[]).forEach((venue) => {
         clearVenuePing(venue);
         const ws = venueSockets[venue];
         venueSockets[venue] = null;

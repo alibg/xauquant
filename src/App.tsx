@@ -9,6 +9,7 @@ import { TrapCageOverlay } from './components/TrapCageOverlay';
 import { useFirebaseAuth } from './contexts/FirebaseContext';
 import { useEconomicCalendar } from './hooks/useEconomicCalendar';
 import { useLiveMarketFeed } from './hooks/useLiveMarketFeed';
+import { useMacroIntel } from './hooks/useMacroIntel';
 import { useThrottledValue } from './hooks/useThrottledValue';
 import { TRANSLATIONS } from './i18n/translations';
 import { hydrateSettingsMap, readJsonStorage, STORAGE_KEYS, writeJsonStorage } from './lib/storage';
@@ -199,6 +200,7 @@ export default function App() {
   const currentSettings = settingsBySymbol[symbol];
   const newsShieldEnabled = currentSettings.newsShieldEnabled !== false;
   const { lockout: newsLockout } = useEconomicCalendar(newsShieldEnabled);
+  const macroIntel = useMacroIntel(true);
   const brokerOffset =
     typeof currentSettings.brokerPriceOffset === 'number' && Number.isFinite(currentSettings.brokerPriceOffset)
       ? currentSettings.brokerPriceOffset
@@ -1664,6 +1666,7 @@ export default function App() {
       ifcaCounts={ifcaCounts}
       ifcaPersonalStats={ifcaPersonalStats}
       unifiedBrain={unifiedBrain}
+      macro={macroIntel}
       isOverlayMode={isOverlayMode}
       requestedDeskTab={requestedDeskTab}
       t={t}

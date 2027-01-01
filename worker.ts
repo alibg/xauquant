@@ -1,5 +1,6 @@
 import { handleCandlesRequest, handleDepthRequest, handleQuoteRequest, handleTradesRequest } from './shared/marketApi.ts';
 import { handleCalendarRequest } from './shared/newsCalendar.ts';
+import { handleMacroRequest } from './shared/macroData.ts';
 
 interface WorkerEnv {
   TWELVEDATA_API_KEY?: string;
@@ -74,6 +75,11 @@ export default {
 
         if (url.pathname === '/api/calendar') {
           const result = await handleCalendarRequest();
+          return jsonResponse(result.body, result.status, result.cacheSeconds);
+        }
+
+        if (url.pathname === '/api/macro') {
+          const result = await handleMacroRequest();
           return jsonResponse(result.body, result.status, result.cacheSeconds);
         }
 

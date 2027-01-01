@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import {
+  computeGoldMacroBias,
+  parseCftcCotGold,
+  parseYahooMacroSeries,
+} from './shared/macroData.ts';
+import {
   evaluateNewsLockout,
   parseEconomicCalendarFeed,
 } from './shared/newsCalendar.ts';
@@ -111,6 +116,90 @@ check('5. hydrateSettingsMap clamps brokerPriceOffset and defaults newsShieldEna
 
   const invalid = hydrateSettingsMap({ XAUUSD: { brokerPriceOffset: Number.NaN } });
   assert.equal(invalid.XAUUSD.brokerPriceOffset, 0);
+});
+
+check('6. CFTC COT parser filters benchmark COMEX Gold and computes net & percentile', () => {
+  const cot = parseCftcCotGold([
+    {
+      market_and_exchange_names: 'GOLD - COMMODITY EXCHANGE INC.',
+      report_date_as_yyyy_mm_dd: '2026-12-29T00:00:00.000',
+      open_interest_all: '480000',
+      m_money_positions_long_all: '220000',
+      m_money_positions_short_all: '30000',
+      swap_positions_long_all: '40000',
+      swap__positions_short_all: '200000',
+    },
+    {
+      market_and_exchange_names: 'GOLD - COMMODITY EXCHANGE INC.',
+      report_date_as_yyyy_mm_dd: '2026-12-22T00:00:00.000',
+      open_interest_all: '460000',
+      m_money_positions_long_all: '180000',
+      m_money_positions_short_all: '50000',
+      swap_positions_long_all: '45000',
+      swap__positions_short_all: '175000',
+    },
+    {
+      market_and_exchange_names: 'MICRO GOLD - COMMODITY EXCHANGE INC.',
+      report_date_as_yyyy_mm_dd: '2026-12-29T00:00:00.000',
+      open_interest_all: '10000',
+      m_money_positions_long_all: '5000',
+      m_money_positions_short_all: '1000',
+    },
+    {
+      market_and_exchange_names: 'SILVER - COMMODITY EXCHANGE INC.',
+      report_date_as_yyyy_mm_dd: '2026-12-29T00:00:00.000',
+      open_interest_all: '100000',
+      m_money_positions_long_all: '50000',
+      m_money_positions_short_all: '10000',
+    },
+  ]);
+  assert.ok(cot !== null);
+  assert.equal(cot.reportDate, '2026-12-29');
+  assert.equal(cot.managedMoneyNet, 190000);
+  assert.equal(cot.weekChangeNet, 60000);
+  assert.equal(cot.cotIndexPct, 100);
+  assert.equal(cot.crowding, 'CROWDED_LONG');
+});
+
+check('7. Yahoo macro series parser and inverse gold bias score behave accurately', () => {
+  const dxy = parseYahooMacroSeries(
+    {
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: 103.5, chartPreviousClose: 104.2 },
+            indicators: { quote: [{ close: [105.0, 104.8, 104.5, 104.4, 104.2, 103.5] }] },
+          },
+        ],
+      },
+    },
+    'DXY',
+  );
+  const us10y = parseYahooMacroSeries(
+    {
+      chart: {
+        result: [
+          {
+            meta: { regularMarketPrice: 4.1, chartPreviousClose: 4.25 },
+            indicators: { quote: [{ close: [4.35, 4.32, 4.3, 4.28, 4.25, 4.1] }] },
+          },
+        ],
+      },
+    },
+    'US10Y',
+  );
+  assert.ok(dxy && dxy.change1dPct < 0 && dxy.trend === 'DOWN');
+  assert.ok(us10y && us10y.change1dPct < 0 && us10y.trend === 'DOWN');
+
+  const tailwind = computeGoldMacroBias({ cot: null, dxy, us10y });
+  assert.ok(tailwind.macroScore > 30, `Expected bullish gold tailwind, got ${tailwind.macroScore}`);
+
+  const headwind = computeGoldMacroBias({
+    cot: null,
+    dxy: { symbol: 'DXY', label: 'DXY', value: 106, change1dPct: 0.7, change5dPct: 1.5, trend: 'UP' },
+    us10y: { symbol: 'US10Y', label: 'US10Y', value: 4.6, change1dPct: 2.0, change5dPct: 4.0, trend: 'UP' },
+  });
+  assert.ok(headwind.macroScore < -30, `Expected bearish gold headwind, got ${headwind.macroScore}`);
 });
 
 console.log(`ALL ${passed} UI logic & session checks passed.`);
