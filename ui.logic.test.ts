@@ -21,7 +21,17 @@ import {
   evaluateTrainingMaturity,
   formatTrainingSpan,
 } from './src/quant/trainingStatus.ts';
-import { mergeArchiveCandles } from './src/services/historicalArchive.ts';
+import {
+  aggregateWeeklyBars,
+  normalizeDerivAppId,
+  parseDerivCandlesPayload,
+} from './shared/derivCandles.ts';
+import { isCandleStillForming } from './src/quant/engineMetrics.ts';
+import {
+  getFeedFamily,
+  mergeArchiveCandles,
+  resolveArchiveMerge,
+} from './src/services/historicalArchive.ts';
 
 let passed = 0;
 function check(name: string, fn: () => void): void {
@@ -276,6 +286,69 @@ check('8. Deep training maturity tiers, span formatting, and non-shrinking archi
   const span = formatTrainingSpan(merged);
   assert.equal(span.startDate, '2026-01-01');
   assert.ok(span.days >= 12);
+});
+
+check('9. Deriv candle parser validates OHLC, keeps honest zero volume, and aggregates weekly bars', () => {
+  assert.equal(normalizeDerivAppId('99999'), '99999');
+  assert.equal(normalizeDerivAppId('bad-id!'), '1089');
+  assert.equal(normalizeDerivAppId(''), '1089');
+
+  const parsed = parseDerivCandlesPayload({
+    candles: [
+      { epoch: 1767571200, open: 2650, high: 2645, low: 2655, close: 2652 }, // Mon 2026-01-05 (swapped wicks)
+      { epoch: 1767657600, open: 2652, high: 2670, low: 2648, close: 2668 }, // Tue 2026-01-06
+      { epoch: 1767571200, open: 0, high: 2660, low: 2640, close: 2650 }, // invalid zero open
+    ],
+  });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].high, 2652);
+  assert.equal(parsed[0].low, 2650);
+  assert.equal(parsed[0].volume, 0);
+
+  const weekly = aggregateWeeklyBars(parsed);
+  assert.equal(weekly.length, 1);
+  assert.equal(weekly[0].open, 2650);
+  assert.equal(weekly[0].high, 2670);
+  assert.equal(weekly[0].close, 2668);
+});
+
+check('10. Source-isolated archive merge and forming-candle detection prevent contamination', () => {
+  assert.equal(getFeedFamily('Deriv Spot (frxXAUUSD)'), 'XAUUSD_SPOT');
+  assert.equal(getFeedFamily('Binance Vision Direct (PAXGUSDT)'), 'CRYPTO_PROXY');
+  assert.equal(getFeedFamily('Yahoo Futures (GC=F)'), 'XAUUSD_FUTURES');
+
+  const bar = (t: number, c: number) => ({ time: t, open: c, high: c + 1, low: c - 1, close: c, volume: 0 });
+  const spotBars = Array.from({ length: 150 }, (_, i) => bar(1767225600 + i * 900, 2650 + i * 0.1));
+  const cryptoBars = Array.from({ length: 150 }, (_, i) => bar(1767225600 + (150 + i) * 900, 2700 + i * 0.1));
+
+  // Fallback crypto MUST NOT poison clean spot archive
+  const skipDecision = resolveArchiveMerge({
+    existingCandles: spotBars,
+    existingSource: 'Deriv Spot (frxXAUUSD)',
+    incomingCandles: cryptoBars,
+    incomingSource: 'Binance Vision Direct (PAXGUSDT)',
+  });
+  assert.equal(skipDecision.action, 'SKIP');
+  assert.equal(skipDecision.candles.length, 150);
+  assert.equal(skipDecision.source, 'Deriv Spot (frxXAUUSD)');
+
+  // Higher-priority spot MUST cleanly replace old crypto archive without blending
+  const replaceDecision = resolveArchiveMerge({
+    existingCandles: cryptoBars,
+    existingSource: 'Binance Vision Direct (PAXGUSDT)',
+    incomingCandles: spotBars,
+    incomingSource: 'Deriv Spot (frxXAUUSD)',
+  });
+  assert.equal(replaceDecision.action, 'REPLACE');
+  assert.equal(replaceDecision.source, 'Deriv Spot (frxXAUUSD)');
+  assert.equal(replaceDecision.candles.length, 150);
+
+  // Forming candle bucket check
+  const openSec = 1767225600;
+  assert.equal(isCandleStillForming(openSec, '15m', openSec + 300), true);
+  assert.equal(isCandleStillForming(openSec, '15m', openSec + 900), false);
+  assert.equal(isCandleStillForming(openSec, '1h', openSec + 3599), true);
+  assert.equal(isCandleStillForming(openSec, '1h', openSec + 3600), false);
 });
 
 console.log(`ALL ${passed} UI logic & session checks passed.`);

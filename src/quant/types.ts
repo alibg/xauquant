@@ -255,6 +255,7 @@ export interface QuantSignal {
   atrAtSignal: number;
   summaryAr: string;
   summaryEn: string;
+  isForming?: boolean;
   ifca?: SignalIfcaAssessment;
   crossScale?: CrossScaleTelemetry;
 }

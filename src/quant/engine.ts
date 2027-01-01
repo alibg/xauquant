@@ -25,6 +25,7 @@ import {
   detectCvdDivergence,
   getTimeframeProfile,
   gradeSignal,
+  isCandleStillForming,
   roundPrice,
   runMonteCarloSimulation,
 } from './engineMetrics';
@@ -822,6 +823,9 @@ export function runAnalysisAndBacktest(
       atrAtSignal: roundPrice(localAtr, symbol),
       summaryAr: trap.summaryAr,
       summaryEn: trap.summaryEn,
+      isForming:
+        i === candles.length - 1 &&
+        isCandleStillForming(c.time, interval),
       crossScale,
     };
 

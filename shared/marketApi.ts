@@ -12,6 +12,7 @@ import {
   type RawCandle,
   type SymbolKey,
 } from './marketCandleMath.ts';
+import { fetchDerivCandles } from './derivCandles.ts';
 
 import type {
   CandlesPayload,
@@ -645,6 +646,43 @@ export async function handleCandlesRequest(
         } catch (err) {
           if (typeof process !== 'undefined' && process.env?.DEBUG_MARKET_FEED === '1') {
             console.warn('[marketApi] TwelveData candles fallback:', err instanceof Error ? err.message : err);
+          }
+        }
+      }
+
+      // Prefer unified Deriv Spot (frxXAUUSD) historical candles to align with live Deriv WebSocket ticks
+      if (!payload) {
+        try {
+          const derivAppId =
+            typeof process !== 'undefined' ? process.env?.VITE_DERIV_APP_ID ?? process.env?.DERIV_APP_ID : undefined;
+          const derivData = await fetchDerivCandles({
+            interval: intervalRaw,
+            limit: fetchLimit,
+            appId: derivAppId,
+            timeoutMs: fetchLimit > 1000 ? 8500 : 4800,
+          });
+          if (derivData.candles.length >= Math.min(20, fetchLimit)) {
+            const last = derivData.candles[derivData.candles.length - 1];
+            const barAgeSec = Math.max(0, Math.floor(Date.now() / 1000) - (last?.time ?? 0));
+            const maxLiveAge = Math.max(1800, INTERVAL_SECONDS[intervalRaw] * 3);
+            const isDelayed = barAgeSec > maxLiveAge;
+            payload = {
+              symbol: symbolRaw,
+              interval: intervalRaw,
+              candles: derivData.candles,
+              source: derivData.source,
+              spotPrice: last?.close ?? null,
+              basisCalibrated: false,
+              isLive: !isDelayed,
+              isFallback: false,
+              change24hPct: compute24hChange(derivData.candles, intervalRaw),
+              fetchedAt: new Date().toISOString(),
+              connectionStatus: isDelayed ? 'DELAYED' : 'CONNECTED',
+            };
+          }
+        } catch (err) {
+          if (typeof process !== 'undefined' && process.env?.DEBUG_MARKET_FEED === '1') {
+            console.warn('[marketApi] Deriv candles fallback:', err instanceof Error ? err.message : err);
           }
         }
       }

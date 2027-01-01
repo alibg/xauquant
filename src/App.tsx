@@ -51,7 +51,12 @@ import {
   formatTrainingSpan,
   type ArchivedTimeframeSummary,
 } from './quant/trainingStatus';
-import { listArchivedSeriesSummary, readArchivedSeries, upsertArchivedSeries } from './services/historicalArchive';
+import {
+  getFeedFamily,
+  listArchivedSeriesSummary,
+  readArchivedSeries,
+  upsertArchivedSeries,
+} from './services/historicalArchive';
 import type {
   ActiveTab,
   BacktestTrade,
@@ -682,7 +687,11 @@ export default function App() {
             fetchedAt: data.fetchedAt,
           });
           if (seq !== fetchSeqRef.current || controller.signal.aborted) return;
-          if (mergedRec && mergedRec.candles.length > data.candles.length) {
+          if (
+            mergedRec &&
+            getFeedFamily(mergedRec.source) === getFeedFamily(data.source) &&
+            mergedRec.candles.length > data.candles.length
+          ) {
             data = {
               ...data,
               candles: mergedRec.candles,
@@ -819,10 +828,10 @@ export default function App() {
         fetchedAt: deepData.fetchedAt,
       });
       if (!mergedRec || signal.aborted) return null;
-
+      const sameFamily = getFeedFamily(mergedRec.source) === getFeedFamily(deepData.source);
       const enriched: MarketDataset = {
         ...deepData,
-        candles: mergedRec.candles,
+        candles: sameFamily ? mergedRec.candles : deepData.candles,
       };
       clientMarketCacheRef.current.set(`${sym}:${iv}:${FAST_LOOKBACK_BARS}`, {
         dataset: enriched,
@@ -831,7 +840,11 @@ export default function App() {
       if (enriched.candles.length >= 120) {
         clientHtfCacheRef.current.set(`${sym}:${iv}`, { candles: enriched.candles, cachedAt: Date.now() });
       }
-      return { enriched, barCount: mergedRec.candles.length, fetchedAt: mergedRec.updatedAt };
+      return {
+        enriched,
+        barCount: sameFamily ? mergedRec.candles.length : deepData.candles.length,
+        fetchedAt: sameFamily ? mergedRec.updatedAt : deepData.fetchedAt,
+      };
     },
     [],
   );
@@ -1485,7 +1498,7 @@ export default function App() {
           const barsAgo = snap.candles.length - 1 - latestSig.barIndex;
           const distanceAtr = lastAtr > 0 ? Math.abs(lastBar.close - latestSig.entry) / lastAtr : 0;
           const status: RadarOpportunity['status'] =
-            barsAgo <= 4
+            barsAgo <= 4 && !latestSig.isForming
               ? 'ACTIVE_LOCK'
               : distanceAtr <= 1.25 || snap.dealingRange.positionPct >= 72 || snap.dealingRange.positionPct <= 28
                 ? 'APPROACHING_ZONE'

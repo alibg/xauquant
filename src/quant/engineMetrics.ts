@@ -444,3 +444,28 @@ export function computeVolatilityExitSlippage(
   if (atrPctRank >= 88) return baseSpreadCost * 0.35;
   return 0;
 }
+
+const FORMING_TF_SECONDS: Record<Timeframe, number> = {
+  '1m': 60,
+  '5m': 300,
+  '15m': 900,
+  '30m': 1800,
+  '1h': 3600,
+  '4h': 14400,
+  '1d': 86400,
+  '1w': 604800,
+};
+
+/**
+ * Returns true if the given candle's timeframe bucket has not yet closed relative to nowSec.
+ * Used to mark live-forming signals so traders wait for bar close before executing.
+ */
+export function isCandleStillForming(
+  candleTimeSec: number,
+  interval: Timeframe,
+  nowSec = Math.floor(Date.now() / 1000),
+): boolean {
+  if (!Number.isFinite(candleTimeSec) || candleTimeSec <= 0) return false;
+  const span = FORMING_TF_SECONDS[interval] ?? 900;
+  return nowSec >= candleTimeSec && nowSec < candleTimeSec + span;
+}

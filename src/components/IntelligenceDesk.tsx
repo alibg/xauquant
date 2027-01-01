@@ -1269,6 +1269,18 @@ export function IntelligenceDesk({
                             <span className="rounded bg-[var(--agq-gold-soft)] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[var(--agq-gold)]">
                               {signal.grade}
                             </span>
+                            {signal.isForming && (
+                              <span
+                                className="rounded border border-[var(--agq-gold-border)] bg-[var(--agq-gold-soft)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--agq-gold)]"
+                                title={
+                                  isAr
+                                    ? 'الشمعة لم تُغلق بعد — قد يتغير السعر أو تختفي الإشارة قبل الإغلاق'
+                                    : 'Candle has not closed yet — entry or signal may change before close'
+                                }
+                              >
+                                {isAr ? 'قيد التشكّل · انتظر الإغلاق' : 'Forming · Wait Close'}
+                              </span>
+                            )}
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] text-[var(--agq-muted)]">
                             <span>{isAr ? signal.patternLabelAr : signal.patternLabelEn}</span>

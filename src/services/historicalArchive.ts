@@ -88,6 +88,88 @@ export async function readArchivedSeries(
   });
 }
 
+export type ArchiveFeedFamily = 'XAUUSD_SPOT' | 'XAUUSD_FUTURES' | 'CRYPTO_PROXY' | 'UNKNOWN';
+
+export function getFeedFamily(source: string | null | undefined): ArchiveFeedFamily {
+  const s = String(source ?? '').toLowerCase();
+  if (!s) return 'UNKNOWN';
+  if (s.includes('paxg') || s.includes('xaut') || s.includes('binance') || s.includes('okx') || s.includes('bybit')) {
+    return 'CRYPTO_PROXY';
+  }
+  if (s.includes('deriv') || s.includes('twelve data') || s.includes('twelvedata') || s.includes('biquote') || s.includes('gold-api')) {
+    return 'XAUUSD_SPOT';
+  }
+  if (s.includes('gc=f') || s.includes('comex') || s.includes('yahoo')) {
+    return 'XAUUSD_FUTURES';
+  }
+  return 'UNKNOWN';
+}
+
+export function getFeedPriority(family: ArchiveFeedFamily): number {
+  switch (family) {
+    case 'XAUUSD_SPOT':
+      return 3;
+    case 'XAUUSD_FUTURES':
+      return 2;
+    case 'CRYPTO_PROXY':
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+export function resolveArchiveMerge(params: {
+  existingCandles: Candle[];
+  existingSource: string | null;
+  incomingCandles: Candle[];
+  incomingSource: string;
+  maxBars?: number;
+}): { action: 'MERGE' | 'REPLACE' | 'SKIP'; candles: Candle[]; source: string; family: ArchiveFeedFamily } {
+  const maxBars = params.maxBars ?? MAX_BARS_PER_SERIES;
+  const incomingClean = sanitizeAndNormalizeCandles(params.incomingCandles).candles;
+  const incomingFamily = getFeedFamily(params.incomingSource);
+
+  if (!params.existingCandles.length || !params.existingSource) {
+    return {
+      action: 'REPLACE',
+      candles: incomingClean.slice(-maxBars),
+      source: params.incomingSource,
+      family: incomingFamily,
+    };
+  }
+
+  const existingFamily = getFeedFamily(params.existingSource);
+  // Same family: safe incremental merge without ever shrinking history
+  if (existingFamily === incomingFamily || existingFamily === 'UNKNOWN') {
+    return {
+      action: 'MERGE',
+      candles: mergeArchiveCandles(params.existingCandles, incomingClean, maxBars),
+      source: params.incomingSource,
+      family: incomingFamily === 'UNKNOWN' ? existingFamily : incomingFamily,
+    };
+  }
+
+  // Different families: never blend crypto proxy candles into spot/futures history
+  const inPrio = getFeedPriority(incomingFamily);
+  const exPrio = getFeedPriority(existingFamily);
+  if (inPrio > exPrio && incomingClean.length >= 120) {
+    return {
+      action: 'REPLACE',
+      candles: incomingClean.slice(-maxBars),
+      source: params.incomingSource,
+      family: incomingFamily,
+    };
+  }
+
+  // Lower-priority temporary fallback must not overwrite or poison a cleaner archive
+  return {
+    action: 'SKIP',
+    candles: params.existingCandles,
+    source: params.existingSource,
+    family: existingFamily,
+  };
+}
+
 export async function upsertArchivedSeries(params: {
   symbol: MarketSymbol;
   interval: Timeframe;
@@ -100,12 +182,24 @@ export async function upsertArchivedSeries(params: {
 
   const key = makeKey(symbol, interval);
   const prev = await readArchivedSeries(symbol, interval);
-  const merged = mergeArchiveCandles(prev?.candles ?? [], incoming, MAX_BARS_PER_SERIES);
+  const decision = resolveArchiveMerge({
+    existingCandles: prev?.candles ?? [],
+    existingSource: prev?.source ?? null,
+    incomingCandles: incoming,
+    incomingSource: source,
+    maxBars: MAX_BARS_PER_SERIES,
+  });
+
+  if (decision.action === 'SKIP') {
+    return prev;
+  }
+
+  const merged = decision.candles;
   const updatedAt = params.fetchedAt ?? new Date().toISOString();
   const quality = evaluateDataQuality({
     candles: merged,
     interval,
-    source,
+    source: decision.source,
     fetchedAt: updatedAt,
     isLive: false,
     isFallback: false,
@@ -115,7 +209,7 @@ export async function upsertArchivedSeries(params: {
     key,
     symbol,
     interval,
-    source,
+    source: decision.source,
     updatedAt,
     candles: merged,
     quality: {

@@ -1,7 +1,13 @@
+import { fetchDerivCandles } from '../../shared/derivCandles';
 import { recordNonFatal } from '../lib/safeError';
 import type { Candle, MarketDataset, MarketSymbol, Timeframe } from '../quant/types';
 
 export const TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
+
+const CLIENT_DERIV_APP_ID = (() => {
+  const raw = String((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_DERIV_APP_ID ?? '').trim();
+  return /^\d{1,12}$/.test(raw) ? raw : '1089';
+})();
 
 export const RADAR_PAIRS: Array<{ symbol: MarketSymbol; interval: Timeframe }> = [
   ...TIMEFRAMES.map((interval) => ({ symbol: 'XAUUSD' as MarketSymbol, interval })),
@@ -72,8 +78,39 @@ export async function fetchBrowserLiveDataset(
 ): Promise<MarketDataset | null> {
   if (symbol !== 'XAUUSD') return null;
 
-  const pair = 'PAXGUSDT';
   const target = Math.min(4000, Math.max(120, limit));
+
+  // 1) Primary unified spot feed: Deriv frxXAUUSD (matches live WebSocket tick feed)
+  try {
+    const deriv = await fetchDerivCandles({
+      interval,
+      limit: target,
+      appId: CLIENT_DERIV_APP_ID,
+      timeoutMs: target > 1000 ? 8500 : 5000,
+      signal,
+    });
+    if (deriv.candles.length >= 20) {
+      return {
+        symbol,
+        interval,
+        candles: deriv.candles,
+        source: deriv.source,
+        spotPrice: deriv.candles[deriv.candles.length - 1].close,
+        basisCalibrated: false,
+        isLive: true,
+        isFallback: false,
+        change24hPct: computeClient24hChange(deriv.candles, interval),
+        fetchedAt: new Date().toISOString(),
+        connectionStatus: 'CONNECTED',
+      };
+    }
+  } catch (err) {
+    if (signal.aborted) return null;
+    recordNonFatal('marketClient:derivCandles', err);
+  }
+
+  // 2) Graceful fallback: Binance Vision PAXGUSDT
+  const pair = 'PAXGUSDT';
   const maxPages = target > 1000 ? Math.min(4, Math.ceil(target / 1000)) : 1;
 
   try {
