@@ -1,6 +1,18 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
-import { getHistoricalRates } from 'dukascopy-node';
+
+function loadDukascopy() {
+  const prefix = process.env.DUKASCOPY_PREFIX;
+  if (prefix) {
+    const req = createRequire(path.join(prefix, 'package.json'));
+    return req('dukascopy-node');
+  }
+  const req = createRequire(import.meta.url);
+  return req('dukascopy-node');
+}
+
+const { getHistoricalRates } = loadDukascopy();
 
 const DAYS_BACK = Math.max(1, Math.min(30, Number.parseInt(process.env.DUKASCOPY_DAYS ?? '7', 10) || 7));
 const MAX_OUTPUT_TICKS = Math.max(
@@ -50,10 +62,12 @@ async function main() {
     dates: { from, to },
     timeframe: 'tick',
     volumes: true,
-    format: 'array',
-    batchSize: 6,
+    format: 'json',
+    batchSize: 4,
     pauseBetweenBatchesMs: 1500,
+    requestIntervalMs: 120,
     retryCount: 4,
+    rateLimitRetryCount: 6,
     retryOnEmpty: true,
     useCache: false,
   });
@@ -65,12 +79,11 @@ async function main() {
 
   const clean = [];
   for (const row of raw) {
-    // format: 'array' for tick returns [timestampMs, askPrice, bidPrice, askVolume?, bidVolume?]
-    const tsMs = Array.isArray(row) ? Number(row[0]) : Number(row?.timestamp);
-    const ask = Array.isArray(row) ? Number(row[1]) : Number(row?.askPrice);
-    const bid = Array.isArray(row) ? Number(row[2]) : Number(row?.bidPrice);
-    const askVol = Array.isArray(row) ? Number(row[3] ?? 0) : Number(row?.askVolume ?? 0);
-    const bidVol = Array.isArray(row) ? Number(row[4] ?? 0) : Number(row?.bidVolume ?? 0);
+    const tsMs = Number(row?.timestamp);
+    const ask = Number(row?.askPrice);
+    const bid = Number(row?.bidPrice);
+    const askVol = Number(row?.askVolume ?? 0);
+    const bidVol = Number(row?.bidVolume ?? 0);
 
     if (
       !Number.isFinite(tsMs) ||

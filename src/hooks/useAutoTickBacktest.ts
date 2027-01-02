@@ -234,11 +234,33 @@ export function useAutoTickBacktest({
         });
         if (!res.ok) {
           if (isCustom && !controller.signal.aborted) {
-            setRemoteFeedError(
+            let msg =
               res.status === 404
                 ? 'ملف التيكات غير موجود بعد — انتظر دقيقة بعد الدفع لـ GitHub أو شغّل Actions ثم اضغط مزامنة.'
-                : `تعذّر جلب ملف التيكات (${res.status}).`,
-            );
+                : `تعذّر جلب ملف التيكات (${res.status}).`;
+            const repoMatch = targetInput.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)(?:@.*)?$/);
+            if (res.status === 404 && repoMatch) {
+              try {
+                const apiRes = await fetch(
+                  `https://api.github.com/repos/${repoMatch[1]}/${repoMatch[2].replace(/\.git$/i, '')}/actions/runs?per_page=1`,
+                  { signal: controller.signal },
+                );
+                if (apiRes.ok) {
+                  const apiJson = (await apiRes.json()) as {
+                    workflow_runs?: Array<{ status?: string; conclusion?: string }>;
+                  };
+                  const latestRun = apiJson.workflow_runs?.[0];
+                  if (latestRun?.status === 'queued' || latestRun?.status === 'in_progress') {
+                    msg = 'جاري سحب التيكات الآن على GitHub Actions — انتظر ~60 ثانية ثم اضغط مزامنة.';
+                  } else if (latestRun?.conclusion === 'failure') {
+                    msg = 'فشل تشغيل Workflow على GitHub — ادفع التحديث الأخير لـ GitHub ليعمل تلقائياً.';
+                  }
+                }
+              } catch {
+                // ignore secondary diagnostic fetch error
+              }
+            }
+            if (!controller.signal.aborted) setRemoteFeedError(msg);
           }
           return;
         }
