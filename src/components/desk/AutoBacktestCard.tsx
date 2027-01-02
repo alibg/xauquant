@@ -1,5 +1,15 @@
-import { useRef } from 'react';
-import { AlertTriangle, FileSpreadsheet, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+  GitBranch,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import type { AutoTickBacktestState } from '../../hooks/useAutoTickBacktest';
 import type { Language } from '../../quant/types';
 
@@ -16,7 +26,23 @@ function formatSignedR(value: number): string {
 export function AutoBacktestCard({ state, lang }: AutoBacktestCardProps) {
   const isAr = lang === 'ar';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { suite, intrabarReport, tickReport, tickFileName, tickError } = state;
+  const [repoDraft, setRepoDraft] = useState<string>(state.remoteFeedInput);
+  const {
+    suite,
+    intrabarReport,
+    tickReport,
+    tickFileName,
+    tickError,
+    remoteFeedInput,
+    remoteFeedLoading,
+    remoteFeedSource,
+    remoteFeedUpdatedAt,
+    remoteFeedError,
+  } = state;
+
+  useEffect(() => {
+    setRepoDraft(remoteFeedInput);
+  }, [remoteFeedInput]);
 
   const isBear = suite.verdict === 'FRAGILE';
   const isBull = suite.verdict === 'ROBUST';
@@ -31,6 +57,8 @@ export function AutoBacktestCard({ state, lang }: AutoBacktestCardProps) {
         : 'bg-[var(--agq-surface)] text-[var(--agq-ink)] border-[var(--agq-border-strong)]';
 
   const VerdictIcon = isBull ? ShieldCheck : ShieldAlert;
+  const draftChanged = repoDraft.trim() !== remoteFeedInput.trim();
+  const isLinked = Boolean(remoteFeedInput.trim() || remoteFeedSource);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-[var(--agq-border-strong)] bg-[var(--agq-card)] shadow-sm">
@@ -174,8 +202,83 @@ export function AutoBacktestCard({ state, lang }: AutoBacktestCardProps) {
         )}
       </div>
 
-      {/* High-Contrast Dukascopy Tick File Import */}
+      {/* Automated GitHub Dukascopy Sync + Local Tick File Import */}
       <div className="px-4 py-3.5">
+        <div className="mb-3 rounded-xl border border-[var(--agq-border)] bg-[var(--agq-surface)]/45 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[var(--agq-ink)]">
+              <GitBranch className="h-3.5 w-3.5 text-[var(--agq-gold)] shrink-0" />
+              <span>{isAr ? 'مزامنة Dukascopy التلقائية (GitHub)' : 'Auto Dukascopy Sync (GitHub)'}</span>
+            </div>
+            {remoteFeedSource && (
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[var(--agq-bull)]">
+                <CheckCircle2 className="h-3 w-3 shrink-0" />
+                <span>{isAr ? 'متصل' : 'Synced'}</span>
+              </span>
+            )}
+          </div>
+
+          <form
+            className="mt-2 flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!draftChanged && isLinked) {
+                state.syncRemoteFeed();
+              } else {
+                state.saveRemoteFeed(repoDraft);
+              }
+            }}
+          >
+            <input
+              type="text"
+              dir="ltr"
+              value={repoDraft}
+              onChange={(e) => setRepoDraft(e.target.value)}
+              placeholder="owner/repo  (ex: ali/gold-quant)"
+              aria-label={isAr ? 'مستودع GitHub أو رابط التيكات' : 'GitHub repo or raw ticks URL'}
+              className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-card)] px-2.5 font-mono text-[11px] text-[var(--agq-ink)] placeholder:text-[var(--agq-subtle)] focus:border-[var(--agq-gold)] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={remoteFeedLoading}
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-[var(--agq-border-strong)] bg-[var(--agq-ink)] px-2.5 text-[11px] font-bold text-[var(--agq-card)] transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3 w-3 ${remoteFeedLoading ? 'animate-spin' : ''}`} />
+              <span>
+                {!draftChanged && isLinked ? (isAr ? 'مزامنة' : 'Sync') : isAr ? 'ربط' : 'Link'}
+              </span>
+            </button>
+            {isLinked && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRepoDraft('');
+                  state.clearRemoteFeed();
+                }}
+                aria-label={isAr ? 'فصل المستودع' : 'Unlink repo'}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--agq-border-strong)] text-[var(--agq-bear)] hover:bg-[var(--agq-bear-soft)] cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </form>
+
+          <p className="mt-1.5 text-[10px] leading-snug text-[var(--agq-muted)]">
+            {remoteFeedUpdatedAt && remoteFeedSource
+              ? `${remoteFeedSource} · ${remoteFeedUpdatedAt.slice(0, 16).replace('T', ' ')}Z`
+              : isAr
+                ? 'بعد ربط المشروع بـ GitHub، يجمع Workflow تيكات Bid/Ask كل 6 ساعات ويسحبها تلقائياً.'
+                : 'Once pushed to GitHub, the scheduled workflow syncs Bid/Ask ticks every 6h automatically.'}
+          </p>
+
+          {remoteFeedError && (
+            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[10px] font-semibold text-[var(--agq-bear)]">
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              <span>{remoteFeedError}</span>
+            </div>
+          )}
+        </div>
+
         <input
           ref={fileInputRef}
           type="file"
@@ -192,11 +295,11 @@ export function AutoBacktestCard({ state, lang }: AutoBacktestCardProps) {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--agq-ink)] px-3 text-[11.5px] font-bold text-[var(--agq-card)] transition-opacity hover:opacity-90 cursor-pointer"
+            className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--agq-border-strong)] bg-[var(--agq-surface)] px-3 text-[11.5px] font-bold text-[var(--agq-ink)] transition-colors hover:bg-[var(--agq-card)] cursor-pointer"
           >
             {tickFileName ? <FileSpreadsheet className="h-4 w-4 shrink-0" /> : <Upload className="h-4 w-4 shrink-0" />}
             <span className="truncate">
-              {tickFileName ?? (isAr ? 'استيراد تيكات Bid/Ask' : 'Import Bid/Ask Ticks')}
+              {tickFileName ?? (isAr ? 'أو استيراد ملف Bid/Ask يدوياً' : 'Or import Bid/Ask file manually')}
             </span>
           </button>
 
@@ -210,17 +313,6 @@ export function AutoBacktestCard({ state, lang }: AutoBacktestCardProps) {
               <Trash2 className="h-4 w-4" />
             </button>
           )}
-        </div>
-
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[var(--agq-muted)]">
-          <span>
-            {isAr
-              ? 'استيراد محلي (Dukascopy يحظر السحب السحابي التلقائي)'
-              : 'Local file (Dukascopy blocks cloud auto-fetch)'}
-          </span>
-          <span dir="ltr" className="shrink-0 font-mono font-semibold">
-            Dukascopy · CSV / JSON
-          </span>
         </div>
 
         {tickError && (

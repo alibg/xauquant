@@ -148,11 +148,11 @@ export function parseDukascopyTickFile(text: string): TickPoint[] {
       if (out.length >= MAX_IMPORT_TICKS) break;
       if (!row || typeof row !== 'object') continue;
       const r = row as Record<string, unknown>;
-      const timeSec = parseTimestampSec(r.timestamp ?? r.time ?? r.timeSec ?? r.openTime);
-      const ask = Number(r.askPrice ?? r.ask);
-      const bid = Number(r.bidPrice ?? r.bid);
-      const askVol = Math.max(0, Number(r.askVolume ?? r.askVol ?? 0) || 0);
-      const bidVol = Math.max(0, Number(r.bidVolume ?? r.bidVol ?? 0) || 0);
+      const timeSec = parseTimestampSec(r.timestamp ?? r.time ?? r.timeSec ?? r.openTime ?? r.t);
+      const ask = Number(r.askPrice ?? r.ask ?? r.a);
+      const bid = Number(r.bidPrice ?? r.bid ?? r.b);
+      const askVol = Math.max(0, Number(r.askVolume ?? r.askVol ?? r.av ?? 0) || 0);
+      const bidVol = Math.max(0, Number(r.bidVolume ?? r.bidVol ?? r.bv ?? 0) || 0);
       if (
         !Number.isFinite(timeSec) ||
         timeSec <= 0 ||
@@ -191,6 +191,66 @@ export function parseDukascopyTickFile(text: string): TickPoint[] {
 
   out.sort((a, b) => a.timeSec - b.timeSec);
   return out;
+}
+
+export const DEFAULT_LOCAL_DUKASCOPY_FEED = '/data/xauusd-dukascopy-ticks.json';
+const DUKASCOPY_REPO_TICK_PATH = 'public/data/xauusd-dukascopy-ticks.json';
+
+/**
+ * Safely converts a GitHub repo shorthand ("owner/repo" or "owner/repo@branch"),
+ * GitHub repo URL, or trusted GitHub Raw/same-origin feed URL into a safe fetchable URL.
+ */
+export function resolveDukascopyFeedUrl(rawInput: string | null | undefined): string | null {
+  const trimmed = String(rawInput ?? '').trim();
+  if (!trimmed) return null;
+
+  // Same-origin /data/*.json or /data/*.csv path
+  if (trimmed.startsWith('/data/') && /^\/data\/[A-Za-z0-9._/-]+\.(?:json|csv)$/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  // GitHub shorthand: "owner/repo" or "owner/repo@branch"
+  const shortMatch = trimmed.match(
+    /^([A-Za-z0-9_.-]{1,64})\/([A-Za-z0-9_.-]{1,100})(?:@([A-Za-z0-9._/-]{1,80}))?$/,
+  );
+  if (shortMatch) {
+    const [, owner, repoRaw, branch = 'main'] = shortMatch;
+    const repo = repoRaw.replace(/\.git$/i, '');
+    return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${DUKASCOPY_REPO_TICK_PATH}`;
+  }
+
+  // Validate full HTTPS URLs strictly (never allow untrusted hosts or private IPs)
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+
+    if (host === 'github.com' || host === 'www.github.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts.length >= 2) {
+        const owner = parts[0];
+        const repo = parts[1].replace(/\.git$/i, '');
+        if (parts[2] === 'blob' && parts.length >= 5) {
+          const branch = parts[3];
+          const filePath = parts.slice(4).join('/');
+          return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${filePath}`;
+        }
+        return `https://raw.githubusercontent.com/${owner}/${repo}/main/${DUKASCOPY_REPO_TICK_PATH}`;
+      }
+      return null;
+    }
+
+    if (
+      host === 'raw.githubusercontent.com' ||
+      host === 'gist.githubusercontent.com' ||
+      host.endsWith('.github.io')
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function classifyOutcome(

@@ -39,6 +39,7 @@ import {
 import {
   computeAutoBacktestSuite,
   parseDukascopyTickFile,
+  resolveDukascopyFeedUrl,
   verifyTradesWithSubBars,
   verifyTradesWithTicks,
 } from './src/quant/precisionBacktest.ts';
@@ -396,6 +397,38 @@ check('11. Dukascopy tick parser handles CSV/JSON safely and rejects wide/invali
   );
   assert.equal(fromJson.length, 2);
   assert.ok(fromJson[0].timeSec > 1_700_000_000 && fromJson[0].timeSec < 2_000_000_000);
+
+  // Compact GitHub workflow payload (t/a/b/av/bv)
+  const fromCompact = parseDukascopyTickFile(
+    JSON.stringify({
+      schema: 'agq-dukascopy-ticks-v1',
+      ticks: [
+        { t: 1767364205, a: 2650.6, b: 2650.3, av: 1.5, bv: 2.0 },
+        { t: 1767364206, a: 2650.9, b: 2650.6, av: 1.0, bv: 1.0 },
+      ],
+    }),
+  );
+  assert.equal(fromCompact.length, 2);
+  assert.equal(fromCompact[0].timeSec, 1767364205);
+  assert.equal(fromCompact[0].ask, 2650.6);
+  assert.equal(fromCompact[0].bid, 2650.3);
+
+  // Safe GitHub Raw URL resolver & SSRF guard
+  assert.equal(
+    resolveDukascopyFeedUrl('ali/gold-quant'),
+    'https://raw.githubusercontent.com/ali/gold-quant/main/public/data/xauusd-dukascopy-ticks.json',
+  );
+  assert.equal(
+    resolveDukascopyFeedUrl('ali/gold-quant@prod'),
+    'https://raw.githubusercontent.com/ali/gold-quant/prod/public/data/xauusd-dukascopy-ticks.json',
+  );
+  assert.equal(
+    resolveDukascopyFeedUrl('https://github.com/ali/gold-quant'),
+    'https://raw.githubusercontent.com/ali/gold-quant/main/public/data/xauusd-dukascopy-ticks.json',
+  );
+  assert.equal(resolveDukascopyFeedUrl('/data/xauusd-dukascopy-ticks.json'), '/data/xauusd-dukascopy-ticks.json');
+  assert.equal(resolveDukascopyFeedUrl('http://evil.example.com/ticks.json'), null);
+  assert.equal(resolveDukascopyFeedUrl('https://127.0.0.1/ticks.json'), null);
 });
 
 check('12. Intrabar 1m audit, Bid/Ask tick replay, and spread stress suite work conservatively', () => {

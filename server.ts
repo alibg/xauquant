@@ -261,7 +261,8 @@ async function startServer(): Promise<void> {
     app.get('*', (req: Request, res: Response) => {
       if (
         req.path.startsWith('/assets/') ||
-        /\.(?:js|mjs|css|map|png|svg|ico|woff2?|webmanifest)$/i.test(req.path)
+        req.path.startsWith('/data/') ||
+        /\.(?:js|mjs|css|map|png|svg|ico|woff2?|webmanifest|json)$/i.test(req.path)
       ) {
         res.setHeader('Cache-Control', 'no-store');
         res.status(404).send('Asset not found');
