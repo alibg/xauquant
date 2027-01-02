@@ -1,4 +1,4 @@
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { recordNonFatal } from '../lib/safeError';
 import {
   createContext,
@@ -10,9 +10,8 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  auth,
+  getFirebaseAuth,
   getFirestoreDb,
-  googleProvider,
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
@@ -77,29 +76,40 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      if (!active) return;
-      setUser(nextUser);
-      setProfileReady(false);
-      if (nextUser) {
-        setAuthError(null);
-        try {
-          await ensureUserProfile(nextUser);
-          if (active) setProfileReady(true);
-        } catch (err) {
-          if (active) {
-            setAuthError(err instanceof Error ? err.message : 'Profile sync error');
+    let unsubscribe: (() => void) | null = null;
+
+    void getFirebaseAuth()
+      .then(({ auth, onAuthStateChanged }) => {
+        if (!active) return;
+        unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+          if (!active) return;
+          setUser(nextUser);
+          setProfileReady(false);
+          if (nextUser) {
+            setAuthError(null);
+            try {
+              await ensureUserProfile(nextUser);
+              if (active) setProfileReady(true);
+            } catch (err) {
+              if (active) {
+                setAuthError(err instanceof Error ? err.message : 'Profile sync error');
+                setProfileReady(false);
+              }
+            }
+          } else {
             setProfileReady(false);
           }
-        }
-      } else {
-        setProfileReady(false);
-      }
-      if (active) setAuthReady(true);
-    });
+          if (active) setAuthReady(true);
+        });
+      })
+      .catch((err) => {
+        recordNonFatal('firebase:lazyAuthInit', err);
+        if (active) setAuthReady(true);
+      });
+
     return () => {
       active = false;
-      unsubscribe();
+      unsubscribe?.();
     };
   }, []);
 
@@ -107,6 +117,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     setAuthBusy(true);
     setAuthError(null);
     try {
+      const { auth, googleProvider, signInWithPopup } = await getFirebaseAuth();
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code =
@@ -132,6 +143,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     setAuthBusy(true);
     setAuthError(null);
     try {
+      const { auth, signOut } = await getFirebaseAuth();
       await signOut(auth);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err));

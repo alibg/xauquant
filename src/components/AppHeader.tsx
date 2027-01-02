@@ -26,9 +26,10 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Translations } from '../i18n/translations';
+import { lazyWithRetry } from '../lib/lazyRetry';
 import { formatPrice } from '../quant/format';
 import type { ResolvedTradeOutcome } from '../quant/tradeMap';
 import type {
@@ -43,7 +44,10 @@ import type {
 import { BrandMark } from './BrandMark';
 import { ForexSessionBadge } from './ForexSessionBadge';
 import type { DeskTab } from './IntelligenceDesk';
-import { MenuSettingsPanel } from './MenuSettingsPanel';
+
+const MenuSettingsPanel = lazyWithRetry(() =>
+  import('./MenuSettingsPanel').then((m) => ({ default: m.MenuSettingsPanel })),
+);
 
 interface AppHeaderProps {
   tab: ActiveTab;
@@ -729,20 +733,22 @@ export const AppHeader = memo(function AppHeader({
                           )}
                         </div>
                       ) : (
-                        <MenuSettingsPanel
-                          settings={settings}
-                          onUpdateSettings={onUpdateSettings}
-                          engineMode={engineMode}
-                          onToggleEngineMode={onToggleEngineMode}
-                          soundAlerts={soundAlerts}
-                          onToggleSound={onToggleSound}
-                          theme={theme}
-                          onToggleTheme={onToggleTheme}
-                          lang={lang}
-                          onToggleLang={onToggleLang}
-                          autoSyncEnabled={autoSyncEnabled}
-                          onToggleAutoSync={onToggleAutoSync}
-                        />
+                        <Suspense fallback={null}>
+                          <MenuSettingsPanel
+                            settings={settings}
+                            onUpdateSettings={onUpdateSettings}
+                            engineMode={engineMode}
+                            onToggleEngineMode={onToggleEngineMode}
+                            soundAlerts={soundAlerts}
+                            onToggleSound={onToggleSound}
+                            theme={theme}
+                            onToggleTheme={onToggleTheme}
+                            lang={lang}
+                            onToggleLang={onToggleLang}
+                            autoSyncEnabled={autoSyncEnabled}
+                            onToggleAutoSync={onToggleAutoSync}
+                          />
+                        </Suspense>
                       )}
                     </div>
 

@@ -1,5 +1,5 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import type { FirebaseApp } from 'firebase/app';
+import type { Auth, GoogleAuthProvider } from 'firebase/auth';
 import type { Firestore } from 'firebase/firestore';
 import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
@@ -26,17 +26,46 @@ const resolvedFirebaseConfig = {
 export const firebaseProjectId = resolvedFirebaseConfig.projectId;
 export const firebaseAuthDomain = resolvedFirebaseConfig.authDomain;
 
-const app = initializeApp(resolvedFirebaseConfig);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+let appPromise: Promise<FirebaseApp> | null = null;
+function getFirebaseApp(): Promise<FirebaseApp> {
+  if (!appPromise) {
+    appPromise = import('firebase/app').then(({ getApp, getApps, initializeApp }) =>
+      getApps().length > 0 ? getApp() : initializeApp(resolvedFirebaseConfig),
+    );
+  }
+  return appPromise;
+}
+
+export interface FirebaseAuthModule {
+  auth: Auth;
+  googleProvider: GoogleAuthProvider;
+  onAuthStateChanged: typeof import('firebase/auth')['onAuthStateChanged'];
+  signInWithPopup: typeof import('firebase/auth')['signInWithPopup'];
+  signOut: typeof import('firebase/auth')['signOut'];
+}
+
+let authPromise: Promise<FirebaseAuthModule> | null = null;
+/** Lazily loads firebase/app and firebase/auth outside the initial render critical path. */
+export function getFirebaseAuth(): Promise<FirebaseAuthModule> {
+  if (!authPromise) {
+    authPromise = Promise.all([import('firebase/auth'), getFirebaseApp()]).then(
+      ([{ getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut }, app]) => {
+        const auth = getAuth(app);
+        const googleProvider = new GoogleAuthProvider();
+        googleProvider.setCustomParameters({ prompt: 'select_account' });
+        return { auth, googleProvider, onAuthStateChanged, signInWithPopup, signOut };
+      },
+    );
+  }
+  return authPromise;
+}
 
 let dbPromise: Promise<Firestore> | null = null;
 /** Lazily loads firebase/firestore on first cloud database interaction. */
 export function getFirestoreDb(): Promise<Firestore> {
   if (!dbPromise) {
-    dbPromise = import('firebase/firestore').then(({ getFirestore }) =>
-      getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId),
+    dbPromise = Promise.all([import('firebase/firestore'), getFirebaseApp()]).then(
+      ([{ getFirestore }, app]) => getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId),
     );
   }
   return dbPromise;
