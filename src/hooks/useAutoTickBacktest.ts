@@ -230,7 +230,7 @@ export function useAutoTickBacktest({
 
         const res = await fetch(targetUrl, {
           signal: controller.signal,
-          cache: force ? 'no-cache' : 'default',
+          cache: force ? 'no-store' : 'default',
         });
         if (!res.ok) {
           if (isCustom && !controller.signal.aborted) {

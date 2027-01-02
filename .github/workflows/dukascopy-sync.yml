@@ -26,18 +26,31 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install dukascopy-node (isolated runner)
+      - name: Cache Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-v1
+
+      - name: Install Dukascopy runner & headless browser
         run: |
           mkdir -p /tmp/dukascopy-runner
           echo '{"private":true}' > /tmp/dukascopy-runner/package.json
-          npm --prefix /tmp/dukascopy-runner install --no-save dukascopy-node
+          npm --prefix /tmp/dukascopy-runner install --no-save dukascopy-node lzma
+          if [ -x /tmp/dukascopy-runner/node_modules/.bin/playwright-core ]; then
+            /tmp/dukascopy-runner/node_modules/.bin/playwright-core install chromium --with-deps || /tmp/dukascopy-runner/node_modules/.bin/playwright-core install chromium || true
+          fi
 
       - name: Fetch real XAUUSD Bid/Ask ticks
         env:
           DUKASCOPY_PREFIX: '/tmp/dukascopy-runner'
           DUKASCOPY_DAYS: '7'
           DUKASCOPY_MAX_TICKS: '120000'
-        run: node scripts/sync-dukascopy.mjs
+          DEBUG: 'dukascopy-node:waf,dukascopy-node:data'
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
+          export CHROME_PATH
+          node scripts/sync-dukascopy.mjs
 
       - name: Commit updated tick feed if changed
         run: |
